@@ -1,0 +1,100 @@
+# Implementations (frozen `mf/1.0.0`, P2 transport slice)
+
+> **M3 path note (2026-12-12):** this tree now lives under `packages/core/`.
+> Bare `impl/`, `conformance/` and `bench/` paths below are relative to
+> `packages/core/` unless a command says otherwise.
+
+| Impl | Status | Run | Build | Toolchain (current) |
+|---|---|---|---|---|
+| Node | runnable skeleton + local transports (TCP/TLS/ws/wss/pipe/unix) | `node src/main.mjs conformance` | none | Node 24.14.0 (available) |
+| Go | built skeleton + local transports (TCP/TLS/ws/wss/pipe/unix) | `bin/mf-broker.exe conformance` | `go build -trimpath -o bin/mf-broker.exe ./cmd/mf-broker` | Go 1.27.5 (available) |
+| Rust | built skeleton + local transports (TCP/TLS/ws/wss) | `target/release/mf-broker.exe conformance` | `cargo build --release` | Rust 1.99.1 + serde/rustls (available) |
+
+All three implement the same test-only control channel (`spec/control-v0.md`), the pure
+boundary guard (`docs/realm-boundary-v0.md`), and the P2 L2 slice
+(`l2.envelope.verify`, `l2.dedup.check`, `l2.spool.append/list`, `l2.transport.info`);
+all three pass **33/33** L2 cases. Node and Go implement **loopback IPC, raw TLS, WebSocket
+(ws/wss), the Windows named pipe and (Go) the Unix socket**; Rust implements **loopback IPC,
+raw TLS, WebSocket ws/wss** (`docs/transport-v0.md`). Node/Go pass **162/162** L3 cases and
+Rust has its own Node↔Rust/Go↔Rust interop suite (`impl/rust/tests/interop.mjs`). Rust named
+pipe, Unix socket and QUIC are `NOT_IMPLEMENTED`, and the Rust sender outbox/receipt state
+machine is not implemented. The production local API does not exist yet (fail-closed
+skeleton). The frozen protocol release is `mf/1.0.0` (wire `mf/0`).
+
+## Common rules
+
+- TCP binds loopback only (`tcp://127.0.0.1:<port>`); wildcard/public binds are refused.
+  The Windows named pipe uses `PIPE_REJECT_REMOTE_CLIENTS` (default DACL); Unix sockets are
+  local filesystem sockets with a stale-socket check.
+- TLS is server-authenticated only: server `--tls-cert/--tls-key`, client `--tls-ca` pinned
+  root, hostname/IP verification, TLS 1.2 floor; no client certificate/mTLS. QUIC is
+  `NOT_IMPLEMENTED` (`quic://` fails closed); TLS over a pipe/Unix socket is refused.
+- No mailbox, `owner.json`, `roleOwners`, `.credentials.yaml`, DPAPI or key-store access.
+  Test CA/leaf keys are generated into a temp dir, never committed.
+- No message-body execution.
+- `manifest` / `conformance` / transport CLI commands; unknown control operations return
+  `E_UNSUPPORTED`.
+- The control channel is test-only and must never be exposed in production.
+
+## Build notes
+
+- Windows paths use `.exe`; on Linux/macOS adjust the output name and the `run` path in
+  `mf-impl.json`.
+- Rust uses `serde`/`serde_json`/`ed25519-dalek`/`rustls`; the release build was run with
+  Rust 1.99.1 and a committed `Cargo.lock`. A first build still needs crates.io access (or a
+  vendored registry). TLS uses the pure-Rust RustCrypto provider because the GNU host has no
+  C compiler; `impl/rust/.cargo/config.toml` selects getrandom's `windows_legacy` backend so
+  the build needs no `dlltool`/assembler.
+- Go and Rust were built and tested on 2026-12-11 with Go 1.27.5 / Rust 1.99.1; each passes
+  the frozen L1 suite and the L2 slice. The binaries are build outputs and stay git-ignored.
+- At the `mf/1.0.0` freeze itself the toolchains were absent; that historical evidence is
+  preserved. Do not cite the freeze-time UNAVAILABLE result as the current state.
+- P2 keeps all three skeletons buildable and L1/L2-green; Node is the reference behavior.
+
+## Running
+
+```powershell
+# Node (runs)
+node impl/node/src/main.mjs manifest
+node impl/node/src/main.mjs conformance
+node impl/node/src/main.mjs boundary-check --config <config.json>
+node impl/node/src/main.mjs transport-status
+node impl/node/src/main.mjs transport-serve --listen tcp://127.0.0.1:0 `
+  --trust <trust.json> --state-dir <dir> --realm wsl-b
+# Windows: --listen pipe://<name>   POSIX: --listen unix:///tmp/mf.sock
+# TLS: --listen tls://127.0.0.1:0 --tls-cert <pem> --tls-key <pem>
+# WSS: --listen wss://127.0.0.1:0/mf --tls-cert <pem> --tls-key <pem>
+node impl/node/src/main.mjs transport-send --endpoint wss://127.0.0.1:<port>/mf `
+  --envelope-file <file> --tls-ca <ca.pem>
+node impl/node/src/main.mjs transport-deliver --endpoint <endpoint> `
+  --envelope-file <file> --state-dir <dir> [--tls-ca <ca.pem>]
+node impl/node/src/main.mjs transport-outbox --state-dir <dir>
+node impl/node/src/main.mjs transport-receipt-apply --state-dir <dir> `
+  --trust <trust.json> --receipt-file <file>
+
+# Go
+$env:PATH = 'C:\Program Files\Go\bin;' + $env:PATH
+cd impl/go
+go test ./...
+go build -trimpath -o bin/mf-broker.exe ./cmd/mf-broker
+bin/mf-broker.exe transport-status
+
+# Rust
+cd impl/rust
+cargo test
+cargo build --release
+target/release/mf-broker.exe transport-status
+target/release/mf-broker.exe transport-serve --listen tls://127.0.0.1:0 `
+  --trust <trust.json> --state-dir <dir> --tls-cert <pem> --tls-key <pem>
+node impl/rust/tests/interop.mjs   # from packages/core
+```
+
+Then from `packages/core`:
+
+```powershell
+node conformance/bin/mf-conformance.mjs run --impl all --allow-unavailable
+node conformance/l2/run-l2.mjs --impl all
+node conformance/l3/run-l3.mjs
+node bench/transport-harness.mjs --impl all
+node bench/transport-matrix.mjs --impl all
+```

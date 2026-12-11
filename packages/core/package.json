@@ -1,0 +1,29 @@
+{
+  "name": "@mail-fabric/core",
+  "version": "1.0.0-p1",
+  "private": true,
+  "type": "module",
+  "description": "Mail-Fabric core: frozen mf/1.0.0 protocol release (repo-root spec/), language-neutral conformance harness, Node/Go/Rust implementations and benches",
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": "./index.mjs",
+    "./layout": "./lib/layout.mjs",
+    "./conformance": "./conformance/lib/runner.mjs"
+  },
+  "bin": {
+    "mf-conformance": "./bin/mf-conformance.mjs",
+    "mf-boundary-check": "./bin/mf-boundary-check.mjs"
+  },
+  "scripts": {
+    "lint:spec": "node conformance/bin/mf-conformance.mjs lint",
+    "boundary:check": "node conformance/bin/mf-boundary-check.mjs",
+    "boundary:test": "node --test conformance/test/mf-boundary-check.test.mjs",
+    "test": "node --test conformance/test/canonical-json.test.mjs conformance/test/spec-lint.test.mjs conformance/test/schema-validator.test.mjs conformance/test/mf-boundary-check.test.mjs impl/node/test/boundary.test.mjs impl/node/test/manifest.test.mjs impl/node/test/transport.test.mjs",
+    "conformance:node": "node conformance/bin/mf-conformance.mjs run --impl node",
+    "conformance:all": "node conformance/bin/mf-conformance.mjs run --impl all",
+    "conformance:l2": "node conformance/l2/run-l2.mjs --impl all",
+    "conformance:l3": "node conformance/l3/run-l3.mjs"
+  }
+}

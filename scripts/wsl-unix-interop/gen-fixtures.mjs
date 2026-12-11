@@ -1,7 +1,7 @@
 // Generate L3-style transport fixtures on Linux using the repo's test-only
-// helpers (conformance/l3/fixtures.mjs: makeRik/makeIdentity/writeTrustFile/
-// makeEnvelope). Synthetic ephemeral keys only; no key store, mailbox, role or
-// credential file is read.
+// helpers (packages/core/conformance/l3/fixtures.mjs: makeRik/makeIdentity/
+// writeTrustFile/makeEnvelope). Synthetic ephemeral keys only; no key store,
+// mailbox, role or credential file is read.
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,7 +12,9 @@ if (!repo || !out) {
   console.error("MF_REPO and MF_OUT are required");
   process.exit(2);
 }
-const fixtures = await import(pathToFileURL(path.join(repo, "conformance/l3/fixtures.mjs")).href);
+const fixtures = await import(
+  pathToFileURL(path.join(repo, "packages/core/conformance/l3/fixtures.mjs")).href
+);
 const rik = fixtures.makeRik("wsl-a", "rik-wsl-a-20261211");
 const identity = fixtures.makeIdentity({
   rik,

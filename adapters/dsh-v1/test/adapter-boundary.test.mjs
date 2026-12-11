@@ -238,7 +238,7 @@ test("adapter has no DSH, core, filesystem-scan or network dependency", () => {
 });
 
 test("boundary guard scans this adapter as a one-way read-only scope", async () => {
-  const { checkBoundary } = await import("../../../conformance/bin/mf-boundary-check.mjs");
+  const { checkBoundary } = await import("../../../packages/core/conformance/bin/mf-boundary-check.mjs");
   const result = checkBoundary({ root: REPO_ROOT });
 
   assert.equal(result.ok, true, JSON.stringify(result.violations));

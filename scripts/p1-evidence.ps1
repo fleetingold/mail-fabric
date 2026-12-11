@@ -96,30 +96,30 @@ $p0Lines -join "`n" | Set-Content -LiteralPath (Join-Path $EvidenceDir '01-p0-ba
 
 # 10 L0 lint
 $lintCode = Invoke-Step -Id 'L0-lint' -Exe 'node' -StepArgs @(
-    'conformance/bin/mf-conformance.mjs', 'lint',
+    'packages/core/conformance/bin/mf-conformance.mjs', 'lint',
     '--json', (Join-Path $EvidenceDir '10-lint.json'),
     '--junit', (Join-Path $EvidenceDir '10-lint-junit.xml')
 ) -LogName '10-spec-lint.log'
 
 # 11 unit tests
 $testFiles = @(
-    'conformance/test/canonical-json.test.mjs',
-    'conformance/test/spec-lint.test.mjs',
-    'conformance/test/schema-validator.test.mjs',
-    'impl/node/test/boundary.test.mjs',
-    'impl/node/test/manifest.test.mjs'
+    'packages/core/conformance/test/canonical-json.test.mjs',
+    'packages/core/conformance/test/spec-lint.test.mjs',
+    'packages/core/conformance/test/schema-validator.test.mjs',
+    'packages/core/impl/node/test/boundary.test.mjs',
+    'packages/core/impl/node/test/manifest.test.mjs'
 )
 $testCode = Invoke-Step -Id 'unit-tests' -Exe 'node' -StepArgs (@('--test') + $testFiles) -LogName '11-unit-tests.log'
 
 # 20 Node L1 conformance
 $nodeCode = Invoke-Step -Id 'L1-node' -Exe 'node' -StepArgs @(
-    'conformance/bin/mf-conformance.mjs', 'run', '--impl', 'node',
+    'packages/core/conformance/bin/mf-conformance.mjs', 'run', '--impl', 'node',
     '--evidence', (Join-Path $EvidenceDir '20-conformance-node')
 ) -LogName '20-conformance-node.log'
 
 # 21 all implementations (Go/Rust explicitly UNAVAILABLE)
 $allCode = Invoke-Step -Id 'L1-all' -Exe 'node' -StepArgs @(
-    'conformance/bin/mf-conformance.mjs', 'run', '--impl', 'all', '--allow-unavailable',
+    'packages/core/conformance/bin/mf-conformance.mjs', 'run', '--impl', 'all', '--allow-unavailable',
     '--evidence', (Join-Path $EvidenceDir '21-conformance-all')
 ) -LogName '21-conformance-all.log'
 

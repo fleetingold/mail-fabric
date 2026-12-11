@@ -1,0 +1,37 @@
+{
+  "version": 0,
+  "status": "round1-control-path",
+  "protocol_release": "mf/1.0.0",
+  "protocol_frozen": true,
+  "frozen": false,
+  "note": "Full matrix planned. Round 1 measured only the test-only control path; control-path numbers are not Broker throughput and must not select a default implementation.",
+  "round1": {
+    "profile": "packages/core/bench/control-path.v0.json",
+    "harness": "packages/core/bench/harness.mjs",
+    "report": "packages/core/bench/reports/20261211-round1.md",
+    "scope": "control path only",
+    "measured": ["cold-start", "manifest-rtt", "boundary-rtt", "shutdown", "working-set", "binary-bytes"],
+    "not_measured": ["message-throughput", "1kb-64kb-1mb", "connections", "quic", "wss", "ack-receipt", "dedup-persistence", "kill9-recovery", "queue-depth", "cpu-gc", "interop"]
+  },
+  "l2_round1": {
+    "profile": "packages/core/bench/l2-path.v0.json",
+    "harness": "packages/core/bench/l2-harness.mjs",
+    "report": "packages/core/bench/reports/20261211-l2-round1.md",
+    "scope": "local control-channel Ed25519 verification only",
+    "measured": ["1kb-verify", "64kb-verify", "1mb-lab-verify", "100-pipelined-control-requests"],
+    "not_measured": ["1-100-network-connections", "quic", "wss", "tls", "local-ipc", "broker-throughput", "interop"],
+    "transport": "NOT_IMPLEMENTED",
+    "connections": "NOT_IMPLEMENTED"
+  },
+  "axes": {
+    "message_bytes": [1024, 65536, 1048576],
+    "production_default_body_bytes": 65536,
+    "lab_only": [1048576],
+    "connections": [1, 100, 1000],
+    "workloads": ["unicast", "role-fanout-10", "role-fanout-100", "ack", "dedup", "offline-replay-10k", "offline-replay-100k"],
+    "transports": ["local-ipc", "quic", "wss"],
+    "os": ["linux-native", "wsl-ubuntu-24.04", "windows-11"],
+    "metrics": ["throughput", "p50", "p95", "p99", "cpu", "rss", "startup", "binary-bytes", "fsync", "kill9-recovery", "queue-depth", "queue-age"]
+  },
+  "pending": ["transport-local-ipc", "full-message-path-harness", "same-hardware-full-matrix", "owner-report-review"]
+}

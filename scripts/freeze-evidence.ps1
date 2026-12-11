@@ -158,17 +158,17 @@ $steps.Add([pscustomobject]@{
 
 # 10/11: L0 and unit tests
 $null = Invoke-Step -Id 'L0-lint' -Exe 'node' -StepArgs @(
-    'conformance/bin/mf-conformance.mjs', 'lint',
+    'packages/core/conformance/bin/mf-conformance.mjs', 'lint',
     '--json', (Join-Path $EvidenceDir '10-lint.json'),
     '--junit', (Join-Path $EvidenceDir '10-lint-junit.xml')
 ) -LogName '10-spec-lint.log'
 
 $testFiles = @(
-    'conformance/test/canonical-json.test.mjs',
-    'conformance/test/spec-lint.test.mjs',
-    'conformance/test/schema-validator.test.mjs',
-    'impl/node/test/boundary.test.mjs',
-    'impl/node/test/manifest.test.mjs',
+    'packages/core/conformance/test/canonical-json.test.mjs',
+    'packages/core/conformance/test/spec-lint.test.mjs',
+    'packages/core/conformance/test/schema-validator.test.mjs',
+    'packages/core/impl/node/test/boundary.test.mjs',
+    'packages/core/impl/node/test/manifest.test.mjs',
     'migrate/test/v1-import.test.mjs'
 )
 $null = Invoke-Step -Id 'unit-tests' -Exe 'node' -StepArgs (@('--test') + $testFiles) -LogName '11-unit-tests.log'
@@ -177,45 +177,45 @@ $null = Invoke-Step -Id 'migration-dry-run' -Exe 'node' -StepArgs @(
 ) -LogName '16-migration-dry-run.log'
 
 # 12-15: build/test Go and Rust with the installed toolchains
-$null = Invoke-Step -Id 'go-test' -Exe 'go' -StepArgs @('test', './...') -WorkDir (Join-Path $repo 'impl/go') -LogName '12-go-test.log'
-$null = Invoke-Step -Id 'go-build' -Exe 'go' -StepArgs @('build', '-trimpath', '-o', 'bin/mf-broker.exe', './cmd/mf-broker') -WorkDir (Join-Path $repo 'impl/go') -LogName '13-go-build.log'
-$null = Invoke-Step -Id 'cargo-test' -Exe 'cargo' -StepArgs @('test') -WorkDir (Join-Path $repo 'impl/rust') -LogName '14-cargo-test.log'
-$null = Invoke-Step -Id 'cargo-build' -Exe 'cargo' -StepArgs @('build', '--release') -WorkDir (Join-Path $repo 'impl/rust') -LogName '15-cargo-build.log'
+$null = Invoke-Step -Id 'go-test' -Exe 'go' -StepArgs @('test', './...') -WorkDir (Join-Path $repo 'packages/core/impl/go') -LogName '12-go-test.log'
+$null = Invoke-Step -Id 'go-build' -Exe 'go' -StepArgs @('build', '-trimpath', '-o', 'bin/mf-broker.exe', './cmd/mf-broker') -WorkDir (Join-Path $repo 'packages/core/impl/go') -LogName '13-go-build.log'
+$null = Invoke-Step -Id 'cargo-test' -Exe 'cargo' -StepArgs @('test') -WorkDir (Join-Path $repo 'packages/core/impl/rust') -LogName '14-cargo-test.log'
+$null = Invoke-Step -Id 'cargo-build' -Exe 'cargo' -StepArgs @('build', '--release') -WorkDir (Join-Path $repo 'packages/core/impl/rust') -LogName '15-cargo-build.log'
 
 # 20-23: same conformance suite, one result per implementation and all together
 $null = Invoke-Step -Id 'L1-node' -Exe 'node' -StepArgs @(
-    'conformance/bin/mf-conformance.mjs', 'run', '--impl', 'node',
+    'packages/core/conformance/bin/mf-conformance.mjs', 'run', '--impl', 'node',
     '--evidence', (Join-Path $EvidenceDir '20-conformance-node')
 ) -LogName '20-conformance-node.log'
 $null = Invoke-Step -Id 'L1-go' -Exe 'node' -StepArgs @(
-    'conformance/bin/mf-conformance.mjs', 'run', '--impl', 'go',
+    'packages/core/conformance/bin/mf-conformance.mjs', 'run', '--impl', 'go',
     '--evidence', (Join-Path $EvidenceDir '21-conformance-go')
 ) -LogName '21-conformance-go.log'
 $null = Invoke-Step -Id 'L1-rust' -Exe 'node' -StepArgs @(
-    'conformance/bin/mf-conformance.mjs', 'run', '--impl', 'rust',
+    'packages/core/conformance/bin/mf-conformance.mjs', 'run', '--impl', 'rust',
     '--evidence', (Join-Path $EvidenceDir '22-conformance-rust')
 ) -LogName '22-conformance-rust.log'
 $null = Invoke-Step -Id 'L1-all' -Exe 'node' -StepArgs @(
-    'conformance/bin/mf-conformance.mjs', 'run', '--impl', 'all',
+    'packages/core/conformance/bin/mf-conformance.mjs', 'run', '--impl', 'all',
     '--evidence', (Join-Path $EvidenceDir '23-conformance-all')
 ) -LogName '23-conformance-all.log'
 
 # 50-51: L2 behavior slice and L2 envelope-verification bench
 $null = Invoke-Step -Id 'L2-all' -Exe 'node' -StepArgs @(
-    'conformance/l2/run-l2.mjs', '--impl', 'all',
+    'packages/core/conformance/l2/run-l2.mjs', '--impl', 'all',
     '--json', (Join-Path $EvidenceDir '50-l2/run.json'),
     '--junit', (Join-Path $EvidenceDir '50-l2/junit.xml'),
     '--evidence', (Join-Path $EvidenceDir '50-l2')
 ) -LogName '50-l2.log'
 $null = Invoke-Step -Id 'bench-l2' -Exe 'node' -StepArgs @(
-    'bench/l2-harness.mjs', '--impl', 'all',
+    'packages/core/bench/l2-harness.mjs', '--impl', 'all',
     '--out', (Join-Path $EvidenceDir '51-bench-l2/bench-l2-round1.json'),
     '--report', (Join-Path $EvidenceDir '51-bench-l2/bench-l2-round1.md')
 ) -LogName '51-bench-l2.log'
 
 # 40: first-round control-path bench (no message-path claims)
 $null = Invoke-Step -Id 'bench-control-path' -Exe 'node' -StepArgs @(
-    'bench/harness.mjs', '--impl', 'all',
+    'packages/core/bench/harness.mjs', '--impl', 'all',
     '--out', (Join-Path $EvidenceDir '40-bench/bench-round1.json'),
     '--report', (Join-Path $EvidenceDir '40-bench/bench-round1.md')
 ) -LogName '40-bench-control.log'

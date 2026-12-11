@@ -1,5 +1,5 @@
 node_modules/
 out/
-impl/go/bin/
-impl/rust/target/
+packages/core/impl/go/bin/
+packages/core/impl/rust/target/
 *.log

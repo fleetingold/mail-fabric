@@ -3,7 +3,7 @@
 #
 # Runs one transport server and the other implementation's client over a real
 # AF_UNIX socket, in both directions, using the repo's test-only fixture helpers
-# (conformance/l3/fixtures.mjs). Sockets and journal state stay under /tmp.
+# (packages/core/conformance/l3/fixtures.mjs). Sockets and journal state stay under /tmp.
 # No TCP, no named pipe, no port 3080, no mailbox/role/credential access.
 #
 # Requirements inside WSL/Linux:
@@ -114,12 +114,12 @@ if command -v file >/dev/null 2>&1; then file "$GO_BIN"; fi
 "$GO_BIN" --version || note_fail "Go binary --version failed"
 
 L "transport-status (platform-aware matrix)"
-"$NODE" "$REPO/impl/node/src/main.mjs" transport-status >"$OUT/node-status.json" 2>"$OUT/node-status.err"
+"$NODE" "$REPO/packages/core/impl/node/src/main.mjs" transport-status >"$OUT/node-status.json" 2>"$OUT/node-status.err"
 echo "node-status exit=$?"
 "$GO_BIN" transport-status >"$OUT/go-status.json" 2>"$OUT/go-status.err"
 echo "go-status exit=$?"
 
-L "fixtures via conformance/l3/fixtures.mjs"
+L "fixtures via packages/core/conformance/l3/fixtures.mjs"
 MF_REPO="$REPO" MF_OUT="$OUT" "$NODE" "$SCRIPT_DIR/gen-fixtures.mjs" >"$OUT/gen-fixtures.out" 2>"$OUT/gen-fixtures.err"
 GEN_RC=$?
 echo "gen-fixtures exit=$GEN_RC"
@@ -135,17 +135,17 @@ if wait_ready "$GO_PID" "$OUT/go-server.out"; then echo "go-server ready"; else 
 stat -c '%F %a %U:%G %n' "$OUT/go.sock" >"$OUT/go-socket-stat.txt" 2>&1 || note_fail "go.sock missing"
 if command -v ss >/dev/null 2>&1; then ss -xl 2>/dev/null | grep -F "$OUT/go.sock" >"$OUT/ss-go.txt" 2>&1 || true; fi
 
-"$NODE" "$REPO/impl/node/src/main.mjs" transport-send --endpoint "unix://$OUT/go.sock" \
+"$NODE" "$REPO/packages/core/impl/node/src/main.mjs" transport-send --endpoint "unix://$OUT/go.sock" \
   --handshake-only >"$OUT/node-hello-go.json" 2>"$OUT/node-hello-go.err"
 echo "node-hello-go exit=$?"
-"$NODE" "$REPO/impl/node/src/main.mjs" transport-send --endpoint "unix://$OUT/go.sock" \
+"$NODE" "$REPO/packages/core/impl/node/src/main.mjs" transport-send --endpoint "unix://$OUT/go.sock" \
   --envelope-file "$OUT/node-to-go.json" >"$OUT/node-send-1.json" 2>"$OUT/node-send-1.err"
 echo "node-send-1 exit=$?"
-"$NODE" "$REPO/impl/node/src/main.mjs" transport-send --endpoint "unix://$OUT/go.sock" \
+"$NODE" "$REPO/packages/core/impl/node/src/main.mjs" transport-send --endpoint "unix://$OUT/go.sock" \
   --envelope-file "$OUT/node-to-go.json" >"$OUT/node-send-2.json" 2>"$OUT/node-send-2.err"
 echo "node-send-2 exit=$?"
 
-"$NODE" "$REPO/impl/node/src/main.mjs" transport-spool --state-dir "$OUT/state-go" >"$OUT/go-spool-node.json" 2>"$OUT/go-spool-node.err"
+"$NODE" "$REPO/packages/core/impl/node/src/main.mjs" transport-spool --state-dir "$OUT/state-go" >"$OUT/go-spool-node.json" 2>"$OUT/go-spool-node.err"
 echo "go-spool-via-node exit=$?"
 "$GO_BIN" transport-spool --state-dir "$OUT/state-go" >"$OUT/go-spool-go.json" 2>"$OUT/go-spool-go.err"
 echo "go-spool-via-go exit=$?"
@@ -153,7 +153,7 @@ wc -l "$OUT/state-go/transport-journal.jsonl" >"$OUT/go-journal-lines.txt" 2>&1 
 stop_server "$GO_PID"
 
 L "case B: Node server <- Go client"
-"$NODE" "$REPO/impl/node/src/main.mjs" transport-serve --listen "unix://$OUT/node.sock" \
+"$NODE" "$REPO/packages/core/impl/node/src/main.mjs" transport-serve --listen "unix://$OUT/node.sock" \
   --trust "$OUT/trust.json" --state-dir "$OUT/state-node" --realm wsl-b >"$OUT/node-server.out" 2>"$OUT/node-server.err" &
 NODE_PID=$!
 PIDS="$PIDS $NODE_PID"
@@ -170,7 +170,7 @@ echo "go-send-1 exit=$?"
   --envelope-file "$OUT/go-to-node.json" >"$OUT/go-send-2.json" 2>"$OUT/go-send-2.err"
 echo "go-send-2 exit=$?"
 
-"$NODE" "$REPO/impl/node/src/main.mjs" transport-spool --state-dir "$OUT/state-node" >"$OUT/node-spool-node.json" 2>"$OUT/node-spool-node.err"
+"$NODE" "$REPO/packages/core/impl/node/src/main.mjs" transport-spool --state-dir "$OUT/state-node" >"$OUT/node-spool-node.json" 2>"$OUT/node-spool-node.err"
 echo "node-spool-via-node exit=$?"
 "$GO_BIN" transport-spool --state-dir "$OUT/state-node" >"$OUT/node-spool-go.json" 2>"$OUT/node-spool-go.err"
 echo "node-spool-via-go exit=$?"
