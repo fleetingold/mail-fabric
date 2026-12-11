@@ -2,23 +2,26 @@
 
 | Impl | Status | Run | Build | Toolchain (current) |
 |---|---|---|---|---|
-| Node | runnable skeleton + loopback transport | `node src/main.mjs conformance` | none | Node 24.14.0 (available) |
-| Go | built skeleton + loopback transport | `bin/mf-broker.exe conformance` | `go build -trimpath -o bin/mf-broker.exe ./cmd/mf-broker` | Go 1.27.5 (available) |
+| Node | runnable skeleton + local transports | `node src/main.mjs conformance` | none | Node 24.14.0 (available) |
+| Go | built skeleton + local transports | `bin/mf-broker.exe conformance` | `go build -trimpath -o bin/mf-broker.exe ./cmd/mf-broker` | Go 1.27.5 (available) |
 | Rust | built skeleton, transport status-only | `target/release/mf-broker.exe conformance` | `cargo build --release` | Rust 1.99.1 + serde (available) |
 
 All three implement the same test-only control channel (`spec/control-v0.md`), the pure
 boundary guard (`docs/realm-boundary-v0.md`), and the P2 L2 slice
 (`l2.envelope.verify`, `l2.dedup.check`, `l2.spool.append/list`, `l2.transport.info`);
-all three pass **33/33** L2 cases. Node and Go additionally implement the **loopback IPC
-transport** (`docs/transport-v0.md`) and pass **26/26** Node↔Go L3 cases; Rust reports every
-transport binding as `NOT_IMPLEMENTED`. QUIC, WSS, TLS, Unix sockets, named pipes, and the
-production local API do not exist yet. The frozen protocol release is `mf/1.0.0`
-(wire `mf/0`).
+all three pass **33/33** L2 cases. Node and Go additionally implement the **loopback IPC,
+Windows named pipe and (Go) Unix-socket transports** (`docs/transport-v0.md`) and pass
+**52/52** L3 cases; Rust reports every transport binding as `NOT_IMPLEMENTED`. QUIC, WSS,
+TLS and the production local API do not exist yet (fail-closed skeletons only). The frozen
+protocol release is `mf/1.0.0` (wire `mf/0`).
 
 ## Common rules
 
-- Loopback transport only (`tcp://127.0.0.1:<port>`); wildcard/public binds are refused.
-- No TLS/QUIC/WSS, no client certificate authentication, no key generation or key store.
+- TCP binds loopback only (`tcp://127.0.0.1:<port>`); wildcard/public binds are refused.
+  The Windows named pipe uses `PIPE_REJECT_REMOTE_CLIENTS` (default DACL); Unix sockets are
+  local filesystem sockets with a stale-socket check.
+- No TLS/QUIC/WSS, no client certificate authentication, no key generation or key store;
+  `--tls`, `quic://` and `wss://` fail closed with `NOT_IMPLEMENTED`.
 - No mailbox, `owner.json`, `roleOwners`, `.credentials.yaml` or key-store access.
 - No message-body execution.
 - `manifest` / `conformance` / transport CLI commands; unknown control operations return
@@ -48,6 +51,7 @@ node impl/node/src/main.mjs boundary-check --config <config.json>
 node impl/node/src/main.mjs transport-status
 node impl/node/src/main.mjs transport-serve --listen tcp://127.0.0.1:0 `
   --public-key <base64url-32-byte> --state-dir <dir> --realm wsl-b
+# Windows: --listen pipe://<name>   POSIX: --listen unix:///tmp/mf.sock
 
 # Go
 $env:PATH = 'C:\Program Files\Go\bin;' + $env:PATH

@@ -1,8 +1,16 @@
 # Transport / L3 result — 2026-12-11 (P2)
 
-- **Status**: P2 **loopback IPC transport + Node↔Go L3 interop are implemented and green**
-  for the scoped cases. QUIC/WSS/TLS, Unix socket/named pipe, Rust transport, cert/SAK
-  chain, ack/receipt state machines and crash recovery remain **NOT_IMPLEMENTED**.- **Branch/worktree**: `feat/transport-l3` in
+> **Round 2 (commit `6b8bf81`) supersedes binding coverage**: Windows named pipe, Go Unix
+> socket (AF_UNIX) and loopback 1/100/1000 are now implemented/measured; QUIC/WSS/TLS remain
+> NOT_IMPLEMENTED. See `docs/transport-l3-round2-20261211.md`. The 26/26 interop result and
+> round-1 bench below remain the historical record for commit `b916551` (loopback only).
+
+- **Status (round 1, commit `b916551`)**: P2 **loopback IPC transport + Node↔Go L3 interop
+  are implemented and green** for the scoped cases. QUIC/WSS/TLS, Unix socket/named pipe,
+  Rust transport, cert/SAK chain, ack/receipt state machines and crash recovery were
+  **NOT_IMPLEMENTED** in that slice; round 2 adds named pipe + Go Unix socket and keeps
+  QUIC/WSS/TLS as skeletons.
+- **Branch/worktree**: `feat/transport-l3` in
   `C:\Users\USER\source\repos\mail-fabric-transport` (independent worktree; main tree untouched).
 - **Code commit**: `b916551` (`feat(transport): add loopback IPC and Node-Go L3 interop`),
   parent `3bcfb75` (P2 L2 base). Frozen spec untouched:

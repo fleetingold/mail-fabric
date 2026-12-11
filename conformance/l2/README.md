@@ -64,17 +64,18 @@ Payload `{}`; result after the P2 transport slice:
   "quic": "NOT_IMPLEMENTED",
   "wss": "NOT_IMPLEMENTED",
   "binding": "loopback-ipc",
-  "unix_socket": "NOT_IMPLEMENTED",
-  "named_pipe": "NOT_IMPLEMENTED",
+  "unix_socket": "NOT_IMPLEMENTED | IMPLEMENTED (platform/impl)",
+  "named_pipe": "NOT_IMPLEMENTED | IMPLEMENTED (platform/impl)",
   "tls": "NOT_IMPLEMENTED",
-  "note": "P2 transport slice: loopback IPC only; control channel remains test-only"
+  "note": "P2 transport slice: loopback IPC plus platform-local socket/named pipe; QUIC/WSS/TLS NOT_IMPLEMENTED"
 }
 ```
 
-Node and Go implement the loopback IPC binding; Rust reports `local_ipc=NOT_IMPLEMENTED`
-(status-only skeleton). QUIC/WSS/TLS stay explicitly `NOT_IMPLEMENTED` everywhere. This is
-a status probe, not a substitute for the L3 interop harness
-(`conformance/l3/run-l3.mjs`).
+Node and Go implement the loopback IPC binding; on Windows both implement the named pipe
+and Go also implements the Unix socket (AF_UNIX), while Node reports it NOT_IMPLEMENTED
+(libuv limitation). Rust reports `local_ipc=NOT_IMPLEMENTED` (status-only skeleton).
+QUIC/WSS/TLS stay explicitly `NOT_IMPLEMENTED` everywhere. This is a status probe, not a
+substitute for the L3 interop harness (`conformance/l3/run-l3.mjs`).
 
 ## Shared test cases
 

@@ -1,5 +1,9 @@
 # Transport loopback-IPC benchmark — round 1 (P2)
 
+> **Round 2 supersedes binding coverage** (`bench/reports/20261211-transport-round2.md`, code
+> commit `6b8bf81`): loopback 1/100/1000 plus Windows named pipe 1/100 are measured there;
+> the round-1 1/100 loopback numbers below remain the historical record for `b916551`.
+
 - **Captured**: 2026-12-11T07:27:23.431Z
 - **Release**: `mf/1.0.0` (wire `mf/0`), profile `bench/transport-path.v0.json`
 - **Commit**: `b9165513d0dcdde6c9607eb7ce59850e437aa917` (mf/1.0.0-6-gb916551)
