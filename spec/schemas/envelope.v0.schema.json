@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mf:0:envelope",
+  "title": "Mail Fabric v0 envelope",
+  "type": "object",
+  "required": [
+    "v",
+    "id",
+    "issued_at",
+    "expires_at",
+    "from",
+    "to",
+    "topic",
+    "body",
+    "body_type",
+    "expect",
+    "seq",
+    "nonce",
+    "sig",
+    "cert"
+  ],
+  "properties": {
+    "v": { "type": "integer", "const": 0 },
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "issued_at": { "type": "string", "format": "mf-timestamp" },
+    "expires_at": { "type": "string", "format": "mf-timestamp" },
+    "from": { "$ref": "#/$defs/principal" },
+    "to": { "$ref": "#/$defs/destination" },
+    "topic": { "$ref": "#/$defs/topic" },
+    "body": { "type": "string", "maxLength": 1048576 },
+    "body_type": {
+      "enum": ["text/plain", "text/markdown", "application/json"]
+    },
+    "reply_to": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "expect": { "enum": ["none", "ack", "action"] },
+    "seq": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "nonce": { "type": "string", "pattern": "^[A-Za-z0-9_-]{22}$" },
+    "headers": { "$ref": "#/$defs/headers" },
+    "ext": { "type": "object", "maxProperties": 64 },
+    "sig": { "$ref": "#/$defs/sig" },
+    "cert": { "$ref": "#/$defs/cert" }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "realm": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{2,31}$"
+    },
+    "session_ref": {
+      "type": "string",
+      "pattern": "^session-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "device_ref": {
+      "type": "string",
+      "pattern": "^dev-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "role_name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,31}$"
+    },
+    "uuidv7": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "topic": {
+      "type": "string",
+      "maxLength": 64,
+      "oneOf": [
+        {
+          "enum": [
+            "task",
+            "info",
+            "ack",
+            "receipt",
+            "blocker",
+            "question-for-owner",
+            "delivery-failed",
+            "lease",
+            "peer",
+            "key",
+            "audit"
+          ]
+        },
+        { "pattern": "^x-[a-z0-9]+-[a-z0-9-]{1,48}$" }
+      ]
+    },
+    "principal": {
+      "type": "object",
+      "required": ["realm", "kind", "id", "key_id"],
+      "properties": {
+        "realm": { "$ref": "#/$defs/realm" },
+        "kind": { "enum": ["session", "device", "legacy"] },
+        "id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "key_id": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "additionalProperties": false
+    },
+    "destination": {
+      "type": "object",
+      "required": ["realm", "kind", "id"],
+      "properties": {
+        "realm": { "$ref": "#/$defs/realm" },
+        "kind": { "enum": ["session", "role", "device"] },
+        "id": { "type": "string", "minLength": 2, "maxLength": 256 }
+      },
+      "additionalProperties": false
+    },
+    "attachment": {
+      "type": "object",
+      "required": ["name", "uri", "sha256", "size"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "uri": {
+          "type": "string",
+          "pattern": "^(https://|mf-artifact://)[^\\u0000-\\u001f\\u007f]+$",
+          "maxLength": 2048
+        },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "size": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "headers": {
+      "type": "object",
+      "properties": {
+        "correlation_id": { "type": "string", "maxLength": 128 },
+        "causation_id": { "type": ["string", "null"], "maxLength": 128 },
+        "content_language": { "type": "string", "maxLength": 24 },
+        "classification": {
+          "enum": ["public", "internal", "secret", "legacy"]
+        },
+        "attachments": {
+          "type": "array",
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/attachment" }
+        },
+        "receipt_for": { "$ref": "#/$defs/uuidv7" },
+        "receipt_state": {
+          "enum": [
+            "accepted",
+            "delivered",
+            "consumed",
+            "failed",
+            "expired",
+            "rejected",
+            "revoked"
+          ]
+        },
+        "receipt_code": { "type": ["string", "null"], "maxLength": 64 },
+        "wake": { "type": "boolean" },
+        "no_preview": { "type": "boolean" },
+        "role_epoch": { "type": "integer", "minimum": 0 }
+      },
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "sig": {
+      "type": "object",
+      "required": ["alg", "key_id", "value"],
+      "properties": {
+        "alg": { "const": "Ed25519" },
+        "key_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "value": { "type": "string", "pattern": "^[A-Za-z0-9_-]{86}$" }
+      },
+      "additionalProperties": false
+    },
+    "cert": {
+      "type": "object",
+      "required": ["sak_cert", "rik_fingerprint"],
+      "properties": {
+        "sak_cert": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{8,87381}$"
+        },
+        "rik_fingerprint": {
+          "type": "string",
+          "pattern": "^SHA256:[0-9a-f]{64}$"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,542 @@
+{
+  "version": 0,
+  "kind": "boundary",
+  "cases": [
+    {
+      "name": "valid-wsl",
+      "expect": {
+        "ok": true,
+        "violations": []
+      },
+      "config": {
+        "realm_id": "wsl-b",
+        "platform": "wsl",
+        "store_path": "/home/agent/.local/share/mf/wsl-b",
+        "fs_type": "ext4",
+        "dir_mode": "0700",
+        "file_mode": "0600",
+        "shared_windows_mailbox": false,
+        "shared_role_registry": false,
+        "v1_mailbox_path": null,
+        "credential_source": "none",
+        "credential_path": null,
+        "listen": {
+          "kind": "unix",
+          "address": "/run/user/1000/mf/wsl-b.sock"
+        },
+        "backup_path": "/home/agent/.local/state/mf/backup",
+        "cross_realm_presence": "coarse"
+      }
+    },
+    {
+      "name": "valid-windows",
+      "expect": {
+        "ok": true,
+        "violations": []
+      },
+      "config": {
+        "realm_id": "win-a",
+        "platform": "windows",
+        "store_path": "C:\\Users\\USER\\AppData\\Local\\mf\\win-a",
+        "fs_type": "ntfs",
+        "dir_mode": "0700",
+        "file_mode": "0600",
+        "shared_windows_mailbox": false,
+        "shared_role_registry": false,
+        "v1_mailbox_path": null,
+        "credential_source": "windows-dpapi",
+        "credential_path": null,
+        "listen": {
+          "kind": "pipe",
+          "address": "\\\\.\\pipe\\mf-win-a"
+        },
+        "backup_path": "C:\\Users\\USER\\AppData\\Local\\mf\\backup",
+        "cross_realm_presence": "coarse"
+      }
+    },
+    {
+      "name": "valid-linux",
+      "expect": {
+        "ok": true,
+        "violations": []
+      },
+      "config": {
+        "realm_id": "linux-c",
+        "platform": "linux",
+        "store_path": "/var/lib/mf/linux-c",
+        "fs_type": "xfs",
+        "dir_mode": "0700",
+        "file_mode": "0600",
+        "shared_windows_mailbox": false,
+        "shared_role_registry": false,
+        "v1_mailbox_path": null,
+        "credential_source": "os-keystore",
+        "credential_path": null,
+        "listen": {
+          "kind": "unix",
+          "address": "/run/mf/linux-c.sock"
+        },
+        "backup_path": "/var/backups/mf/linux-c",
+        "cross_realm_presence": "none"
+      }
+    },
+    {
+      "name": "wsl-mnt-c-store",
+      "expect": {
+        "ok": false,
+        "rule": "W1",
+        "code": "E_POLICY"
+      },
+      "config": {
+        "realm_id": "wsl-b",
+        "platform": "wsl",
+        "store_path": "/mnt/c/Users/USER/AppData/Local/mf/wsl-b",
+        "fs_type": "ext4",
+        "dir_mode": "0700",
+        "file_mode": "0600",
+        "shared_windows_mailbox": false,
+        "shared_role_registry": false,
+        "v1_mailbox_path": null,
+        "credential_source": "none",
+        "credential_path": null,
+        "listen": {
+          "kind": "unix",
+          "address": "/run/user/1000/mf/wsl-b.sock"
+        },
+        "backup_path": "/home/agent/.local/state/mf/backup",
+        "cross_realm_presence": "coarse"
+      }
+    },
+    {
+      "name": "wsl-wslshare-store",
+      "expect": {
+        "ok": false,
+        "rule": "W1",
+        "code": "E_POLICY"
+      },
+      "config": {
+        "realm_id": "wsl-b",
+        "platform": "wsl",
+        "store_path": "//wsl$/Ubuntu/home/agent/mf",
+        "fs_type": "ext4",
+        "dir_mode": "0700",
+        "file_mode": "0600",
+        "shared_windows_mailbox": false,
+        "shared_role_registry": false,
+        "v1_mailbox_path": null,
+        "credential_source": "none",
+        "credential_path": null,
+        "listen": {
+          "kind": "unix",
+          "address": "/run/user/1000/mf/wsl-b.sock"
+        },
+        "backup_path": "/home/agent/.local/state/mf/backup",
+        "cross_realm_presence": "coarse"
+      }
+    },
+    {
+      "name": "wsl-9p-fs",
+      "expect": {
+        "ok": false,
+        "rule": "W1",
+        "code": "E_POLICY"
+      },
+      "config": {
+        "realm_id": "wsl-b",
+        "platform": "wsl",
+        "store_path": "/home/agent/.local/share/mf/wsl-b",
+        "fs_type": "9p",
+        "dir_mode": "0700",
+        "file_mode": "0600",
+        "shared_windows_mailbox": false,
+        "shared_role_registry": false,
+        "v1_mailbox_path": null,
+        "credential_source": "none",
+        "credential_path": null,
+        "listen": {
+          "kind": "unix",
+          "address": "/run/user/1000/mf/wsl-b.sock"
+        },
+        "backup_path": "/home/agent/.local/state/mf/backup",
+        "cross_realm_presence": "coarse"
+      }
+    },
+    {
+      "name": "wsl-shared-windows-mailbox",
+      "expect": {
+        "ok": false,
+        "rule": "W2",
+        "code": "E_POLICY"
+      },
+      "config": {
+        "realm_id": "wsl-b",
+        "platform": "wsl",
+        "store_path": "/home/agent/.local/share/mf/wsl-b",
+        "fs_type": "ext4",
+        "dir_mode": "0700",
+        "file_mode": "0600",
+        "shared_windows_mailbox": true,
+        "shared_role_registry": false,
+        "v1_mailbox_path": null,
+        "credential_source": "none",
+        "credential_path": null,
+        "listen": {
+          "kind": "unix",
+          "address": "/run/user/1000/mf/wsl-b.sock"
+        },
+        "backup_path": "/home/agent/.local/state/mf/backup",
+        "cross_realm_presence": "coarse"
+      }
+    },
+    {
+      "name": "wsl-v1-mailbox-path",
+      "expect": {
+        "ok": false,
+        "rule": "W2",
+        "code": "E_POLICY"
+      },
+      "config": {
+        "realm_id": "wsl-b",
+        "platform": "wsl",
+        "store_path": "/home/agent/.local/share/mf/wsl-b",
+        "fs_type": "ext4",
+        "dir_mode": "0700",
+        "file_mode": "0600",
+        "shared_windows_mailbox": false,
+        "shared_role_registry": false,
+        "v1_mailbox_path": "C:\\Users\\USER\\source\\repos\\.session-mailbox",
+        "credential_source": "none",
+        "credential_path": null,
+        "listen": {
+          "kind": "unix",
+          "address": "/run/user/1000/mf/wsl-b.sock"
+        },
+        "backup_path": "/home/agent/.local/state/mf/backup",
+        "cross_realm_presence": "coarse"
+      }
+    },
+    {
+      "name": "wsl-store-named-session-mailbox",
+      "expect": {
+        "ok": false,
+        "rule": "W2",
+        "code": "E_POLICY"
+      },
+      "config": {
+        "realm_id": "wsl-b",
+        "platform": "wsl",
+        "store_path": "/home/agent/.session-mailbox",
+        "fs_type": "ext4",
+        "dir_mode": "0700",
+        "file_mode": "0600",
+        "shared_windows_mailbox": false,
+        "shared_role_registry": false,
+        "v1_mailbox_path": null,
+        "credential_source": "none",
+        "credential_path": null,
+        "listen": {
+          "kind": "unix",
+          "address": "/run/user/1000/mf/wsl-b.sock"
+        },
+        "backup_path": "/home/agent/.local/state/mf/backup",
+        "cross_realm_presence": "coarse"
+      }
+    },
+    {
+      "name": "wsl-windows-dpapi",
+      "expect": {
+        "ok": false,
+        "rule": "W3",
+        "code": "E_POLICY"
+      },
+      "config": {
+        "realm_id": "wsl-b",
+        "platform": "wsl",
+        "store_path": "/home/agent/.local/share/mf/wsl-b",
+        "fs_type": "ext4",
+        "dir_mode": "0700",
+        "file_mode": "0600",
+        "shared_windows_mailbox": false,
+        "shared_role_registry": false,
+        "v1_mailbox_path": null,
+        "credential_source": "windows-dpapi",
+        "credential_path": null,
+        "listen": {
+          "kind": "unix",
+          "address": "/run/user/1000/mf/wsl-b.sock"
+        },
+        "backup_path": "/home/agent/.local/state/mf/backup",
+        "cross_realm_presence": "coarse"
+      }
+    },
+    {
+      "name": "wsl-windows-credentials-yaml",
+      "expect": {
+        "ok": false,
+        "rule": "W3",
+        "code": "E_POLICY"
+      },
+      "config": {
+        "realm_id": "wsl-b",
+        "platform": "wsl",
+        "store_path": "/home/agent/.local/share/mf/wsl-b",
+        "fs_type": "ext4",
+        "dir_mode": "0700",
+        "file_mode": "0600",
+        "shared_windows_mailbox": false,
+        "shared_role_registry": false,
+        "v1_mailbox_path": null,
+        "credential_source": "windows-credentials-yaml",
+        "credential_path": null,
+        "listen": {
+          "kind": "unix",
+          "address": "/run/user/1000/mf/wsl-b.sock"
+        },
+        "backup_path": "/home/agent/.local/state/mf/backup",
+        "cross_realm_presence": "coarse"
+      }
+    },
+    {
+      "name": "shared-role-registry",
+      "expect": {
+        "ok": false,
+        "rule": "W4",
+        "code": "E_POLICY"
+      },
+      "config": {
+        "realm_id": "wsl-b",
+        "platform": "wsl",
+        "store_path": "/home/agent/.local/share/mf/wsl-b",
+        "fs_type": "ext4",
+        "dir_mode": "0700",
+        "file_mode": "0600",
+        "shared_windows_mailbox": false,
+        "shared_role_registry": true,
+        "v1_mailbox_path": null,
+        "credential_source": "none",
+        "credential_path": null,
+        "listen": {
+          "kind": "unix",
+          "address": "/run/user/1000/mf/wsl-b.sock"
+        },
+        "backup_path": "/home/agent/.local/state/mf/backup",
+        "cross_realm_presence": "coarse"
+      }
+    },
+    {
+      "name": "wsl-public-listen",
+      "expect": {
+        "ok": false,
+        "rule": "W5",
+        "code": "E_POLICY"
+      },
+      "config": {
+        "realm_id": "wsl-b",
+        "platform": "wsl",
+        "store_path": "/home/agent/.local/share/mf/wsl-b",
+        "fs_type": "ext4",
+        "dir_mode": "0700",
+        "file_mode": "0600",
+        "shared_windows_mailbox": false,
+        "shared_role_registry": false,
+        "v1_mailbox_path": null,
+        "credential_source": "none",
+        "credential_path": null,
+        "listen": {
+          "kind": "public",
+          "address": "0.0.0.0:7443"
+        },
+        "backup_path": "/home/agent/.local/state/mf/backup",
+        "cross_realm_presence": "coarse"
+      }
+    },
+    {
+      "name": "full-presence",
+      "expect": {
+        "ok": false,
+        "rule": "W6",
+        "code": "E_POLICY"
+      },
+      "config": {
+        "realm_id": "wsl-b",
+        "platform": "wsl",
+        "store_path": "/home/agent/.local/share/mf/wsl-b",
+        "fs_type": "ext4",
+        "dir_mode": "0700",
+        "file_mode": "0600",
+        "shared_windows_mailbox": false,
+        "shared_role_registry": false,
+        "v1_mailbox_path": null,
+        "credential_source": "none",
+        "credential_path": null,
+        "listen": {
+          "kind": "unix",
+          "address": "/run/user/1000/mf/wsl-b.sock"
+        },
+        "backup_path": "/home/agent/.local/state/mf/backup",
+        "cross_realm_presence": "full"
+      }
+    },
+    {
+      "name": "wsl-mnt-c-backup",
+      "expect": {
+        "ok": false,
+        "rule": "W7",
+        "code": "E_POLICY"
+      },
+      "config": {
+        "realm_id": "wsl-b",
+        "platform": "wsl",
+        "store_path": "/home/agent/.local/share/mf/wsl-b",
+        "fs_type": "ext4",
+        "dir_mode": "0700",
+        "file_mode": "0600",
+        "shared_windows_mailbox": false,
+        "shared_role_registry": false,
+        "v1_mailbox_path": null,
+        "credential_source": "none",
+        "credential_path": null,
+        "listen": {
+          "kind": "unix",
+          "address": "/run/user/1000/mf/wsl-b.sock"
+        },
+        "backup_path": "/mnt/c/Users/USER/backup",
+        "cross_realm_presence": "coarse"
+      }
+    },
+    {
+      "name": "world-writable-dir-mode",
+      "expect": {
+        "ok": false,
+        "rule": "P1",
+        "code": "E_POLICY"
+      },
+      "config": {
+        "realm_id": "wsl-b",
+        "platform": "wsl",
+        "store_path": "/home/agent/.local/share/mf/wsl-b",
+        "fs_type": "ext4",
+        "dir_mode": "0777",
+        "file_mode": "0600",
+        "shared_windows_mailbox": false,
+        "shared_role_registry": false,
+        "v1_mailbox_path": null,
+        "credential_source": "none",
+        "credential_path": null,
+        "listen": {
+          "kind": "unix",
+          "address": "/run/user/1000/mf/wsl-b.sock"
+        },
+        "backup_path": "/home/agent/.local/state/mf/backup",
+        "cross_realm_presence": "coarse"
+      }
+    },
+    {
+      "name": "group-readable-file-mode",
+      "expect": {
+        "ok": false,
+        "rule": "P1",
+        "code": "E_POLICY"
+      },
+      "config": {
+        "realm_id": "wsl-b",
+        "platform": "wsl",
+        "store_path": "/home/agent/.local/share/mf/wsl-b",
+        "fs_type": "ext4",
+        "dir_mode": "0700",
+        "file_mode": "0644",
+        "shared_windows_mailbox": false,
+        "shared_role_registry": false,
+        "v1_mailbox_path": null,
+        "credential_source": "none",
+        "credential_path": null,
+        "listen": {
+          "kind": "unix",
+          "address": "/run/user/1000/mf/wsl-b.sock"
+        },
+        "backup_path": "/home/agent/.local/state/mf/backup",
+        "cross_realm_presence": "coarse"
+      }
+    }
+  ],
+  "schema_cases": [
+    {
+      "name": "invalid-realm-id",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO"
+      },
+      "config": {
+        "realm_id": "WSL-B",
+        "platform": "wsl",
+        "store_path": "/home/agent/.local/share/mf/wsl-b",
+        "fs_type": "ext4",
+        "dir_mode": "0700",
+        "file_mode": "0600",
+        "shared_windows_mailbox": false,
+        "shared_role_registry": false,
+        "v1_mailbox_path": null,
+        "credential_source": "none",
+        "credential_path": null,
+        "listen": {
+          "kind": "unix",
+          "address": "/run/user/1000/mf/wsl-b.sock"
+        },
+        "backup_path": "/home/agent/.local/state/mf/backup",
+        "cross_realm_presence": "coarse"
+      }
+    },
+    {
+      "name": "invalid-listen-kind",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO"
+      },
+      "config": {
+        "realm_id": "wsl-b",
+        "platform": "wsl",
+        "store_path": "/home/agent/.local/share/mf/wsl-b",
+        "fs_type": "ext4",
+        "dir_mode": "0700",
+        "file_mode": "0600",
+        "shared_windows_mailbox": false,
+        "shared_role_registry": false,
+        "v1_mailbox_path": null,
+        "credential_source": "none",
+        "credential_path": null,
+        "listen": {
+          "kind": "carrier-pigeon",
+          "address": null
+        },
+        "backup_path": "/home/agent/.local/state/mf/backup",
+        "cross_realm_presence": "coarse"
+      }
+    },
+    {
+      "name": "invalid-platform",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO"
+      },
+      "config": {
+        "realm_id": "wsl-b",
+        "platform": "solaris",
+        "store_path": "/home/agent/.local/share/mf/wsl-b",
+        "fs_type": "ext4",
+        "dir_mode": "0700",
+        "file_mode": "0600",
+        "shared_windows_mailbox": false,
+        "shared_role_registry": false,
+        "v1_mailbox_path": null,
+        "credential_source": "none",
+        "credential_path": null,
+        "listen": {
+          "kind": "unix",
+          "address": "/run/user/1000/mf/wsl-b.sock"
+        },
+        "backup_path": "/home/agent/.local/state/mf/backup",
+        "cross_realm_presence": "coarse"
+      }
+    }
+  ]
+}

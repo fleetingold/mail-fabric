@@ -1,0 +1,223 @@
+{
+  "version": 0,
+  "kind": "ack",
+  "cases": [
+    {
+      "name": "valid-accepted",
+      "expect": {
+        "valid": true
+      },
+      "value": {
+        "type": "ack",
+        "v": 0,
+        "id": "frame-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "ts": "2026-12-11T04:00:02.000Z",
+        "stream_id": 0,
+        "payload": {
+          "ack_for": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "state": "accepted",
+          "code": null,
+          "detail": null,
+          "at": "2026-12-11T04:00:02.000Z",
+          "by": {
+            "realm": "wsl-b",
+            "broker": "broker-wsl-b"
+          }
+        }
+      }
+    },
+    {
+      "name": "valid-duplicate",
+      "expect": {
+        "valid": true
+      },
+      "value": {
+        "type": "ack",
+        "v": 0,
+        "id": "frame-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "ts": "2026-12-11T04:00:02.000Z",
+        "stream_id": 0,
+        "payload": {
+          "ack_for": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "state": "duplicate",
+          "code": null,
+          "detail": null,
+          "at": "2026-12-11T04:00:02.000Z",
+          "by": {
+            "realm": "wsl-b",
+            "broker": "broker-wsl-b"
+          }
+        }
+      }
+    },
+    {
+      "name": "valid-rejected",
+      "expect": {
+        "valid": true
+      },
+      "value": {
+        "type": "ack",
+        "v": 0,
+        "id": "frame-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "ts": "2026-12-11T04:00:02.000Z",
+        "stream_id": 0,
+        "payload": {
+          "ack_for": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "state": "rejected",
+          "code": "E_POLICY",
+          "detail": null,
+          "at": "2026-12-11T04:00:02.000Z",
+          "by": {
+            "realm": "wsl-b",
+            "broker": "broker-wsl-b"
+          }
+        }
+      }
+    },
+    {
+      "name": "invalid-state",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/payload/state"
+      },
+      "value": {
+        "type": "ack",
+        "v": 0,
+        "id": "frame-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "ts": "2026-12-11T04:00:02.000Z",
+        "stream_id": 0,
+        "payload": {
+          "ack_for": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "state": "ok",
+          "code": null,
+          "detail": null,
+          "at": "2026-12-11T04:00:02.000Z",
+          "by": {
+            "realm": "wsl-b",
+            "broker": "broker-wsl-b"
+          }
+        }
+      }
+    },
+    {
+      "name": "invalid-accepted-with-code",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/payload/code"
+      },
+      "value": {
+        "type": "ack",
+        "v": 0,
+        "id": "frame-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "ts": "2026-12-11T04:00:02.000Z",
+        "stream_id": 0,
+        "payload": {
+          "ack_for": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "state": "accepted",
+          "code": "E_POLICY",
+          "detail": null,
+          "at": "2026-12-11T04:00:02.000Z",
+          "by": {
+            "realm": "wsl-b",
+            "broker": "broker-wsl-b"
+          }
+        }
+      }
+    },
+    {
+      "name": "invalid-rejected-without-code",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/payload/code"
+      },
+      "value": {
+        "type": "ack",
+        "v": 0,
+        "id": "frame-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "ts": "2026-12-11T04:00:02.000Z",
+        "stream_id": 0,
+        "payload": {
+          "ack_for": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "state": "rejected",
+          "code": null,
+          "detail": null,
+          "at": "2026-12-11T04:00:02.000Z",
+          "by": {
+            "realm": "wsl-b",
+            "broker": "broker-wsl-b"
+          }
+        }
+      }
+    },
+    {
+      "name": "invalid-ack-for-not-uuidv7",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/payload/ack_for"
+      },
+      "value": {
+        "type": "ack",
+        "v": 0,
+        "id": "frame-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "ts": "2026-12-11T04:00:02.000Z",
+        "stream_id": 0,
+        "payload": {
+          "ack_for": "0193f1a2-7c4d-4e8f-9a01-2b3c4d5e6f70",
+          "state": "accepted",
+          "code": null,
+          "detail": null,
+          "at": "2026-12-11T04:00:02.000Z",
+          "by": {
+            "realm": "wsl-b",
+            "broker": "broker-wsl-b"
+          }
+        }
+      }
+    },
+    {
+      "name": "invalid-by-realm",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/payload/by/realm"
+      },
+      "value": {
+        "type": "ack",
+        "v": 0,
+        "id": "frame-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "ts": "2026-12-11T04:00:02.000Z",
+        "stream_id": 0,
+        "payload": {
+          "ack_for": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "state": "accepted",
+          "code": null,
+          "detail": null,
+          "at": "2026-12-11T04:00:02.000Z",
+          "by": {
+            "realm": "WSL-B",
+            "broker": "broker-wsl-b"
+          }
+        }
+      }
+    },
+    {
+      "name": "invalid-missing-payload",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/payload"
+      },
+      "value": {
+        "type": "ack",
+        "v": 0,
+        "id": "frame-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "ts": "2026-12-11T04:00:02.000Z",
+        "stream_id": 0
+      }
+    }
+  ]
+}

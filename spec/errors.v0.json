@@ -1,0 +1,300 @@
+{
+  "version": 0,
+  "status": "mf/0-draft.1",
+  "source": "P0 Protocol v0 §12.2 (sha256 945fdffb57947ce168b2f1b9f5f2b3b35253b67e79d0eb8252d776bd2d4abc85)",
+  "notes": [
+    "retryable=false + terminal=true means the sender must not retry automatically.",
+    "E_DUPLICATE is informational; dedup is normally expressed by ack.state=duplicate.",
+    "E_INTERNAL may be retried a bounded number of times; the retry budget is implementation policy."
+  ],
+  "codes": [
+    {
+      "code": "E_PROTO",
+      "num": 1000,
+      "class": "protocol",
+      "retryable": false,
+      "terminal": true,
+      "informational": false,
+      "message": "malformed frame, JSON, or field"
+    },
+    {
+      "code": "E_VERSION",
+      "num": 1001,
+      "class": "protocol",
+      "retryable": false,
+      "terminal": true,
+      "informational": false,
+      "message": "unsupported protocol version"
+    },
+    {
+      "code": "E_UNSUPPORTED",
+      "num": 1002,
+      "class": "protocol",
+      "retryable": false,
+      "terminal": true,
+      "informational": false,
+      "message": "capability not supported"
+    },
+    {
+      "code": "E_TOO_LARGE",
+      "num": 1003,
+      "class": "protocol",
+      "retryable": false,
+      "terminal": true,
+      "informational": false,
+      "message": "size limit exceeded"
+    },
+    {
+      "code": "E_AUTH",
+      "num": 2000,
+      "class": "identity",
+      "retryable": false,
+      "terminal": true,
+      "informational": false,
+      "message": "transport or session authentication failed"
+    },
+    {
+      "code": "E_REALM_UNKNOWN",
+      "num": 2001,
+      "class": "identity",
+      "retryable": false,
+      "terminal": true,
+      "informational": false,
+      "message": "unknown realm"
+    },
+    {
+      "code": "E_REALM_DENIED",
+      "num": 2002,
+      "class": "identity",
+      "retryable": false,
+      "terminal": true,
+      "informational": false,
+      "message": "cross-realm delivery denied"
+    },
+    {
+      "code": "E_PRINCIPAL_UNKNOWN",
+      "num": 2003,
+      "class": "identity",
+      "retryable": false,
+      "terminal": true,
+      "informational": false,
+      "message": "address or principal not found"
+    },
+    {
+      "code": "E_SIGNATURE",
+      "num": 2004,
+      "class": "identity",
+      "retryable": false,
+      "terminal": true,
+      "informational": false,
+      "message": "signature or certificate chain verification failed"
+    },
+    {
+      "code": "E_KEY_EXPIRED",
+      "num": 2005,
+      "class": "identity",
+      "retryable": false,
+      "terminal": true,
+      "informational": false,
+      "message": "key expired"
+    },
+    {
+      "code": "E_KEY_REVOKED",
+      "num": 2006,
+      "class": "identity",
+      "retryable": false,
+      "terminal": true,
+      "informational": false,
+      "message": "key revoked"
+    },
+    {
+      "code": "E_REPLAY",
+      "num": 2007,
+      "class": "identity",
+      "retryable": false,
+      "terminal": true,
+      "informational": false,
+      "message": "replay or time window rejected"
+    },
+    {
+      "code": "E_CLOCK",
+      "num": 2008,
+      "class": "identity",
+      "retryable": false,
+      "terminal": true,
+      "informational": false,
+      "message": "clock skew too large"
+    },
+    {
+      "code": "E_EARLY_DATA_REJECTED",
+      "num": 2009,
+      "class": "identity",
+      "retryable": true,
+      "terminal": false,
+      "informational": false,
+      "message": "0-RTT rejected; retry with 1-RTT"
+    },
+    {
+      "code": "E_POLICY",
+      "num": 3000,
+      "class": "policy",
+      "retryable": false,
+      "terminal": true,
+      "informational": false,
+      "message": "policy does not allow this operation"
+    },
+    {
+      "code": "E_QUOTA",
+      "num": 3001,
+      "class": "policy",
+      "retryable": false,
+      "terminal": true,
+      "informational": false,
+      "message": "quota or queue limit exceeded"
+    },
+    {
+      "code": "E_RATE_LIMIT",
+      "num": 3002,
+      "class": "policy",
+      "retryable": true,
+      "terminal": false,
+      "informational": false,
+      "message": "rate limited"
+    },
+    {
+      "code": "E_TTL_EXPIRED",
+      "num": 3003,
+      "class": "policy",
+      "retryable": false,
+      "terminal": true,
+      "informational": false,
+      "message": "message expired"
+    },
+    {
+      "code": "E_ROLE_CONFLICT",
+      "num": 3004,
+      "class": "policy",
+      "retryable": false,
+      "terminal": true,
+      "informational": false,
+      "message": "role lease CAS conflict"
+    },
+    {
+      "code": "E_LEASE_EXPIRED",
+      "num": 3005,
+      "class": "policy",
+      "retryable": false,
+      "terminal": true,
+      "informational": false,
+      "message": "role lease expired"
+    },
+    {
+      "code": "E_ROLE_UNKNOWN",
+      "num": 3006,
+      "class": "policy",
+      "retryable": false,
+      "terminal": true,
+      "informational": false,
+      "message": "role unknown"
+    },
+    {
+      "code": "E_ROLE_FORBIDDEN",
+      "num": 3007,
+      "class": "policy",
+      "retryable": false,
+      "terminal": true,
+      "informational": false,
+      "message": "role operation forbidden"
+    },
+    {
+      "code": "E_FENCE_STALE",
+      "num": 3008,
+      "class": "policy",
+      "retryable": false,
+      "terminal": true,
+      "informational": false,
+      "message": "stale epoch or fence"
+    },
+    {
+      "code": "E_NO_ROUTE",
+      "num": 4000,
+      "class": "routing",
+      "retryable": true,
+      "terminal": false,
+      "informational": false,
+      "message": "no route to peer"
+    },
+    {
+      "code": "E_PEER_OFFLINE",
+      "num": 4001,
+      "class": "routing",
+      "retryable": true,
+      "terminal": false,
+      "informational": false,
+      "message": "peer offline; message queued"
+    },
+    {
+      "code": "E_DELIVERY_FAILED",
+      "num": 4002,
+      "class": "routing",
+      "retryable": false,
+      "terminal": true,
+      "informational": false,
+      "message": "terminal delivery failure"
+    },
+    {
+      "code": "E_DUPLICATE",
+      "num": 4003,
+      "class": "routing",
+      "retryable": false,
+      "terminal": false,
+      "informational": true,
+      "message": "duplicate message (idempotent success)"
+    },
+    {
+      "code": "E_LOOP",
+      "num": 4004,
+      "class": "routing",
+      "retryable": false,
+      "terminal": true,
+      "informational": false,
+      "message": "routing loop detected"
+    },
+    {
+      "code": "E_CANCELLED",
+      "num": 4005,
+      "class": "routing",
+      "retryable": false,
+      "terminal": true,
+      "informational": false,
+      "message": "sender cancelled the message"
+    },
+    {
+      "code": "E_INTERNAL",
+      "num": 5000,
+      "class": "server",
+      "retryable": true,
+      "terminal": false,
+      "informational": false,
+      "message": "internal error"
+    },
+    {
+      "code": "E_UNAVAILABLE",
+      "num": 5001,
+      "class": "server",
+      "retryable": true,
+      "terminal": false,
+      "informational": false,
+      "message": "temporarily unavailable"
+    },
+    {
+      "code": "E_SHUTDOWN",
+      "num": 5002,
+      "class": "server",
+      "retryable": true,
+      "terminal": false,
+      "informational": false,
+      "message": "shutting down"
+    }
+  ]
+}

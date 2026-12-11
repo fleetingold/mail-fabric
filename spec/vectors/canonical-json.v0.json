@@ -1,0 +1,137 @@
+{
+  "version": 0,
+  "kind": "canonical-json",
+  "cases": [
+    {
+      "name": "empty-object",
+      "value": {},
+      "canonical": "{}"
+    },
+    {
+      "name": "empty-array",
+      "value": [],
+      "canonical": "[]"
+    },
+    {
+      "name": "keys-sorted",
+      "value": {
+        "b": 1,
+        "a": 2
+      },
+      "canonical": "{\"a\":2,\"b\":1}"
+    },
+    {
+      "name": "array-order-preserved",
+      "value": [
+        3,
+        2,
+        1
+      ],
+      "canonical": "[3,2,1]"
+    },
+    {
+      "name": "literals",
+      "value": {
+        "a": true,
+        "b": false,
+        "c": null
+      },
+      "canonical": "{\"a\":true,\"b\":false,\"c\":null}"
+    },
+    {
+      "name": "negative-zero",
+      "value": {
+        "n": 0
+      },
+      "canonical": "{\"n\":0}"
+    },
+    {
+      "name": "large-exponent",
+      "value": {
+        "n": 1e+30
+      },
+      "canonical": "{\"n\":1e+30}"
+    },
+    {
+      "name": "small-exponent",
+      "value": {
+        "n": 1e-27
+      },
+      "canonical": "{\"n\":1e-27}"
+    },
+    {
+      "name": "decimal",
+      "value": {
+        "n": 4.5
+      },
+      "canonical": "{\"n\":4.5}"
+    },
+    {
+      "name": "long-fraction",
+      "value": {
+        "n": 333333333.3333333
+      },
+      "canonical": "{\"n\":333333333.3333333}"
+    },
+    {
+      "name": "unicode-key-order",
+      "value": {
+        "é": 1,
+        "e": 2
+      },
+      "canonical": "{\"e\":2,\"é\":1}"
+    },
+    {
+      "name": "emoji-key-order",
+      "value": {
+        "😀": 1,
+        "a": 2
+      },
+      "canonical": "{\"a\":2,\"😀\":1}"
+    },
+    {
+      "name": "nested",
+      "value": {
+        "z": [
+          {
+            "b": 2,
+            "a": 1
+          }
+        ],
+        "a": {
+          "d": 4,
+          "c": 3
+        }
+      },
+      "canonical": "{\"a\":{\"c\":3,\"d\":4},\"z\":[{\"a\":1,\"b\":2}]}"
+    },
+    {
+      "name": "string-newline",
+      "value": {
+        "s": "a\nb"
+      },
+      "canonical": "{\"s\":\"a\\nb\"}"
+    },
+    {
+      "name": "string-quote",
+      "value": {
+        "s": "a\"b"
+      },
+      "canonical": "{\"s\":\"a\\\"b\"}"
+    },
+    {
+      "name": "string-backslash",
+      "value": {
+        "s": "a\\b"
+      },
+      "canonical": "{\"s\":\"a\\\\b\"}"
+    },
+    {
+      "name": "string-unicode",
+      "value": {
+        "s": "é"
+      },
+      "canonical": "{\"s\":\"é\"}"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "version": 0,
+  "status": "skeleton",
+  "frozen": false,
+  "note": "Planned matrix only; no measurements were taken in P1. Do not cite as results.",
+  "axes": {
+    "message_bytes": [1024, 65536, 1048576],
+    "production_default_body_bytes": 65536,
+    "lab_only": [1048576],
+    "connections": [1, 100, 1000],
+    "workloads": ["unicast", "role-fanout-10", "role-fanout-100", "ack", "dedup", "offline-replay-10k", "offline-replay-100k"],
+    "transports": ["local-ipc", "quic", "wss"],
+    "os": ["linux-native", "wsl-ubuntu-24.04", "windows-11"],
+    "metrics": ["throughput", "p50", "p95", "p99", "cpu", "rss", "startup", "binary-bytes", "fsync", "kill9-recovery", "queue-depth", "queue-age"]
+  },
+  "pending": ["protocol-freeze", "owner-D2-D18", "go-rust-toolchains", "harness-implementation", "same-hardware-run"]
+}

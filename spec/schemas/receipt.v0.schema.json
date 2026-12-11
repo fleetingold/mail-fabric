@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mf:0:receipt",
+  "title": "Mail Fabric v0 end-to-end receipt (envelope profile)",
+  "allOf": [
+    { "$ref": "envelope.v0.schema.json" },
+    {
+      "properties": {
+        "topic": { "const": "receipt" },
+        "expect": { "const": "none" },
+        "reply_to": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "headers": {
+          "type": "object",
+          "required": ["receipt_for", "receipt_state"],
+          "properties": {
+            "receipt_for": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "receipt_state": {
+              "enum": [
+                "accepted",
+                "delivered",
+                "consumed",
+                "failed",
+                "expired",
+                "rejected",
+                "revoked"
+              ]
+            },
+            "receipt_code": { "type": ["string", "null"], "maxLength": 64 },
+            "wake": { "type": "boolean" }
+          }
+        }
+      },
+      "required": ["topic", "reply_to", "headers"]
+    }
+  ],
+  "additionalProperties": true
+}

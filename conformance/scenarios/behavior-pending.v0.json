@@ -1,0 +1,44 @@
+{
+  "version": 0,
+  "tier": "L2",
+  "status": "pending",
+  "reason": "P1 skeleton only: Protocol v0 is not frozen (owner D1-D18 review pending) and behavior conformance starts after the hold is lifted.",
+  "scenarios": [
+    {
+      "id": "behavior.envelope.verify",
+      "description": "Ed25519 signature and SAK->RIK->pin chain over the committed vectors"
+    },
+    {
+      "id": "behavior.ack.state",
+      "description": "accepted/duplicate/rejected ack transitions and outbox state"
+    },
+    {
+      "id": "behavior.receipt.state",
+      "description": "delivered/consumed/failed/expired receipt state machine and wake flag"
+    },
+    {
+      "id": "behavior.dedup.persistence",
+      "description": "transactional dedup write before delivery; crash/kill -9 recovery"
+    },
+    {
+      "id": "behavior.boundary.fs",
+      "description": "live statfs/ACL/socket checks on WSL and Windows (P3, needs WSL session)"
+    },
+    {
+      "id": "behavior.transport.quic",
+      "description": "QUIC/TLS1.3 handshake and frame exchange (P2)"
+    },
+    {
+      "id": "behavior.transport.wss",
+      "description": "WSS/TLS fallback and identical envelopes (P2)"
+    },
+    {
+      "id": "behavior.interop",
+      "description": "Rust<->Go<->Node all-pairs interoperability (P2)"
+    },
+    {
+      "id": "bench.harness",
+      "description": "three-implementation benchmark matrix and evidence (P2; D2/D18 pending)"
+    }
+  ]
+}

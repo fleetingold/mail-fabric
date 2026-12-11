@@ -1,0 +1,17 @@
+{
+  "name": "mail-fabric",
+  "version": "0.1.0-p1",
+  "private": true,
+  "type": "module",
+  "description": "DSH Mail Fabric v2 P1 skeleton: mf/0 draft spec, language-neutral conformance harness, Rust/Go/Node build skeletons",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "lint:spec": "node conformance/bin/mf-conformance.mjs lint",
+    "test": "node --test conformance/test/canonical-json.test.mjs conformance/test/spec-lint.test.mjs conformance/test/schema-validator.test.mjs impl/node/test/boundary.test.mjs impl/node/test/manifest.test.mjs",
+    "conformance:node": "node conformance/bin/mf-conformance.mjs run --impl node",
+    "conformance:all": "node conformance/bin/mf-conformance.mjs run --impl all --allow-unavailable",
+    "check": "npm run lint:spec && npm test && npm run conformance:node"
+  }
+}

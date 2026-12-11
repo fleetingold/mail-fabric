@@ -1,0 +1,1323 @@
+{
+  "version": 0,
+  "kind": "envelope",
+  "cases": [
+    {
+      "name": "valid-minimal",
+      "expect": {
+        "valid": true
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "issued_at": "2026-12-11T04:00:00.000Z",
+        "expires_at": "2026-12-18T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "sak-win-a-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "wsl-b",
+          "kind": "role",
+          "id": "ops"
+        },
+        "topic": "task",
+        "body": "anchor: docs/plan/x.md; commit abc1234",
+        "body_type": "text/markdown",
+        "reply_to": null,
+        "expect": "ack",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "headers": {
+          "classification": "internal"
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "sak-win-a-session-0193f1a2-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6Indpbi1hIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzAifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13aW4tYS0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdpbi1hLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "valid-receipt-consumed",
+      "expect": {
+        "valid": true
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71",
+        "issued_at": "2026-12-11T04:05:00.000Z",
+        "expires_at": "2026-12-12T04:05:00.000Z",
+        "from": {
+          "realm": "wsl-b",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71",
+          "key_id": "sak-wsl-b-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70"
+        },
+        "topic": "receipt",
+        "body": "",
+        "body_type": "text/plain",
+        "reply_to": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "expect": "none",
+        "seq": 2,
+        "nonce": "BBBBBBBBBBBBBBBBBBBBBQ",
+        "headers": {
+          "receipt_for": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "receipt_state": "consumed",
+          "receipt_code": null,
+          "wake": false
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "sak-wsl-b-session-0193f1a2-20261211",
+          "value": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6IndzbC1iIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzEifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13c2wtYi0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdzbC1iLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "valid-legacy-import",
+      "expect": {
+        "valid": true
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "issued_at": "2026-12-11T04:00:00.000Z",
+        "expires_at": "2026-12-18T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "legacy",
+          "id": "legacy:v1-session-abc",
+          "key_id": "legacy-import"
+        },
+        "to": {
+          "realm": "win-a",
+          "kind": "role",
+          "id": "main"
+        },
+        "topic": "info",
+        "body": "legacy v1 body (synthetic)",
+        "body_type": "text/plain",
+        "reply_to": null,
+        "expect": "none",
+        "seq": 1,
+        "nonce": "BBBBBBBBBBBBBBBBBBBBBQ",
+        "headers": {
+          "classification": "legacy"
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "legacy-import",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6Indpbi1hIiwic3ViamVjdCI6eyJraW5kIjoibGVnYWN5IiwiaWQiOiJsZWdhY3k6djEtc2Vzc2lvbi1hYmMifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsiaW1wb3J0Il0sInZhbGlkX2Zyb20iOiIyMDI2LTEyLTAxVDAwOjAwOjAwLjAwMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjctMDMtMDFUMDA6MDA6MDAuMDAwWiIsInJpa19rZXlfaWQiOiJyaWstd2luLWEtMjAyNjEyMTEiLCJzaWciOnsiYWxnIjoiRWQyNTUxOSIsImtleV9pZCI6InJpay13aW4tYS0yMDI2MTIxMSIsInZhbHVlIjoiQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkIifX0",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "valid-unknown-top-level-ignored",
+      "expect": {
+        "valid": true
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "issued_at": "2026-12-11T04:00:00.000Z",
+        "expires_at": "2026-12-18T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "sak-win-a-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "wsl-b",
+          "kind": "role",
+          "id": "ops"
+        },
+        "topic": "task",
+        "body": "anchor: docs/plan/x.md; commit abc1234",
+        "body_type": "text/markdown",
+        "reply_to": null,
+        "expect": "ack",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "headers": {
+          "classification": "internal"
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "sak-win-a-session-0193f1a2-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6Indpbi1hIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzAifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13aW4tYS0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdpbi1hLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "unknown_top_level": {
+          "forward": true
+        }
+      }
+    },
+    {
+      "name": "valid-x-header",
+      "expect": {
+        "valid": true
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "issued_at": "2026-12-11T04:00:00.000Z",
+        "expires_at": "2026-12-18T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "sak-win-a-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "wsl-b",
+          "kind": "role",
+          "id": "ops"
+        },
+        "topic": "task",
+        "body": "anchor: docs/plan/x.md; commit abc1234",
+        "body_type": "text/markdown",
+        "reply_to": null,
+        "expect": "ack",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "headers": {
+          "classification": "internal",
+          "x-trace": "abc"
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "sak-win-a-session-0193f1a2-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6Indpbi1hIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzAifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13aW4tYS0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdpbi1hLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "valid-attachment-reference",
+      "expect": {
+        "valid": true
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "issued_at": "2026-12-11T04:00:00.000Z",
+        "expires_at": "2026-12-18T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "sak-win-a-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "wsl-b",
+          "kind": "role",
+          "id": "ops"
+        },
+        "topic": "task",
+        "body": "anchor: docs/plan/x.md; commit abc1234",
+        "body_type": "text/markdown",
+        "reply_to": null,
+        "expect": "ack",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "headers": {
+          "classification": "internal",
+          "attachments": [
+            {
+              "name": "report.md",
+              "uri": "https://example.invalid/report.md",
+              "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "size": 1234
+            }
+          ]
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "sak-win-a-session-0193f1a2-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6Indpbi1hIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzAifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13aW4tYS0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdpbi1hLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "invalid-missing-sig",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/sig"
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "issued_at": "2026-12-11T04:00:00.000Z",
+        "expires_at": "2026-12-18T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "sak-win-a-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "wsl-b",
+          "kind": "role",
+          "id": "ops"
+        },
+        "topic": "task",
+        "body": "anchor: docs/plan/x.md; commit abc1234",
+        "body_type": "text/markdown",
+        "reply_to": null,
+        "expect": "ack",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "headers": {
+          "classification": "internal"
+        },
+        "ext": {},
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6Indpbi1hIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzAifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13aW4tYS0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdpbi1hLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "invalid-sig-alg-none",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/sig/alg"
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "issued_at": "2026-12-11T04:00:00.000Z",
+        "expires_at": "2026-12-18T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "sak-win-a-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "wsl-b",
+          "kind": "role",
+          "id": "ops"
+        },
+        "topic": "task",
+        "body": "anchor: docs/plan/x.md; commit abc1234",
+        "body_type": "text/markdown",
+        "reply_to": null,
+        "expect": "ack",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "headers": {
+          "classification": "internal"
+        },
+        "ext": {},
+        "sig": {
+          "alg": "none",
+          "key_id": "sak-win-a-session-0193f1a2-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6Indpbi1hIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzAifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13aW4tYS0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdpbi1hLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "invalid-sig-key-id-mismatch",
+      "expect": {
+        "valid": false,
+        "code": "E_SIGNATURE",
+        "path": "/sig/key_id"
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "issued_at": "2026-12-11T04:00:00.000Z",
+        "expires_at": "2026-12-18T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "sak-win-a-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "wsl-b",
+          "kind": "role",
+          "id": "ops"
+        },
+        "topic": "task",
+        "body": "anchor: docs/plan/x.md; commit abc1234",
+        "body_type": "text/markdown",
+        "reply_to": null,
+        "expect": "ack",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "headers": {
+          "classification": "internal"
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "sak-other",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6Indpbi1hIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzAifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13aW4tYS0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdpbi1hLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "invalid-from-kind",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/from/kind"
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "issued_at": "2026-12-11T04:00:00.000Z",
+        "expires_at": "2026-12-18T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "broker",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "sak-win-a-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "wsl-b",
+          "kind": "role",
+          "id": "ops"
+        },
+        "topic": "task",
+        "body": "anchor: docs/plan/x.md; commit abc1234",
+        "body_type": "text/markdown",
+        "reply_to": null,
+        "expect": "ack",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "headers": {
+          "classification": "internal"
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "sak-win-a-session-0193f1a2-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6Indpbi1hIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzAifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13aW4tYS0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdpbi1hLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "invalid-to-role-uppercase",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/to/id"
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "issued_at": "2026-12-11T04:00:00.000Z",
+        "expires_at": "2026-12-18T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "sak-win-a-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "wsl-b",
+          "kind": "role",
+          "id": "Ops"
+        },
+        "topic": "task",
+        "body": "anchor: docs/plan/x.md; commit abc1234",
+        "body_type": "text/markdown",
+        "reply_to": null,
+        "expect": "ack",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "headers": {
+          "classification": "internal"
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "sak-win-a-session-0193f1a2-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6Indpbi1hIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzAifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13aW4tYS0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdpbi1hLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "invalid-topic",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/topic"
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "issued_at": "2026-12-11T04:00:00.000Z",
+        "expires_at": "2026-12-18T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "sak-win-a-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "wsl-b",
+          "kind": "role",
+          "id": "ops"
+        },
+        "topic": "custom",
+        "body": "anchor: docs/plan/x.md; commit abc1234",
+        "body_type": "text/markdown",
+        "reply_to": null,
+        "expect": "ack",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "headers": {
+          "classification": "internal"
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "sak-win-a-session-0193f1a2-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6Indpbi1hIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzAifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13aW4tYS0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdpbi1hLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "invalid-body-type",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/body_type"
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "issued_at": "2026-12-11T04:00:00.000Z",
+        "expires_at": "2026-12-18T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "sak-win-a-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "wsl-b",
+          "kind": "role",
+          "id": "ops"
+        },
+        "topic": "task",
+        "body": "anchor: docs/plan/x.md; commit abc1234",
+        "body_type": "text/html",
+        "reply_to": null,
+        "expect": "ack",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "headers": {
+          "classification": "internal"
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "sak-win-a-session-0193f1a2-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6Indpbi1hIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzAifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13aW4tYS0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdpbi1hLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "invalid-unknown-header",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/headers/foo"
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "issued_at": "2026-12-11T04:00:00.000Z",
+        "expires_at": "2026-12-18T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "sak-win-a-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "wsl-b",
+          "kind": "role",
+          "id": "ops"
+        },
+        "topic": "task",
+        "body": "anchor: docs/plan/x.md; commit abc1234",
+        "body_type": "text/markdown",
+        "reply_to": null,
+        "expect": "ack",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "headers": {
+          "classification": "internal",
+          "foo": "bar"
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "sak-win-a-session-0193f1a2-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6Indpbi1hIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzAifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13aW4tYS0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdpbi1hLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "invalid-expires-before-issued",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/expires_at"
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "issued_at": "2026-12-11T04:00:00.000Z",
+        "expires_at": "2026-12-10T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "sak-win-a-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "wsl-b",
+          "kind": "role",
+          "id": "ops"
+        },
+        "topic": "task",
+        "body": "anchor: docs/plan/x.md; commit abc1234",
+        "body_type": "text/markdown",
+        "reply_to": null,
+        "expect": "ack",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "headers": {
+          "classification": "internal"
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "sak-win-a-session-0193f1a2-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6Indpbi1hIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzAifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13aW4tYS0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdpbi1hLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "invalid-nonce-length",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/nonce"
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "issued_at": "2026-12-11T04:00:00.000Z",
+        "expires_at": "2026-12-18T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "sak-win-a-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "wsl-b",
+          "kind": "role",
+          "id": "ops"
+        },
+        "topic": "task",
+        "body": "anchor: docs/plan/x.md; commit abc1234",
+        "body_type": "text/markdown",
+        "reply_to": null,
+        "expect": "ack",
+        "seq": 1,
+        "nonce": "AAAA",
+        "headers": {
+          "classification": "internal"
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "sak-win-a-session-0193f1a2-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6Indpbi1hIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzAifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13aW4tYS0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdpbi1hLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "invalid-seq-negative",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/seq"
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "issued_at": "2026-12-11T04:00:00.000Z",
+        "expires_at": "2026-12-18T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "sak-win-a-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "wsl-b",
+          "kind": "role",
+          "id": "ops"
+        },
+        "topic": "task",
+        "body": "anchor: docs/plan/x.md; commit abc1234",
+        "body_type": "text/markdown",
+        "reply_to": null,
+        "expect": "ack",
+        "seq": -1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "headers": {
+          "classification": "internal"
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "sak-win-a-session-0193f1a2-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6Indpbi1hIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzAifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13aW4tYS0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdpbi1hLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "invalid-id-not-uuidv7",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/id"
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-4e8f-9a01-2b3c4d5e6f70",
+        "issued_at": "2026-12-11T04:00:00.000Z",
+        "expires_at": "2026-12-18T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "sak-win-a-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "wsl-b",
+          "kind": "role",
+          "id": "ops"
+        },
+        "topic": "task",
+        "body": "anchor: docs/plan/x.md; commit abc1234",
+        "body_type": "text/markdown",
+        "reply_to": null,
+        "expect": "ack",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "headers": {
+          "classification": "internal"
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "sak-win-a-session-0193f1a2-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6Indpbi1hIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzAifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13aW4tYS0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdpbi1hLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "invalid-missing-cert",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/cert"
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "issued_at": "2026-12-11T04:00:00.000Z",
+        "expires_at": "2026-12-18T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "sak-win-a-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "wsl-b",
+          "kind": "role",
+          "id": "ops"
+        },
+        "topic": "task",
+        "body": "anchor: docs/plan/x.md; commit abc1234",
+        "body_type": "text/markdown",
+        "reply_to": null,
+        "expect": "ack",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "headers": {
+          "classification": "internal"
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "sak-win-a-session-0193f1a2-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        }
+      }
+    },
+    {
+      "name": "invalid-from-id",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/from/id"
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "issued_at": "2026-12-11T04:00:00.000Z",
+        "expires_at": "2026-12-18T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-not-a-uuid",
+          "key_id": "sak-win-a-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "wsl-b",
+          "kind": "role",
+          "id": "ops"
+        },
+        "topic": "task",
+        "body": "anchor: docs/plan/x.md; commit abc1234",
+        "body_type": "text/markdown",
+        "reply_to": null,
+        "expect": "ack",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "headers": {
+          "classification": "internal"
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "sak-win-a-session-0193f1a2-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6Indpbi1hIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzAifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13aW4tYS0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdpbi1hLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "invalid-to-kind-legacy",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/to/kind"
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "issued_at": "2026-12-11T04:00:00.000Z",
+        "expires_at": "2026-12-18T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "sak-win-a-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "wsl-b",
+          "kind": "legacy",
+          "id": "ops"
+        },
+        "topic": "task",
+        "body": "anchor: docs/plan/x.md; commit abc1234",
+        "body_type": "text/markdown",
+        "reply_to": null,
+        "expect": "ack",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "headers": {
+          "classification": "internal"
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "sak-win-a-session-0193f1a2-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6Indpbi1hIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzAifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13aW4tYS0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdpbi1hLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "invalid-legacy-cross-realm",
+      "expect": {
+        "valid": false,
+        "code": "E_POLICY",
+        "path": "/to/realm"
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "issued_at": "2026-12-11T04:00:00.000Z",
+        "expires_at": "2026-12-18T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "legacy",
+          "id": "legacy:v1-session-abc",
+          "key_id": "legacy-import"
+        },
+        "to": {
+          "realm": "wsl-b",
+          "kind": "role",
+          "id": "main"
+        },
+        "topic": "info",
+        "body": "legacy v1 body (synthetic)",
+        "body_type": "text/plain",
+        "reply_to": null,
+        "expect": "none",
+        "seq": 1,
+        "nonce": "BBBBBBBBBBBBBBBBBBBBBQ",
+        "headers": {
+          "classification": "legacy"
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "legacy-import",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6Indpbi1hIiwic3ViamVjdCI6eyJraW5kIjoibGVnYWN5IiwiaWQiOiJsZWdhY3k6djEtc2Vzc2lvbi1hYmMifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsiaW1wb3J0Il0sInZhbGlkX2Zyb20iOiIyMDI2LTEyLTAxVDAwOjAwOjAwLjAwMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjctMDMtMDFUMDA6MDA6MDAuMDAwWiIsInJpa19rZXlfaWQiOiJyaWstd2luLWEtMjAyNjEyMTEiLCJzaWciOnsiYWxnIjoiRWQyNTUxOSIsImtleV9pZCI6InJpay13aW4tYS0yMDI2MTIxMSIsInZhbHVlIjoiQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkIifX0",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "invalid-legacy-classification",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/headers/classification"
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "issued_at": "2026-12-11T04:00:00.000Z",
+        "expires_at": "2026-12-18T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "legacy",
+          "id": "legacy:v1-session-abc",
+          "key_id": "legacy-import"
+        },
+        "to": {
+          "realm": "win-a",
+          "kind": "role",
+          "id": "main"
+        },
+        "topic": "info",
+        "body": "legacy v1 body (synthetic)",
+        "body_type": "text/plain",
+        "reply_to": null,
+        "expect": "none",
+        "seq": 1,
+        "nonce": "BBBBBBBBBBBBBBBBBBBBBQ",
+        "headers": {
+          "classification": "internal"
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "legacy-import",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6Indpbi1hIiwic3ViamVjdCI6eyJraW5kIjoibGVnYWN5IiwiaWQiOiJsZWdhY3k6djEtc2Vzc2lvbi1hYmMifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsiaW1wb3J0Il0sInZhbGlkX2Zyb20iOiIyMDI2LTEyLTAxVDAwOjAwOjAwLjAwMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjctMDMtMDFUMDA6MDA6MDAuMDAwWiIsInJpa19rZXlfaWQiOiJyaWstd2luLWEtMjAyNjEyMTEiLCJzaWciOnsiYWxnIjoiRWQyNTUxOSIsImtleV9pZCI6InJpay13aW4tYS0yMDI2MTIxMSIsInZhbHVlIjoiQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkIifX0",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "invalid-legacy-trust-on-native",
+      "expect": {
+        "valid": false,
+        "code": "E_POLICY",
+        "path": "/headers/classification"
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "issued_at": "2026-12-11T04:00:00.000Z",
+        "expires_at": "2026-12-18T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "sak-win-a-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "wsl-b",
+          "kind": "role",
+          "id": "ops"
+        },
+        "topic": "task",
+        "body": "anchor: docs/plan/x.md; commit abc1234",
+        "body_type": "text/markdown",
+        "reply_to": null,
+        "expect": "ack",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "headers": {
+          "classification": "legacy"
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "sak-win-a-session-0193f1a2-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6Indpbi1hIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzAifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13aW4tYS0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdpbi1hLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "invalid-attachment-uri",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/headers/attachments/0/uri"
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "issued_at": "2026-12-11T04:00:00.000Z",
+        "expires_at": "2026-12-18T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "sak-win-a-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "wsl-b",
+          "kind": "role",
+          "id": "ops"
+        },
+        "topic": "task",
+        "body": "anchor: docs/plan/x.md; commit abc1234",
+        "body_type": "text/markdown",
+        "reply_to": null,
+        "expect": "ack",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "headers": {
+          "classification": "internal",
+          "attachments": [
+            {
+              "name": "x",
+              "uri": "file:///etc/passwd",
+              "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "size": 1
+            }
+          ]
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "sak-win-a-session-0193f1a2-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6Indpbi1hIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzAifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13aW4tYS0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdpbi1hLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "invalid-receipt-missing-state",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/headers/receipt_state"
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71",
+        "issued_at": "2026-12-11T04:05:00.000Z",
+        "expires_at": "2026-12-12T04:05:00.000Z",
+        "from": {
+          "realm": "wsl-b",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71",
+          "key_id": "sak-wsl-b-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70"
+        },
+        "topic": "receipt",
+        "body": "",
+        "body_type": "text/plain",
+        "reply_to": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "expect": "none",
+        "seq": 2,
+        "nonce": "BBBBBBBBBBBBBBBBBBBBBQ",
+        "headers": {
+          "receipt_for": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "receipt_code": null,
+          "wake": false
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "sak-wsl-b-session-0193f1a2-20261211",
+          "value": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6IndzbC1iIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzEifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13c2wtYi0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdzbC1iLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "invalid-receipt-wake-on-consumed",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/headers/wake"
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71",
+        "issued_at": "2026-12-11T04:05:00.000Z",
+        "expires_at": "2026-12-12T04:05:00.000Z",
+        "from": {
+          "realm": "wsl-b",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71",
+          "key_id": "sak-wsl-b-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70"
+        },
+        "topic": "receipt",
+        "body": "",
+        "body_type": "text/plain",
+        "reply_to": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "expect": "none",
+        "seq": 2,
+        "nonce": "BBBBBBBBBBBBBBBBBBBBBQ",
+        "headers": {
+          "receipt_for": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "receipt_state": "consumed",
+          "receipt_code": null,
+          "wake": true
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "sak-wsl-b-session-0193f1a2-20261211",
+          "value": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6IndzbC1iIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzEifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13c2wtYi0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdzbC1iLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "invalid-receipt-reply-to-mismatch",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/reply_to"
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71",
+        "issued_at": "2026-12-11T04:05:00.000Z",
+        "expires_at": "2026-12-12T04:05:00.000Z",
+        "from": {
+          "realm": "wsl-b",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71",
+          "key_id": "sak-wsl-b-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70"
+        },
+        "topic": "receipt",
+        "body": "",
+        "body_type": "text/plain",
+        "reply_to": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71",
+        "expect": "none",
+        "seq": 2,
+        "nonce": "BBBBBBBBBBBBBBBBBBBBBQ",
+        "headers": {
+          "receipt_for": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "receipt_state": "consumed",
+          "receipt_code": null,
+          "wake": false
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "sak-wsl-b-session-0193f1a2-20261211",
+          "value": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6IndzbC1iIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzEifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13c2wtYi0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdzbC1iLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "valid-receipt-delivered-woke-false-value-ignored",
+      "expect": {
+        "valid": true
+      },
+      "value": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71",
+        "issued_at": "2026-12-11T04:05:00.000Z",
+        "expires_at": "2026-12-12T04:05:00.000Z",
+        "from": {
+          "realm": "wsl-b",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71",
+          "key_id": "sak-wsl-b-session-0193f1a2-20261211"
+        },
+        "to": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70"
+        },
+        "topic": "receipt",
+        "body": "",
+        "body_type": "text/plain",
+        "reply_to": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "expect": "none",
+        "seq": 2,
+        "nonce": "BBBBBBBBBBBBBBBBBBBBBQ",
+        "headers": {
+          "receipt_for": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "receipt_state": "delivered",
+          "receipt_code": null,
+          "wake": true
+        },
+        "ext": {},
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "sak-wsl-b-session-0193f1a2-20261211",
+          "value": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+        },
+        "cert": {
+          "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6IndzbC1iIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzEifSwic2FrX3B1YiI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCIsInJlY2VpdmUiXSwidmFsaWRfZnJvbSI6IjIwMjYtMTItMDFUMDA6MDA6MDAuMDAwWiIsInZhbGlkX3VudGlsIjoiMjAyNy0wMy0wMVQwMDowMDowMC4wMDBaIiwicmlrX2tleV9pZCI6InJpay13c2wtYi0yMDI2MTIxMSIsInNpZyI6eyJhbGciOiJFZDI1NTE5Iiwia2V5X2lkIjoicmlrLXdzbC1iLTIwMjYxMjExIiwidmFsdWUiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQiJ9fQ",
+          "rik_fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    }
+  ]
+}

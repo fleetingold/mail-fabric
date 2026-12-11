@@ -1,0 +1,154 @@
+{
+  "version": 0,
+  "kind": "error",
+  "cases": [
+    {
+      "name": "valid-realm-denied",
+      "expect": {
+        "valid": true
+      },
+      "value": {
+        "type": "error",
+        "v": 0,
+        "ts": "2026-12-11T04:00:03.000Z",
+        "payload": {
+          "code": "E_REALM_DENIED",
+          "num": 2002,
+          "message": "synthetic error",
+          "retryable": false,
+          "retry_after_ms": null,
+          "detail": null,
+          "connection_id": null
+        }
+      }
+    },
+    {
+      "name": "valid-rate-limit",
+      "expect": {
+        "valid": true
+      },
+      "value": {
+        "type": "error",
+        "v": 0,
+        "ts": "2026-12-11T04:00:03.000Z",
+        "payload": {
+          "code": "E_RATE_LIMIT",
+          "num": 3002,
+          "message": "synthetic error",
+          "retryable": true,
+          "retry_after_ms": 1000,
+          "detail": null,
+          "connection_id": null
+        }
+      }
+    },
+    {
+      "name": "valid-duplicate-informational",
+      "expect": {
+        "valid": true
+      },
+      "value": {
+        "type": "error",
+        "v": 0,
+        "ts": "2026-12-11T04:00:03.000Z",
+        "payload": {
+          "code": "E_DUPLICATE",
+          "num": 4003,
+          "message": "synthetic error",
+          "retryable": false,
+          "retry_after_ms": null,
+          "detail": null,
+          "connection_id": null
+        }
+      }
+    },
+    {
+      "name": "invalid-unknown-code",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/payload/code"
+      },
+      "value": {
+        "type": "error",
+        "v": 0,
+        "ts": "2026-12-11T04:00:03.000Z",
+        "payload": {
+          "code": "E_NOT_A_CODE",
+          "num": 1999,
+          "message": "synthetic error",
+          "retryable": false,
+          "retry_after_ms": null,
+          "detail": null,
+          "connection_id": null
+        }
+      }
+    },
+    {
+      "name": "invalid-num-mismatch",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/payload/num"
+      },
+      "value": {
+        "type": "error",
+        "v": 0,
+        "ts": "2026-12-11T04:00:03.000Z",
+        "payload": {
+          "code": "E_REALM_DENIED",
+          "num": 9999,
+          "message": "synthetic error",
+          "retryable": false,
+          "retry_after_ms": null,
+          "detail": null,
+          "connection_id": null
+        }
+      }
+    },
+    {
+      "name": "invalid-retryable-mismatch",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/payload/retryable"
+      },
+      "value": {
+        "type": "error",
+        "v": 0,
+        "ts": "2026-12-11T04:00:03.000Z",
+        "payload": {
+          "code": "E_POLICY",
+          "num": 3000,
+          "message": "synthetic error",
+          "retryable": true,
+          "retry_after_ms": null,
+          "detail": null,
+          "connection_id": null
+        }
+      }
+    },
+    {
+      "name": "invalid-retry-after-on-terminal",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/payload/retry_after_ms"
+      },
+      "value": {
+        "type": "error",
+        "v": 0,
+        "ts": "2026-12-11T04:00:03.000Z",
+        "payload": {
+          "code": "E_POLICY",
+          "num": 3000,
+          "message": "synthetic error",
+          "retryable": false,
+          "retry_after_ms": 500,
+          "detail": null,
+          "connection_id": null
+        }
+      }
+    }
+  ]
+}

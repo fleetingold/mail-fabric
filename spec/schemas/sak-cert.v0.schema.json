@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mf:0:sak-cert",
+  "title": "Mail Fabric v0 SAK certificate",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "realm",
+    "subject",
+    "sak_pub",
+    "capabilities",
+    "valid_from",
+    "valid_until",
+    "rik_key_id",
+    "sig"
+  ],
+  "properties": {
+    "v": { "const": 0 },
+    "type": { "const": "sak-cert" },
+    "realm": { "type": "string", "pattern": "^[a-z][a-z0-9-]{2,31}$" },
+    "subject": {
+      "type": "object",
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": { "enum": ["session", "device", "legacy"] },
+        "id": { "type": "string", "minLength": 1, "maxLength": 256 }
+      },
+      "additionalProperties": false
+    },
+    "sak_pub": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
+    "capabilities": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": ["send", "receive", "role.claim", "role.transfer", "import"]
+      }
+    },
+    "valid_from": { "type": "string", "format": "mf-timestamp" },
+    "valid_until": { "type": "string", "format": "mf-timestamp" },
+    "rik_key_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "sig": {
+      "type": "object",
+      "required": ["alg", "key_id", "value"],
+      "properties": {
+        "alg": { "const": "Ed25519" },
+        "key_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "value": { "type": "string", "pattern": "^[A-Za-z0-9_-]{86}$" }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

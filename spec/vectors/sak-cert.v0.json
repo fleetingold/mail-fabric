@@ -1,0 +1,178 @@
+{
+  "version": 0,
+  "kind": "sak-cert",
+  "cases": [
+    {
+      "name": "valid-win-session-cert",
+      "expect": {
+        "valid": true
+      },
+      "value": {
+        "v": 0,
+        "type": "sak-cert",
+        "realm": "win-a",
+        "subject": {
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70"
+        },
+        "sak_pub": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "capabilities": [
+          "send",
+          "receive"
+        ],
+        "valid_from": "2026-12-01T00:00:00.000Z",
+        "valid_until": "2027-03-01T00:00:00.000Z",
+        "rik_key_id": "rik-win-a-20261211",
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "rik-win-a-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        }
+      }
+    },
+    {
+      "name": "valid-wsl-session-cert",
+      "expect": {
+        "valid": true
+      },
+      "value": {
+        "v": 0,
+        "type": "sak-cert",
+        "realm": "wsl-b",
+        "subject": {
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71"
+        },
+        "sak_pub": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "capabilities": [
+          "send",
+          "receive"
+        ],
+        "valid_from": "2026-12-01T00:00:00.000Z",
+        "valid_until": "2027-03-01T00:00:00.000Z",
+        "rik_key_id": "rik-wsl-b-20261211",
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "rik-wsl-b-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        }
+      }
+    },
+    {
+      "name": "valid-legacy-cert",
+      "expect": {
+        "valid": true
+      },
+      "value": {
+        "v": 0,
+        "type": "sak-cert",
+        "realm": "win-a",
+        "subject": {
+          "kind": "legacy",
+          "id": "legacy:v1-session-abc"
+        },
+        "sak_pub": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "capabilities": [
+          "import"
+        ],
+        "valid_from": "2026-12-01T00:00:00.000Z",
+        "valid_until": "2027-03-01T00:00:00.000Z",
+        "rik_key_id": "rik-win-a-20261211",
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "rik-win-a-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        }
+      }
+    },
+    {
+      "name": "invalid-sak-pub-length",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/sak_pub"
+      },
+      "value": {
+        "v": 0,
+        "type": "sak-cert",
+        "realm": "win-a",
+        "subject": {
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70"
+        },
+        "sak_pub": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "capabilities": [
+          "send",
+          "receive"
+        ],
+        "valid_from": "2026-12-01T00:00:00.000Z",
+        "valid_until": "2027-03-01T00:00:00.000Z",
+        "rik_key_id": "rik-win-a-20261211",
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "rik-win-a-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        }
+      }
+    },
+    {
+      "name": "invalid-cert-sig-alg",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/sig/alg"
+      },
+      "value": {
+        "v": 0,
+        "type": "sak-cert",
+        "realm": "win-a",
+        "subject": {
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70"
+        },
+        "sak_pub": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "capabilities": [
+          "send",
+          "receive"
+        ],
+        "valid_from": "2026-12-01T00:00:00.000Z",
+        "valid_until": "2027-03-01T00:00:00.000Z",
+        "rik_key_id": "rik-win-a-20261211",
+        "sig": {
+          "alg": "none",
+          "key_id": "rik-win-a-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        }
+      }
+    },
+    {
+      "name": "invalid-capability",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO",
+        "path": "/capabilities/0"
+      },
+      "value": {
+        "v": 0,
+        "type": "sak-cert",
+        "realm": "win-a",
+        "subject": {
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70"
+        },
+        "sak_pub": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "capabilities": [
+          "admin"
+        ],
+        "valid_from": "2026-12-01T00:00:00.000Z",
+        "valid_until": "2027-03-01T00:00:00.000Z",
+        "rik_key_id": "rik-win-a-20261211",
+        "sig": {
+          "alg": "Ed25519",
+          "key_id": "rik-win-a-20261211",
+          "value": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        }
+      }
+    }
+  ]
+}

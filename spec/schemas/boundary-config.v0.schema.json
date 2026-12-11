@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mf:0:boundary-config",
+  "title": "Mail Fabric v0 realm boundary guard configuration",
+  "type": "object",
+  "required": [
+    "realm_id",
+    "platform",
+    "store_path",
+    "fs_type",
+    "dir_mode",
+    "file_mode",
+    "shared_windows_mailbox",
+    "shared_role_registry",
+    "credential_source",
+    "listen",
+    "cross_realm_presence"
+  ],
+  "properties": {
+    "realm_id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{2,31}$" },
+    "platform": { "enum": ["wsl", "windows", "linux", "macos"] },
+    "store_path": { "type": "string", "minLength": 1, "maxLength": 1024 },
+    "fs_type": {
+      "enum": [
+        "ext4",
+        "xfs",
+        "btrfs",
+        "zfs",
+        "ntfs",
+        "refs",
+        "apfs",
+        "9p",
+        "drvfs",
+        "cifs",
+        "nfs",
+        "smb"
+      ]
+    },
+    "dir_mode": { "type": "string", "pattern": "^0[0-7]{3}$" },
+    "file_mode": { "type": "string", "pattern": "^0[0-7]{3}$" },
+    "shared_windows_mailbox": { "type": "boolean" },
+    "shared_role_registry": { "type": "boolean" },
+    "v1_mailbox_path": { "type": ["string", "null"], "maxLength": 1024 },
+    "credential_source": {
+      "enum": [
+        "none",
+        "os-keystore",
+        "file",
+        "windows-dpapi",
+        "windows-credentials-yaml"
+      ]
+    },
+    "credential_path": { "type": ["string", "null"], "maxLength": 1024 },
+    "listen": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["unix", "pipe", "loopback", "public"] },
+        "address": { "type": ["string", "null"], "maxLength": 256 }
+      },
+      "additionalProperties": false
+    },
+    "backup_path": { "type": ["string", "null"], "maxLength": 1024 },
+    "cross_realm_presence": { "enum": ["none", "coarse", "full"] }
+  },
+  "additionalProperties": false
+}

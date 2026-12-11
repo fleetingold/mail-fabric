@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mf:0:error",
+  "title": "Mail Fabric v0 error frame",
+  "type": "object",
+  "required": ["type", "v", "payload"],
+  "properties": {
+    "type": { "const": "error" },
+    "v": { "const": 0 },
+    "ts": { "type": "string", "format": "mf-timestamp" },
+    "payload": {
+      "type": "object",
+      "required": ["code", "num", "message", "retryable"],
+      "properties": {
+        "code": { "type": "string", "pattern": "^E_[A-Z0-9_]+$" },
+        "num": { "type": "integer", "minimum": 1000, "maximum": 5999 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "retryable": { "type": "boolean" },
+        "retry_after_ms": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "detail": { "type": ["object", "null"] },
+        "connection_id": { "type": ["string", "null"], "maxLength": 128 }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": true
+}

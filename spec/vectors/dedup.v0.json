@@ -1,0 +1,86 @@
+{
+  "version": 0,
+  "kind": "dedup",
+  "cases": [
+    {
+      "name": "key-basic",
+      "origin_realm": "win-a",
+      "msg_id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+      "expect": {
+        "valid": true,
+        "key": "win-a:0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70"
+      }
+    },
+    {
+      "name": "key-other-realm",
+      "origin_realm": "wsl-b",
+      "msg_id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+      "expect": {
+        "valid": true,
+        "key": "wsl-b:0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70"
+      }
+    },
+    {
+      "name": "invalid-uppercase-realm",
+      "origin_realm": "Win-A",
+      "msg_id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO"
+      }
+    },
+    {
+      "name": "invalid-msg-id",
+      "origin_realm": "win-a",
+      "msg_id": "0193f1a2-7c4d-4e8f-9a01-2b3c4d5e6f71",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO"
+      }
+    }
+  ],
+  "decision_cases": [
+    {
+      "name": "same-key-different-body-is-duplicate",
+      "first": {
+        "origin_realm": "win-a",
+        "msg_id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "body": "a"
+      },
+      "second": {
+        "origin_realm": "win-a",
+        "msg_id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "body": "b"
+      },
+      "expect": "duplicate"
+    },
+    {
+      "name": "same-id-different-realm-is-distinct",
+      "first": {
+        "origin_realm": "win-a",
+        "msg_id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "body": "a"
+      },
+      "second": {
+        "origin_realm": "wsl-b",
+        "msg_id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "body": "a"
+      },
+      "expect": "distinct"
+    },
+    {
+      "name": "same-realm-different-id-is-distinct",
+      "first": {
+        "origin_realm": "win-a",
+        "msg_id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "body": "a"
+      },
+      "second": {
+        "origin_realm": "win-a",
+        "msg_id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71",
+        "body": "a"
+      },
+      "expect": "distinct"
+    }
+  ]
+}

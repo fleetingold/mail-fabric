@@ -1,0 +1,12 @@
+{
+  "id": "node",
+  "language": "node",
+  "protocol": "mf/0",
+  "status": "skeleton",
+  "cwd": "impl/node",
+  "run": ["node", "src/main.mjs", "conformance"],
+  "build": null,
+  "toolchain": { "command": "node", "version_args": ["--version"] },
+  "capabilities": ["boundary-guard"],
+  "notes": "P1 reference skeleton. No network listener, no store, no keys, no mailbox or credential access. L2 behavior is pending."
+}

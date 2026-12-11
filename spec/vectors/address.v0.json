@@ -1,0 +1,216 @@
+{
+  "version": 0,
+  "kind": "address",
+  "cases": [
+    {
+      "name": "local-role",
+      "input": "role:main",
+      "expect": {
+        "valid": true,
+        "scope": "local",
+        "realm": null,
+        "kind": "role",
+        "name": "main"
+      }
+    },
+    {
+      "name": "local-session",
+      "input": "session:session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+      "expect": {
+        "valid": true,
+        "scope": "local",
+        "realm": null,
+        "kind": "session",
+        "name": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70"
+      }
+    },
+    {
+      "name": "local-device",
+      "input": "device:dev-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+      "expect": {
+        "valid": true,
+        "scope": "local",
+        "realm": null,
+        "kind": "device",
+        "name": "dev-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70"
+      }
+    },
+    {
+      "name": "realm-role",
+      "input": "mf://wsl-b/role/ops",
+      "expect": {
+        "valid": true,
+        "scope": "realm",
+        "realm": "wsl-b",
+        "kind": "role",
+        "name": "ops"
+      }
+    },
+    {
+      "name": "realm-session",
+      "input": "mf://win-a/session/session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+      "expect": {
+        "valid": true,
+        "scope": "realm",
+        "realm": "win-a",
+        "kind": "session",
+        "name": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70"
+      }
+    },
+    {
+      "name": "realm-device",
+      "input": "mf://mob-d/device/dev-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+      "expect": {
+        "valid": true,
+        "scope": "realm",
+        "realm": "mob-d",
+        "kind": "device",
+        "name": "dev-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70"
+      }
+    },
+    {
+      "name": "invalid-uppercase-role",
+      "input": "role:Main",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO"
+      }
+    },
+    {
+      "name": "invalid-short-role",
+      "input": "role:a",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO"
+      }
+    },
+    {
+      "name": "invalid-dotdot",
+      "input": "role:..",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO"
+      }
+    },
+    {
+      "name": "invalid-slash",
+      "input": "role:ma/in",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO"
+      }
+    },
+    {
+      "name": "invalid-backslash",
+      "input": "role:ma\\in",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO"
+      }
+    },
+    {
+      "name": "invalid-percent",
+      "input": "role:ma%2Fin",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO"
+      }
+    },
+    {
+      "name": "invalid-uppercase-realm",
+      "input": "mf://WSL-B/role/ops",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO"
+      }
+    },
+    {
+      "name": "invalid-uppercase-kind",
+      "input": "mf://wsl-b/ROLE/ops",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO"
+      }
+    },
+    {
+      "name": "invalid-extra-segment",
+      "input": "mf://wsl-b/role/ops/extra",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO"
+      }
+    },
+    {
+      "name": "invalid-empty-name",
+      "input": "mf://wsl-b/role/",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO"
+      }
+    },
+    {
+      "name": "invalid-session-uuid",
+      "input": "session:not-a-uuid",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO"
+      }
+    },
+    {
+      "name": "invalid-empty-local",
+      "input": "role:",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO"
+      }
+    },
+    {
+      "name": "invalid-leading-space",
+      "input": "role: main",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO"
+      }
+    },
+    {
+      "name": "invalid-query",
+      "input": "mf://wsl-b/role/ops?x=1",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO"
+      }
+    },
+    {
+      "name": "invalid-unicode-role",
+      "input": "role:ümlaut",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO"
+      }
+    },
+    {
+      "name": "invalid-realm-too-short",
+      "input": "mf://w/role/ops",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO"
+      }
+    },
+    {
+      "name": "invalid-role-too-long",
+      "input": "role:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO"
+      }
+    },
+    {
+      "name": "invalid-nul",
+      "input": "role:ma\u0000in",
+      "expect": {
+        "valid": false,
+        "code": "E_PROTO"
+      }
+    }
+  ]
+}

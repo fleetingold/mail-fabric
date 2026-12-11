@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mf:0:manifest",
+  "title": "Mail Fabric v0 conformance manifest",
+  "type": "object",
+  "required": ["protocol", "impl", "capabilities", "conformance", "limits"],
+  "properties": {
+    "protocol": { "const": "mf/0" },
+    "impl": {
+      "type": "object",
+      "required": ["id", "language", "version", "status"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^(rust|go|node)$" },
+        "language": { "enum": ["rust", "go", "node"] },
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[A-Za-z0-9.-]+)?$"
+        },
+        "status": { "enum": ["skeleton", "partial", "core"] },
+        "build": { "type": ["string", "null"], "maxLength": 512 }
+      },
+      "additionalProperties": false
+    },
+    "capabilities": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" }
+    },
+    "conformance": {
+      "type": "object",
+      "required": ["control", "tiers", "pending"],
+      "properties": {
+        "control": { "const": 0 },
+        "tiers": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": ["L0-static", "L1-control", "L2-behavior", "L3-interop", "L4-chaos"]
+          }
+        },
+        "pending": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 }
+        }
+      },
+      "additionalProperties": false
+    },
+    "limits": {
+      "type": "object",
+      "required": ["max_frame_bytes", "max_body_bytes"],
+      "properties": {
+        "max_frame_bytes": { "type": "integer", "minimum": 1 },
+        "max_body_bytes": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}
