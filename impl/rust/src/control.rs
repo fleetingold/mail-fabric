@@ -2,7 +2,7 @@ use std::io::{self, BufRead, Write};
 
 use serde_json::{json, Value};
 
-use crate::{boundary, manifest};
+use crate::{boundary, l2, manifest};
 
 fn error_meta(code: &str) -> (u32, bool) {
     match code {
@@ -125,6 +125,22 @@ pub fn run() -> i32 {
                     Err(err) => send_err(&mut out, id, "E_PROTO", &err),
                 }
             }
+            // L2 behavior slice (conformance/l2/README.md). Test-only operations; the
+            // durable state root is MF_L2_STATE_DIR.
+            "l2.envelope.verify" | "l2.dedup.check" | "l2.spool.append" | "l2.spool.list" => {
+                let payload = req.get("payload").cloned().unwrap_or(Value::Null);
+                let result = match op {
+                    "l2.envelope.verify" => l2::verify_envelope(&payload),
+                    "l2.dedup.check" => l2::dedup_check(&payload),
+                    "l2.spool.append" => l2::spool_append(&payload),
+                    _ => l2::spool_list(&payload),
+                };
+                match result {
+                    Ok(value) => send_ok(&mut out, id, value),
+                    Err(err) => send_err(&mut out, id, err.code, &err.message),
+                }
+            }
+            "l2.transport.info" => send_ok(&mut out, id, l2::transport_info()),
             "shutdown" => {
                 send_ok(&mut out, id, json!({ "ok": true }));
                 return 0;

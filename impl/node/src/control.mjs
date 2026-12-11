@@ -1,6 +1,7 @@
 import readline from "node:readline";
 import { getManifest } from "./manifest.mjs";
 import { checkBoundary } from "./boundary.mjs";
+import { verifyEnvelope, dedupCheck, spoolAppend, spoolList, transportInfo } from "./l2.mjs";
 
 const MAX_FRAME = 1024 * 1024;
 
@@ -89,6 +90,44 @@ export function runControl({ input = process.stdin, output = process.stdout } = 
         }
         return;
       }
+      case "l2.envelope.verify": {
+        try {
+          const payload = req.payload && typeof req.payload === "object" ? req.payload : {};
+          sendOk(output, id, verifyEnvelope(payload.envelope, payload.public_key));
+        } catch (err) {
+          sendError(output, id, err.code === "E_PROTO" ? "E_PROTO" : "E_INTERNAL", err.message);
+        }
+        return;
+      }
+      case "l2.dedup.check": {
+        try {
+          const payload = req.payload && typeof req.payload === "object" ? req.payload : {};
+          sendOk(output, id, dedupCheck(payload.origin_realm, payload.msg_id));
+        } catch (err) {
+          sendError(output, id, err.code === "E_PROTO" ? "E_PROTO" : "E_INTERNAL", err.message);
+        }
+        return;
+      }
+      case "l2.spool.append": {
+        try {
+          const payload = req.payload && typeof req.payload === "object" ? req.payload : {};
+          sendOk(output, id, spoolAppend(payload.item));
+        } catch (err) {
+          sendError(output, id, err.code === "E_PROTO" ? "E_PROTO" : "E_INTERNAL", err.message);
+        }
+        return;
+      }
+      case "l2.spool.list": {
+        try {
+          sendOk(output, id, spoolList());
+        } catch (err) {
+          sendError(output, id, err.code === "E_PROTO" ? "E_PROTO" : "E_INTERNAL", err.message);
+        }
+        return;
+      }
+      case "l2.transport.info":
+        sendOk(output, id, transportInfo());
+        return;
       case "shutdown":
         shuttingDown = true;
         sendOk(output, id, { ok: true });

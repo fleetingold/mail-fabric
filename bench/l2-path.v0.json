@@ -1,0 +1,36 @@
+{
+  "version": 0,
+  "profile": "l2-envelope-verify",
+  "protocol_release": "mf/1.0.0",
+  "status": "round-1",
+  "scope": "Local control-channel Ed25519 envelope verification only. No transport, no network connections, no store/dedup in this run.",
+  "process_samples": 3,
+  "warmup_requests": 5,
+  "measured_requests": 20,
+  "sizes_bytes": [1024, 65536, 1000000],
+  "size_labels": ["1KB", "64KB", "1MB-lab"],
+  "lab_only": [1000000],
+  "concurrency": {
+    "connections": "NOT_IMPLEMENTED",
+    "transport": "NOT_IMPLEMENTED",
+    "control_requests_100": "measured as a pipelined control-request proxy, NOT network connections"
+  },
+  "not_measured": [
+    "QUIC/WSS/TLS handshake and connection counts (no transport implementation)",
+    "local IPC / Named Pipe / Unix socket (NOT_IMPLEMENTED)",
+    "1/100 concurrent network connections",
+    "end-to-end delivery, ack/receipt state machine, dedup persistence throughput",
+    "queue depth/age, fsync durability throughput, kill -9 recovery",
+    "CPU/GC profiling and memory peak",
+    "cross-implementation interop"
+  ],
+  "not_measured_reason": "The P1/P2 skeletons have no transport or store. Only a local control-channel signature-verification path exists; connection/transport numbers would be fabricated.",
+  "caveats": [
+    "Local Ed25519 verification latency is not Broker throughput or transport capacity.",
+    "The 1MB-lab envelope is sized to stay under the 1 MiB control line limit; it is not a production default (D17-A default is 64 KiB).",
+    "The 100-concurrent-request number is pipelined control requests over one process, not 100 network connections.",
+    "Three process samples and 20 requests per size are a first-round smoke benchmark, not a capacity result.",
+    "The machine is not isolated; no CPU pinning, cgroup or fixed power plan.",
+    "No benchmark number may select the default implementation; D2/D18-A require the full matrix and owner review."
+  ]
+}

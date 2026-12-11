@@ -3,11 +3,13 @@ package control
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"time"
 
 	"mailfabric.local/impl-go/internal/boundary"
+	"mailfabric.local/impl-go/internal/l2"
 	"mailfabric.local/impl-go/internal/manifest"
 )
 
@@ -61,6 +63,24 @@ func write(enc *json.Encoder, id json.RawMessage, ok bool, result any, code stri
 	_ = enc.Encode(resp)
 }
 
+// writeL2 reports one L2 operation outcome. L2 failures carry a control error
+// code (E_PROTO or E_INTERNAL); anything unexpected falls back to E_INTERNAL.
+func writeL2(enc *json.Encoder, id json.RawMessage, result any, err error) {
+	if err == nil {
+		write(enc, id, true, result, "", "")
+		return
+	}
+	code := "E_INTERNAL"
+	message := err.Error()
+	var l2Error *l2.Error
+	if errors.As(err, &l2Error) {
+		if l2Error.Code != "" {
+			code = l2Error.Code
+		}
+		message = l2Error.Message
+	}
+	write(enc, id, false, nil, code, message)
+}
 
 func Run() int {
 	scanner := bufio.NewScanner(os.Stdin)
@@ -128,6 +148,20 @@ func Run() int {
 				continue
 			}
 			write(enc, req.ID, true, result, "", "")
+		case "l2.envelope.verify":
+			result, err := l2.VerifyEnvelope(req.Payload)
+			writeL2(enc, req.ID, result, err)
+		case "l2.dedup.check":
+			result, err := l2.CheckDedup(req.Payload)
+			writeL2(enc, req.ID, result, err)
+		case "l2.spool.append":
+			result, err := l2.AppendSpool(req.Payload)
+			writeL2(enc, req.ID, result, err)
+		case "l2.spool.list":
+			result, err := l2.ListSpool(req.Payload)
+			writeL2(enc, req.ID, result, err)
+		case "l2.transport.info":
+			write(enc, req.ID, true, l2.TransportInfo(), "", "")
 		case "shutdown":
 			write(enc, req.ID, true, map[string]any{"ok": true}, "", "")
 			return 0
@@ -141,5 +175,3 @@ func Run() int {
 	}
 	return 0
 }
-
-

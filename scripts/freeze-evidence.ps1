@@ -1,10 +1,10 @@
-# mf/1.0.0 freeze + toolchain evidence. Writes logs, JUnit, transcripts, bench data
+# mf/1.0.0 freeze + toolchain/L2 evidence. Writes logs, JUnit, transcripts, bench data
 # and MANIFEST.md outside the repo. Does not touch mailbox/role/credentials, production,
 # services or the network. Existing evidence is immutable: refuses to overwrite MANIFEST.md.
 
 [CmdletBinding()]
 param(
-    [string]$EvidenceDir = (Join-Path $env:DSH_HOME 'obs-local/evidence/mail-fabric-p1-20261211/freeze-mf-1.0.0-toolchains')
+    [string]$EvidenceDir = (Join-Path $env:DSH_HOME 'obs-local/evidence/mail-fabric-p1-20261211/l2-behavior-20261211')
 )
 
 $ErrorActionPreference = 'Continue'
@@ -168,9 +168,13 @@ $testFiles = @(
     'conformance/test/spec-lint.test.mjs',
     'conformance/test/schema-validator.test.mjs',
     'impl/node/test/boundary.test.mjs',
-    'impl/node/test/manifest.test.mjs'
+    'impl/node/test/manifest.test.mjs',
+    'migrate/test/v1-import.test.mjs'
 )
 $null = Invoke-Step -Id 'unit-tests' -Exe 'node' -StepArgs (@('--test') + $testFiles) -LogName '11-unit-tests.log'
+$null = Invoke-Step -Id 'migration-dry-run' -Exe 'node' -StepArgs @(
+    'migrate/v1-import.mjs', '--input', 'migrate/fixtures/v1-sample.jsonl', '--dry-run'
+) -LogName '16-migration-dry-run.log'
 
 # 12-15: build/test Go and Rust with the installed toolchains
 $null = Invoke-Step -Id 'go-test' -Exe 'go' -StepArgs @('test', './...') -WorkDir (Join-Path $repo 'impl/go') -LogName '12-go-test.log'
@@ -196,6 +200,19 @@ $null = Invoke-Step -Id 'L1-all' -Exe 'node' -StepArgs @(
     '--evidence', (Join-Path $EvidenceDir '23-conformance-all')
 ) -LogName '23-conformance-all.log'
 
+# 50-51: L2 behavior slice and L2 envelope-verification bench
+$null = Invoke-Step -Id 'L2-all' -Exe 'node' -StepArgs @(
+    'conformance/l2/run-l2.mjs', '--impl', 'all',
+    '--json', (Join-Path $EvidenceDir '50-l2/run.json'),
+    '--junit', (Join-Path $EvidenceDir '50-l2/junit.xml'),
+    '--evidence', (Join-Path $EvidenceDir '50-l2')
+) -LogName '50-l2.log'
+$null = Invoke-Step -Id 'bench-l2' -Exe 'node' -StepArgs @(
+    'bench/l2-harness.mjs', '--impl', 'all',
+    '--out', (Join-Path $EvidenceDir '51-bench-l2/bench-l2-round1.json'),
+    '--report', (Join-Path $EvidenceDir '51-bench-l2/bench-l2-round1.md')
+) -LogName '51-bench-l2.log'
+
 # 40: first-round control-path bench (no message-path claims)
 $null = Invoke-Step -Id 'bench-control-path' -Exe 'node' -StepArgs @(
     'bench/harness.mjs', '--impl', 'all',
@@ -214,13 +231,15 @@ else { $statusOut | Set-Content -LiteralPath (Join-Path $EvidenceDir '30-git-sta
 @(& git show --stat --oneline -1 2>&1) | Set-Content -LiteralPath (Join-Path $EvidenceDir '34-head-commit.txt') -Encoding utf8
 
 $artifactFiles = @(
-    '10-lint.json', '10-lint-junit.xml', '11-unit-tests.log',
+    '10-lint.json', '10-lint-junit.xml', '11-unit-tests.log', '16-migration-dry-run.log',
     '12-go-test.log', '13-go-build.log', '14-cargo-test.log', '15-cargo-build.log',
     '20-conformance-node/run.json', '20-conformance-node/junit.xml', '20-conformance-node/transcript.log', '20-conformance-node/command.json',
     '21-conformance-go/run.json', '21-conformance-go/junit.xml', '21-conformance-go/transcript.log', '21-conformance-go/command.json',
     '22-conformance-rust/run.json', '22-conformance-rust/junit.xml', '22-conformance-rust/transcript.log', '22-conformance-rust/command.json',
     '23-conformance-all/run.json', '23-conformance-all/junit.xml', '23-conformance-all/transcript.log', '23-conformance-all/command.json',
     '40-bench/bench-round1.json', '40-bench/bench-round1.md',
+    '50-l2/run.json', '50-l2/junit.xml', '50-l2/transcript.log',
+    '51-bench-l2/bench-l2-round1.json', '51-bench-l2/bench-l2-round1.md',
     '00-environment.txt', '01-freeze-identity.txt', '02-vector-diff.log',
     '03-freeze-manifest-check.log', '03b-negative-tamper.log',
     '30-git-status.txt', '31-commit.txt', '32-git-log.txt', '33-tag.txt', '34-head-commit.txt'
@@ -262,23 +281,28 @@ __HASHES__
 
 ## Reading
 
-- L0 must be 135/135; unit tests 16/16.
+- L0 must be 135/135; unit tests now include the migration importer (19/19 expected).
 - Node, Go and Rust each run the same frozen conformance suite: expected **161 pass /
   0 fail / 9 skipped / 0 unavailable** per implementation.
 - The strict all-implementation run (no `--allow-unavailable`) is expected **213 pass /
   0 fail / 9 skipped / 0 unavailable**; Go/Rust must be real builds, never PASS by
   availability waiver.
+- L2 behavior slice (P2 extension, not frozen protocol): each implementation must pass the
+  same 11 cases for Ed25519 envelope verification, durable dedup, durable spool and
+  transport.info; expected **33/33 pass** for all three. Transport itself is
+  **NOT_IMPLEMENTED** and is not claimed.
 - Go/Rust `test` and release builds must exit 0. `Cargo.lock` is committed for the Rust
   build; the binaries themselves are ignored build outputs.
-- The bench is **control-path only** (`bench/control-path.v0.json`): cold start,
-  manifest/boundary control RTT, shutdown, working set, binary size. Message/transport/
-  dedup metrics are explicitly not measured because the P1 skeletons do not implement
-  them; no message-path number is claimed.
+- The control-path bench is **control-path only** (`bench/control-path.v0.json`); the L2
+  bench is local Ed25519 verification at 1KB/64KB/1MB-lab only
+  (`bench/l2-path.v0.json`). QUIC/WSS/local IPC and 1/100 network connections are
+  **NOT_IMPLEMENTED**, not faked. Message-path/transport numbers are not claimed.
+- The migration dry run reads only the synthetic fixture; no Windows mailbox data.
 - The tamper check is a negative test: a mutated spec copy must exit 2. The release
   manifest check must still pass on the untouched tree, proving no spec drift after the
   `mf/1.0.0` tag.
-- This is not a P1 exit certificate: L2/L3, local realm, Windows client and the full bench
-  matrix remain pending.
+- This is not a P1 exit certificate: L2 transport/local IPC, L3 interop, local realm,
+  Windows client and the full bench matrix remain pending.
 '@
 $evidenceManifest = $evidenceTemplate
 $evidenceManifest = $evidenceManifest.Replace('__CAPTURED__', (Get-Date).ToString('o'))

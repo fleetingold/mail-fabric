@@ -11,10 +11,13 @@
     "verify:freeze": "node scripts/freeze-manifest.mjs --check",
     "freeze:manifest": "node scripts/freeze-manifest.mjs",
     "lint:spec": "node conformance/bin/mf-conformance.mjs lint",
-    "test": "node --test conformance/test/canonical-json.test.mjs conformance/test/spec-lint.test.mjs conformance/test/schema-validator.test.mjs impl/node/test/boundary.test.mjs impl/node/test/manifest.test.mjs",
+    "test": "node --test conformance/test/canonical-json.test.mjs conformance/test/spec-lint.test.mjs conformance/test/schema-validator.test.mjs impl/node/test/boundary.test.mjs impl/node/test/manifest.test.mjs migrate/test/v1-import.test.mjs",
     "conformance:node": "node conformance/bin/mf-conformance.mjs run --impl node",
-    "conformance:all": "node conformance/bin/mf-conformance.mjs run --impl all --allow-unavailable",
+    "conformance:all": "node conformance/bin/mf-conformance.mjs run --impl all",
+    "conformance:l2": "node conformance/l2/run-l2.mjs --impl all",
+    "migrate:dry": "node migrate/v1-import.mjs --input migrate/fixtures/v1-sample.jsonl --dry-run",
     "bench:control": "node bench/harness.mjs --report bench/reports/20261211-round1.md",
+    "bench:l2": "node bench/l2-harness.mjs --report bench/reports/20261211-l2-round1.md",
     "check": "npm run verify:freeze && npm run lint:spec && npm test && npm run conformance:node"
   }
 }
