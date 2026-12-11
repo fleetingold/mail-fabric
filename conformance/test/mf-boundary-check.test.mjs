@@ -106,7 +106,9 @@ test("this repository passes with explicit exemptions", () => {
     `stale exemptions: ${result.unusedExemptions.map((entry) => entry.path).join(", ")}`
   );
   const applied = result.exemptions.filter((entry) => entry.suppressed > 0);
-  assert.ok(applied.length >= 5, `expected >=5 applied exemptions, got ${applied.length}`);
+  assert.ok(applied.length >= 6, `expected >=6 applied exemptions, got ${applied.length}`);
+  assert.ok(result.adapterScope.includes("adapters/dsh-v1"));
+  assert.ok(result.scanned.adapterFiles >= 3);
 });
 
 test("blocks @deepseek-ai/* imports", () => {
@@ -237,6 +239,122 @@ test("blocks .session-mailbox and owner.json references, case-insensitively", ()
   );
   const tokens = new Set(result.violations.map((violation) => violation.token));
   assert.deepEqual([...tokens].sort(), [".session-mailbox", "owner.json"]);
+});
+
+test("blocks core imports of any adapter", () => {
+  const result = withFixture(
+    {
+      "impl/node/src/leak.mjs":
+        'import { stageRecord } from "../../../adapters/dsh-v1/adapter.mjs";\n',
+      "impl/go/internal/x.go": 'package x\n\nimport "example.com/mail-fabric/adapters/dsh-v1"\n',
+      "impl/rust/src/x.rs": "use adapters::dsh_v1::stage;\n",
+    },
+    (root) => checkBoundary({ root })
+  );
+
+  assert.equal(result.ok, false);
+  assert.equal(result.violations.length, 3);
+  assert.ok(
+    result.violations.every((violation) => violation.rule === "core-imports-adapter"),
+    JSON.stringify(result.violations)
+  );
+  assert.deepEqual(
+    result.violations.map((violation) => violation.file).sort(),
+    ["impl/go/internal/x.go", "impl/node/src/leak.mjs", "impl/rust/src/x.rs"]
+  );
+});
+
+test("blocks dynamic core imports of adapters", () => {
+  const result = withFixture(
+    {
+      "conformance/lib/leak.mjs":
+        'const mod = await import("../../adapters/dsh-v1/adapter.mjs");\nexport default mod;\n',
+    },
+    (root) => checkBoundary({ root })
+  );
+
+  assert.equal(result.ok, false);
+  assert.equal(result.violations.length, 1);
+  assert.equal(result.violations[0].rule, "core-imports-adapter");
+  assert.equal(result.violations[0].line, 1);
+});
+
+test("allows an adapter to depend on core (one-way)", () => {
+  const result = withFixture(
+    {
+      "adapters/dsh-v1/adapter.mjs":
+        'import { canonical } from "../../impl/node/src/canonical.mjs";\nexport const value = canonical;\n',
+    },
+    (root) => checkBoundary({ root })
+  );
+
+  assert.equal(result.ok, true, JSON.stringify(result.violations));
+  assert.equal(result.scanned.adapterFiles, 1);
+});
+
+test("blocks live artifacts in the read-only adapter", () => {
+  const result = withFixture(
+    {
+      "adapters/dsh-v1/adapter.mjs":
+        'const a = ".session-mailbox";\nconst b = "owner.json";\n',
+      "adapters/dsh-v1/cli.mjs": 'const c = ".credentials.yaml";\nconst d = "DPAPI";\n',
+    },
+    (root) => checkBoundary({ root })
+  );
+
+  assert.equal(result.ok, false);
+  assert.equal(
+    result.violations.filter((violation) => violation.rule === "adapter-live-reference").length,
+    4
+  );
+  const tokens = new Set(result.violations.map((violation) => violation.token));
+  assert.deepEqual([...tokens].sort(), [
+    ".credentials",
+    ".session-mailbox",
+    "dpapi",
+    "owner.json",
+  ]);
+});
+
+test("clean adapter fixture passes and stays optional", () => {
+  const clean = withFixture(
+    {
+      "adapters/dsh-v1/adapter.mjs": "export const stage = (value) => value;\n",
+    },
+    (root) => checkBoundary({ root })
+  );
+
+  assert.equal(clean.ok, true, JSON.stringify(clean.violations));
+  assert.equal(clean.scanned.adapterFiles, 1);
+
+  const noAdapter = withFixture(
+    {
+      "impl/node/src/main.mjs": "export const ok = 1;\n",
+    },
+    (root) => checkBoundary({ root })
+  );
+  assert.equal(noAdapter.ok, true);
+  assert.equal(noAdapter.scanned.adapterFiles, 0);
+});
+
+test("adapter exemption is exact-path, not directory-wide", () => {
+  const result = withFixture(
+    {
+      "adapters/dsh-v1/test/adapter-boundary.test.mjs":
+        'const token = ".session-mailbox";\n',
+      "adapters/dsh-v1/test/other.test.mjs": 'const token = ".session-mailbox";\n',
+    },
+    (root) => checkBoundary({ root })
+  );
+
+  assert.equal(result.ok, false);
+  assert.equal(result.violations.length, 1);
+  assert.equal(result.violations[0].file, "adapters/dsh-v1/test/other.test.mjs");
+  assert.ok(
+    result.exemptions.find(
+      (entry) => entry.path === "adapters/dsh-v1/test/adapter-boundary.test.mjs"
+    ).suppressed >= 1
+  );
 });
 
 test("honors exact exemptions but not sibling files", () => {

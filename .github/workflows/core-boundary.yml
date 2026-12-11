@@ -25,3 +25,6 @@ jobs:
 
       - name: Run guard counterexample tests
         run: npm run boundary:test
+
+      - name: Run adapter read-only boundary tests
+        run: npm run adapter:test

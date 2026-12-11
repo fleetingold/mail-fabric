@@ -5,7 +5,11 @@
 //   - core (impl/, conformance/) must not import @deepseek-ai/*,
 //     dsh-session-mail, or cordis;
 //   - core must not read or reference the v1 .session-mailbox path or owner.json;
-//   - core package metadata must not declare those dependencies.
+//   - core must not import any adapter under adapters/ (the dependency is
+//     one-way: adapters depend on core, never the reverse);
+//   - the read-only adapter (adapters/dsh-v1/) must not reference the live
+//     v1 mailbox artifacts or credentials;
+//   - core and adapter package metadata must not declare the DSH packages.
 //
 // The guard only reads files below the selected root. It never follows
 // symlinks, never writes, never starts a process, and never touches the live
@@ -24,6 +28,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const CORE_ROOTS = Object.freeze(["impl", "conformance"]);
+
+// The read-only predecessor adapter. It may contain DSH/v1-specific formats,
+// but only for explicit synthetic input and never with live-artifact access.
+// Missing adapter roots are not an error (temporary fixtures often omit them).
+export const ADAPTER_ROOTS = Object.freeze(["adapters/dsh-v1"]);
 
 // A specifier is forbidden if it is one of these packages, a subpath of one,
 // or (for Rust) the underscore spelling of one.
@@ -44,6 +53,16 @@ export const FORBIDDEN_PACKAGES = Object.freeze([
 
 export const V1_PATH_TOKENS = Object.freeze([".session-mailbox", "owner.json"]);
 
+// Live v1/production artifact names the read-only adapter must never mention or
+// open. It only receives an explicit synthetic `--input` file and an explicit
+// `--out` staging directory. Case-insensitive match.
+export const ADAPTER_LIVE_TOKENS = Object.freeze([
+  ".session-mailbox",
+  "owner.json",
+  ".credentials",
+  "dpapi",
+]);
+
 // Exact-path exemptions. Rules: forbidden-import, forbidden-dependency,
 // v1-path-reference. A path is exempt only for the listed rules; there is no
 // directory-wide or extension-wide exemption.
@@ -60,9 +79,16 @@ export const EXEMPTIONS = Object.freeze([
       "v1-path-reference",
       "forbidden-import",
       "forbidden-dependency",
+      "core-imports-adapter",
     ]),
     reason:
       "negative-fixture tests intentionally contain forbidden literals in temporary fixtures",
+  }),
+  Object.freeze({
+    path: "adapters/dsh-v1/test/adapter-boundary.test.mjs",
+    rules: Object.freeze(["adapter-live-reference"]),
+    reason:
+      "adapter boundary test asserts the live-artifact token list and that adapter sources are free of it",
   }),
   Object.freeze({
     path: "impl/node/src/boundary.mjs",
@@ -143,6 +169,14 @@ function forbiddenPackage(specifier) {
   return null;
 }
 
+// True when an import specifier points into any adapter directory. Core must
+// not depend on an adapter; adapters depend on core (one-way).
+function isAdapterSpecifier(specifier) {
+  const raw = String(specifier ?? "").trim().replace(/\\/g, "/");
+  if (!raw) return false;
+  return raw === "adapters" || /(^|\/)adapters(\/|$)/.test(raw);
+}
+
 function isExemptRule(exemption, rule) {
   return Boolean(exemption) && exemption.rules.includes(rule);
 }
@@ -163,7 +197,15 @@ function addViolation(state, rel, rule, violation) {
   });
 }
 
-function scanJsImports(text, rel, state) {
+function addCoreAdapterViolation(state, rel, specifier, index, text, kind) {
+  addViolation(state, rel, "core-imports-adapter", {
+    line: lineAt(text, index),
+    token: "adapters/",
+    detail: `${kind} specifier "${specifier}" reaches an adapter; core must not import adapters`,
+  });
+}
+
+function scanJsImports(text, rel, state, scope) {
   const patterns = [
     { kind: "import", re: /\bimport\s+(?:[^"'`]*?\s+from\s+)?["']([^"']+)["']/g },
     { kind: "export", re: /\bexport\s+(?:[^"'`]*?\s+from\s+)["']([^"']+)["']/g },
@@ -181,20 +223,27 @@ function scanJsImports(text, rel, state) {
           detail: `${kind} specifier "${match[1]}" is forbidden (${label})`,
         });
       }
+      if (scope === "core" && isAdapterSpecifier(match[1])) {
+        addCoreAdapterViolation(state, rel, match[1], match.index, text, kind);
+      }
       if (match[0].length === 0) re.lastIndex++;
     }
   }
 }
 
-function scanGoImports(text, rel, state) {
+function scanGoImports(text, rel, state, scope) {
   const check = (specifier, index) => {
     const label = forbiddenPackage(specifier);
-    if (!label) return;
-    addViolation(state, rel, "forbidden-import", {
-      line: lineAt(text, index),
-      package: label,
-      detail: `Go import "${specifier}" is forbidden (${label})`,
-    });
+    if (label) {
+      addViolation(state, rel, "forbidden-import", {
+        line: lineAt(text, index),
+        package: label,
+        detail: `Go import "${specifier}" is forbidden (${label})`,
+      });
+    }
+    if (scope === "core" && isAdapterSpecifier(specifier)) {
+      addCoreAdapterViolation(state, rel, specifier, index, text, "Go import");
+    }
   };
 
   const single = /\bimport\s+(?:[._A-Za-z][\w.]*\s+)?["`]([^"`]+)["`]/g;
@@ -213,15 +262,19 @@ function scanGoImports(text, rel, state) {
   }
 }
 
-function scanRustImports(text, rel, state) {
+function scanRustImports(text, rel, state, scope) {
   const check = (name, index, kind) => {
     const label = forbiddenPackage(name);
-    if (!label) return;
-    addViolation(state, rel, "forbidden-import", {
-      line: lineAt(text, index),
-      package: label,
-      detail: `${kind} "${name}" is forbidden (${label})`,
-    });
+    if (label) {
+      addViolation(state, rel, "forbidden-import", {
+        line: lineAt(text, index),
+        package: label,
+        detail: `${kind} "${name}" is forbidden (${label})`,
+      });
+    }
+    if (scope === "core" && isAdapterSpecifier(name)) {
+      addCoreAdapterViolation(state, rel, name, index, text, kind);
+    }
   };
 
   const useRe = /\b(?:pub\s+)?use\s+(?:::)?([A-Za-z_][A-Za-z0-9_]*)/g;
@@ -232,6 +285,11 @@ function scanRustImports(text, rel, state) {
   const externRe = /\bextern\s+crate\s+([A-Za-z_][A-Za-z0-9_]*)/g;
   for (let match; (match = externRe.exec(text)) !== null; ) {
     check(match[1], match.index, "Rust extern crate");
+  }
+
+  const pathRe = /#\[path\s*=\s*"([^"]+)"\]/g;
+  for (let match; (match = pathRe.exec(text)) !== null; ) {
+    check(match[1], match.index, "Rust #[path]");
   }
 }
 
@@ -314,13 +372,31 @@ function scanPathReferences(text, rel, state) {
   }
 }
 
-function scanTextFile(root, rel, state) {
+// The read-only adapter is allowed to know the v1 data shape but not the live
+// artifacts. It gets an explicit synthetic file, never a discovery path.
+function scanAdapterLiveReferences(text, rel, state) {
+  const lower = text.toLowerCase();
+  for (const token of ADAPTER_LIVE_TOKENS) {
+    let index = 0;
+    while ((index = lower.indexOf(token, index)) !== -1) {
+      addViolation(state, rel, "adapter-live-reference", {
+        line: lineAt(text, index),
+        token,
+        detail: `read-only adapter references live artifact "${token}"`,
+      });
+      index += token.length;
+    }
+  }
+}
+
+function scanTextFile(root, rel, state, scope) {
   const absolute = path.join(root, rel);
   const text = fs.readFileSync(absolute, "utf8");
   const ext = path.extname(rel).toLowerCase();
   const base = path.basename(rel).toLowerCase();
 
-  scanPathReferences(text, rel, state);
+  if (scope === "core") scanPathReferences(text, rel, state);
+  else if (scope === "adapter") scanAdapterLiveReferences(text, rel, state);
 
   if (base === "package.json") {
     state.scanned.manifests += 1;
@@ -329,24 +405,24 @@ function scanTextFile(root, rel, state) {
 
   if (ext === ".mjs" || ext === ".js" || ext === ".cjs" || ext === ".mts" ||
       ext === ".cts" || ext === ".ts" || ext === ".tsx" || ext === ".jsx") {
-    scanJsImports(text, rel, state);
+    scanJsImports(text, rel, state, scope);
   } else if (ext === ".go") {
-    scanGoImports(text, rel, state);
+    scanGoImports(text, rel, state, scope);
   } else if (ext === ".rs") {
-    scanRustImports(text, rel, state);
+    scanRustImports(text, rel, state, scope);
   } else if (ext === ".toml" && base === "cargo.toml") {
     scanCargoDependencies(text, rel, state);
   }
 }
 
-function collectFiles(root, relDir, state) {
+function collectFiles(root, relDir, state, scope) {
   const absoluteDir = path.join(root, relDir);
   let entries;
   try {
     entries = fs.readdirSync(absoluteDir, { withFileTypes: true });
   } catch (err) {
     if (err.code === "ENOENT") {
-      state.warnings.push(`missing core root: ${normalizeRel(relDir)}`);
+      if (scope === "core") state.warnings.push(`missing core root: ${normalizeRel(relDir)}`);
       return;
     }
     throw err;
@@ -364,7 +440,7 @@ function collectFiles(root, relDir, state) {
         state.scanned.dirsSkipped += 1;
         continue;
       }
-      collectFiles(root, rel, state);
+      collectFiles(root, rel, state, scope);
       continue;
     }
     if (!entry.isFile()) continue;
@@ -374,7 +450,8 @@ function collectFiles(root, relDir, state) {
       continue;
     }
     state.scanned.files += 1;
-    scanTextFile(root, rel, state);
+    if (scope === "adapter") state.scanned.adapterFiles += 1;
+    scanTextFile(root, rel, state, scope);
   }
 }
 
@@ -390,6 +467,7 @@ export function checkBoundary({
   root = process.cwd(),
   exemptions = EXEMPTIONS,
   coreRoots = CORE_ROOTS,
+  adapterRoots = ADAPTER_ROOTS,
 } = {}) {
   const resolvedRoot = path.resolve(root);
   const stat = fs.statSync(resolvedRoot);
@@ -408,6 +486,7 @@ export function checkBoundary({
     scanned: {
       files: 0,
       manifests: 0,
+      adapterFiles: 0,
       dirsSkipped: 0,
       symlinksSkipped: 0,
       nonText: 0,
@@ -415,7 +494,8 @@ export function checkBoundary({
     exemptionByPath: new Map(exemptionState.map((entry) => [entry.path, entry])),
   };
 
-  for (const coreRoot of coreRoots) collectFiles(resolvedRoot, coreRoot, state);
+  for (const coreRoot of coreRoots) collectFiles(resolvedRoot, coreRoot, state, "core");
+  for (const adapterRoot of adapterRoots) collectFiles(resolvedRoot, adapterRoot, state, "adapter");
 
   // package.json at the repository root is core package metadata even though
   // it sits outside impl/ and conformance/.
@@ -426,7 +506,7 @@ export function checkBoundary({
       state.scanned.symlinksSkipped += 1;
     } else if (manifestStat.isFile()) {
       state.scanned.files += 1;
-      scanTextFile(resolvedRoot, "package.json", state);
+      scanTextFile(resolvedRoot, "package.json", state, "core");
     }
   }
 
@@ -442,6 +522,7 @@ export function checkBoundary({
     ok: state.violations.length === 0,
     root: resolvedRoot,
     scope: [...coreRoots],
+    adapterScope: [...adapterRoots],
     scanned: state.scanned,
     violations: state.violations.sort(sortViolations),
     exemptions: exemptionState,
@@ -454,8 +535,10 @@ export function formatReport(result) {
   const lines = [
     "Mail-Fabric core boundary guard (read-only)",
     `root: ${result.root}`,
-    `scope: ${result.scope.map((entry) => `${entry}/`).join(", ")} + package.json manifests`,
-    `scanned: ${result.scanned.files} text file(s), ${result.scanned.manifests} manifest(s); ` +
+    `scope: ${result.scope.map((entry) => `${entry}/`).join(", ")} + ` +
+      `${result.adapterScope.map((entry) => `${entry}/`).join(", ")} + package.json manifests`,
+    `scanned: ${result.scanned.files} text file(s) (${result.scanned.adapterFiles} adapter), ` +
+      `${result.scanned.manifests} manifest(s); ` +
       `skipped ${result.scanned.dirsSkipped} dir(s), ${result.scanned.symlinksSkipped} symlink(s), ` +
       `${result.scanned.nonText} non-text file(s)`,
   ];
@@ -479,7 +562,7 @@ export function formatReport(result) {
   for (const warning of result.warnings) lines.push(`warning: ${warning}`);
 
   if (result.ok) {
-    lines.push("PASS: no forbidden imports, dependencies, or v1 mailbox references");
+    lines.push("PASS: no forbidden imports, dependencies, adapter imports, or v1/live-artifact references");
   } else {
     lines.push(`FAIL: ${result.violations.length} boundary violation(s)`);
     for (const violation of result.violations) {
