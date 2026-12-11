@@ -46,8 +46,9 @@ baseline).
 ## Explicit non-claims
 
 - QUIC, WSS and TLS are **NOT_IMPLEMENTED**; the harness only proves they fail closed.
-- Node↔Go Unix-socket interop on Linux/WSL was **NOT_RUN** (WSL unavailable to this
-  SYSTEM-account process); the Unix case on this host is Go↔Go.
+- Node↔Go Unix-socket interop on Linux/WSL was run separately on 2026-12-11
+  (**67/67** checks, both directions; `docs/wsl-unix-interop-20261211.md`). This harness's
+  Unix case on Windows is still Go↔Go.
 - 1000 named-pipe connections are **NOT_IMPLEMENTED** (Windows caps one pipe name at 255
   instances); the 1000-connection case is loopback IPC only.
 - Peer/topic/principal/role policy and online revocation distribution are not in this slice.

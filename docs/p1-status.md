@@ -4,7 +4,8 @@
 > named pipe and Go Unix socket (AF_UNIX) are implemented over the frozen `mf/0` path; L3 is
 > **52/52** and the bench covers loopback **1/100/1000** plus named pipe **1/100**. See
 > `docs/transport-l3-round2-20261211.md`. QUIC/WSS/TLS remain explicit NOT_IMPLEMENTED
-> skeletons; Node↔Go Unix interop on Linux/WSL is NOT_RUN; 1000 named-pipe connections are
+> skeletons; Node↔Go Unix interop on Linux/WSL was run on 2026-12-11 (67/67,
+> `docs/wsl-unix-interop-20261211.md`); 1000 named-pipe connections are
 > NOT_IMPLEMENTED (255-instance Windows cap); cert/SAK chain, ack/receipt state machines and
 > the full matrix are still pending. The P1/P2 statements below predate that slice and are
 > retained as the historical record.
@@ -106,10 +107,10 @@ No `--allow-unavailable` is used in the current run.
 |---|---|---|
 | Full P1 exit | **not done** | requires transport/L3, local realm, full bench report, Windows client |
 | L2 Ed25519/dedup/spool | **scoped slice green** | 33/33; no cert/SAK chain, no ack/receipt |
-| Local IPC/transport (loopback, named pipe, unix socket) | **scoped slice green** | L3 52/52; QUIC/WSS/TLS NOT_IMPLEMENTED; Node↔Go Unix on Linux/WSL NOT_RUN (WSL unavailable to SYSTEM); production binding/ACL not decided |
+| Local IPC/transport (loopback, named pipe, unix socket) | **scoped slice green** | L3 120/120; Node↔Go Unix on WSL/Linux PASS (67/67, 2026-12-11, `docs/wsl-unix-interop-20261211.md`); QUIC/WSS/TLS NOT_IMPLEMENTED; production binding/ACL not decided |
 | L2 ack/receipt state machine, crash recovery | **pending** | Larger L2 backlog beyond verify/dedup/spool |
 | Independent D3-A harness | **pending (P2)** | current Node harness is a bootstrap; D3-A requires Go/Python |
-| WSL live isolation | **blocked** | DSH runs as SYSTEM; WSL unsupported there; P3 |
+| WSL live isolation | **blocked** | DSH runs as SYSTEM; WSL transport was reached via a USER task, but live statfs/ACL boundary validation is P3 |
 | Role/federation/mobile | **pending** | P3/P5; D8/D10/D11/D12 decisions recorded |
 | Full bench matrix | **pending** | only control-path + L2-local; no connection/transport/message-path numbers |
 | Production / push | **none** | no service, no remote, no push |

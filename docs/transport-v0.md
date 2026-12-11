@@ -15,7 +15,7 @@ reported `NOT_IMPLEMENTED`, never as zero and never as a measured result.
 |---|---|---|---|---|
 | loopback IPC (`loopback-ipc`) | IMPLEMENTED | IMPLEMENTED | NOT_IMPLEMENTED | `tcp://127.0.0.1:<port>` |
 | Windows named pipe (`named-pipe`) | IMPLEMENTED (win32) | IMPLEMENTED (win32) | NOT_IMPLEMENTED | `pipe://<name>` |
-| Unix socket (`unix-socket`) | NOT_IMPLEMENTED on Windows; POSIX code path exists, **not run** | IMPLEMENTED (AF_UNIX; measured on Windows 10) | NOT_IMPLEMENTED | `unix://<path>` |
+| Unix socket (`unix-socket`) | IMPLEMENTED on POSIX (Node↔Go PASS in WSL, 2026-12-11); NOT_IMPLEMENTED on Windows | IMPLEMENTED (AF_UNIX; Windows 10 + WSL Linux) | NOT_IMPLEMENTED | `unix://<path>` |
 | QUIC (`quic`) | skeleton / NOT_IMPLEMENTED | skeleton / NOT_IMPLEMENTED | NOT_IMPLEMENTED | `quic://…` fails closed |
 | WSS (`wss`) | skeleton / NOT_IMPLEMENTED | skeleton / NOT_IMPLEMENTED | NOT_IMPLEMENTED | `wss://…` fails closed |
 | TLS (`tls`) | skeleton / NOT_IMPLEMENTED | skeleton / NOT_IMPLEMENTED | NOT_IMPLEMENTED | `--tls` fails closed |
@@ -36,11 +36,13 @@ the production local API; the production target remains a named pipe or Unix soc
 the 1000-connection bench is therefore reported `NOT_IMPLEMENTED` for named pipes rather
 than approximated with a different mechanism.
 
-**Unix socket:** Go uses the standard `net.Listen("unix", …)` / `net.Dial("unix", …)` path,
-which works on POSIX and on Windows 10 1803+ (AF_UNIX). Go↔Go L3 interop was measured on
-Windows 10 19044. Node/libuv cannot bind AF_UNIX on Windows, and WSL is unavailable to this
-SYSTEM-account process, so **Node↔Go Unix-socket interop on Linux/WSL is NOT_RUN**, not a
-claimed PASS.
+**Unix socket:** Node binds `unix://` on POSIX (Linux/WSL) and Go uses the standard
+`net.Listen("unix", …)` / `net.Dial("unix", …)` path, which works on POSIX and on Windows
+10 1803+ (AF_UNIX). Node↔Go interop over AF_UNIX is now measured in both directions on WSL
+Ubuntu 24.04 (2026-12-11, 67/67 checks; `docs/wsl-unix-interop-20261211.md`). On this
+Windows host Node/libuv cannot bind AF_UNIX, so the Windows Unix case remains Go↔Go. The
+WSL run reached the already-running distro through a temporary USER-interactive task
+because the DSH process is SYSTEM; it did not restart WSL or a service.
 
 ## 2. Endpoint grammar
 
@@ -62,7 +64,7 @@ serves until SIGINT/SIGTERM.
 | Node listen/connect | IMPLEMENTED | IMPLEMENTED (win32) | NOT_IMPLEMENTED (win32) | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED |
 | Go listen/connect | IMPLEMENTED | IMPLEMENTED (win32) | IMPLEMENTED (AF_UNIX) | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED |
 | Rust listen/connect | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED |
-| L3 interop on this host | Node↔Go, both directions | Node↔Go, both directions | Go↔Go; Linux/WSL NOT_RUN | — | — | — |
+| L3 interop on this host | Node↔Go, both directions | Node↔Go, both directions | Node↔Go both directions (WSL/Linux, 2026-12-11); Go↔Go (Windows) | — | — | — |
 | Cert/SAK chain + replay | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Go) | — | — | — |
 | Ack outbox / crash recovery | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Go) | — | — | — |
 | Receipt state machine | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Go) | — | — | — |
@@ -300,6 +302,8 @@ Rust is a status-only skeleton: `transport-status` works; serve/send/spool print
   cancelled by a deadline); the bench and L3 cases do not depend on them.
 - Unix-socket file cleanup is best-effort; a stale socket is removed only when it is a
   socket, a non-socket path is refused.
+- The Unix-socket bench is still **NOT_MEASURED**; the 2026-12-11 WSL run is an interop test,
+  not a bench (`docs/wsl-unix-interop-20261211.md`).
 - No TLS, QUIC, WSS, client certificate or transport authentication in this slice.
 - Peer/topic/principal/role policy is not implemented; a valid chain is authentication, not
   authorization.

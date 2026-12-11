@@ -14,14 +14,14 @@ one-fsync dedup+spool journal. The L3 close-out adds **certificate/SAK chain val
 (pinned RIK, self-signed/expired/revoked/key-substitution rejection), the **timestamp and
 durable replay window**, the **ack outbox and receipt state machines**, **crash recovery**
 before/after fsync, and **strict duplicate-key JSON + JCS float boundaries** for Node/Go.
-L3 is **120/120** on this host (Node↔Go loopback and named pipe, both directions; Unix is
-Go↔Go; 26 shared baseline + 26 transport pipe/unix/skeleton + 68 security/state cases), and
-the bench measured **loopback 1/100/1000 connections** and **named pipe 1/100**. QUIC, WSS,
-TLS-on and the Rust transport remain explicit **NOT_IMPLEMENTED**; Node↔Go Unix interop on
-Linux/WSL is **NOT_RUN** (WSL is unavailable to this SYSTEM-account process), and
-peer/topic/role policy, online revocation and the local realm/Windows client remain later
-slices. The transport profile is `docs/transport-v0.md`; results are in
-`docs/l3-close-20261211.md`.
+L3 is **120/120** on this host (Node↔Go loopback and named pipe, both directions; Windows
+Unix is Go↔Go; 26 shared baseline + 26 transport pipe/unix/skeleton + 68 security/state
+cases), and the bench measured **loopback 1/100/1000 connections** and **named pipe
+1/100**. A follow-up WSL/Linux run on 2026-12-11 proves **Node↔Go Unix-socket interop in
+both directions** on WSL Ubuntu 24.04 (67/67 checks; `docs/wsl-unix-interop-20261211.md`).
+QUIC, WSS, TLS-on and the Rust transport remain explicit **NOT_IMPLEMENTED**; peer/topic/
+role policy, online revocation and the local realm/Windows client remain later slices. The
+transport profile is `docs/transport-v0.md`; results are in `docs/l3-close-20261211.md`.
 
 ## What is here
 
@@ -41,6 +41,7 @@ slices. The transport profile is `docs/transport-v0.md`; results are in
 | `migrate/` | Synthetic v1→v2 importer skeleton (unsigned staging; no mailbox access). |
 | `docs/transport-v0.md` | P2 transport binding profile + state matrix + cert/SAK/replay/outbox/receipt/crash semantics (not a frozen-spec change). |
 | `docs/l3-close-20261211.md` | L3 close-out results, counts, security cases, crash recovery, limits. |
+| `docs/wsl-unix-interop-20261211.md` | Follow-up WSL/Linux Node↔Go AF_UNIX interop: 67/67 checks, both directions, accepted + duplicate, evidence and limits. |
 | `docs/` | Freeze record, P1/P2 status, realm boundary, worktree plan, P0 baseline. |
 
 ## Quick start
@@ -88,6 +89,9 @@ external evidence):
   transport pipe/unix/skeleton cases, and 68 cert/SAK, time/replay, ack outbox, receipt,
   crash-recovery and strict-JSON/JCS cases. Counts and evidence:
   `docs/l3-close-20261211.md`.
+- WSL/Linux Unix-socket interop (follow-up): **67/67 checks** on WSL Ubuntu 24.04 —
+  Node↔Go both directions, accepted + duplicate, one journal record per direction;
+  `docs/wsl-unix-interop-20261211.md`.
 - Transport bench round 2: loopback IPC 1/100/1000 connections and Windows named pipe 1/100
   connections, TLS off. QUIC/WSS/TLS-on, the Unix-socket bench and 1000 named-pipe
   connections are explicitly NOT_IMPLEMENTED/not measured. The bench numbers predate the
@@ -105,10 +109,11 @@ external evidence):
   ACL hardening is later work); Unix sockets are local filesystem sockets.
 - It has no TLS/QUIC/WSS and no client certificate authentication; envelope signatures are
   the only identity proof in this slice. `--tls` and `quic://`/`wss://` fail closed.
-- WSL is unavailable to this SYSTEM-account process (`WSL_E_LOCAL_SYSTEM_NOT_SUPPORTED`), so
-  Node↔Go Unix-socket interop on Linux/WSL has not been run; the Unix case on this host is
-  Go↔Go over Windows AF_UNIX. The boundary guard remains a **pure configuration check**
-  (W1–W7/P1/P2); live WSL `statfs`/ACL/socket validation is P3.
+- The DSH process is SYSTEM and WSL refuses SYSTEM (`WSL_E_LOCAL_SYSTEM_NOT_SUPPORTED`).
+  The 2026-12-11 WSL run reached the already-running Ubuntu distro through a temporary
+  USER-interactive scheduled task (unregistered after the run) and did not restart WSL or
+  any service. The boundary guard remains a **pure configuration check** (W1–W7/P1/P2);
+  live WSL `statfs`/ACL/socket validation is P3.
 - Mailbox content is untrusted input; nothing here executes message bodies.
 - The protocol freeze is not a Broker compliance certificate: full L2/L3 and the
   independent D3-A harness are still required.
@@ -116,7 +121,8 @@ external evidence):
 ## Next (P2/P3)
 
 1. QUIC and WSS bindings plus a TLS-on profile (currently status-only skeletons), then a
-   Linux/WSL run of the Unix-socket interop and the 1000-connection named-pipe alternative
+   native-Linux rerun of the Unix-socket interop (the WSL run is recorded in
+   `docs/wsl-unix-interop-20261211.md`) and the 1000-connection named-pipe alternative
    (Windows' 255-instance cap is a platform limit, not a code gap).
 2. Remaining L2/L3: peer/topic/role policy, online revocation distribution, live WSL/ACL
    validation, and Rust transport/JCS float parity. The cert/SAK chain, timestamp/replay

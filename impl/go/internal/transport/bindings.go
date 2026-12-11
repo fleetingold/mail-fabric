@@ -31,8 +31,9 @@ func bindingMatrix() map[string]BindingInfo {
 		"unix-socket": {
 			Status:   "IMPLEMENTED",
 			Endpoint: "unix://<path>",
-			Note: "AF_UNIX local socket; Go↔Go L3 interop measured on Windows 10 AF_UNIX. " +
-				"Linux/WSL interop was not run on this host (WSL unavailable to the SYSTEM account).",
+			Note: "AF_UNIX local socket; Go↔Go measured on Windows 10 AF_UNIX, and Node↔Go " +
+				"both directions measured in WSL Ubuntu 24.04 on 2026-12-11 " +
+				"(docs/wsl-unix-interop-20261211.md).",
 		},
 		"named-pipe": {
 			Status: "NOT_IMPLEMENTED",
