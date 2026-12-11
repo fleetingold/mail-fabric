@@ -1,21 +1,34 @@
-// Transport abstraction registry (P2 profile, docs/transport-v0.md). The matrix
-// is platform-aware so a status probe cannot claim a binding the runtime cannot
-// actually open. QUIC/WSS/TLS remain explicit skeletons: they fail closed with
-// NOT_IMPLEMENTED and are marked `skeleton: true`.
+// Transport abstraction registry (P2/WSS profile, docs/transport-v0.md). The
+// matrix is platform-aware so a status probe cannot claim a binding the runtime
+// cannot actually open. WSS/TLS are implemented with Node's built-in tls stack;
+// QUIC remains an explicit skeleton that fails closed with NOT_IMPLEMENTED.
 
 const WINDOWS = process.platform === "win32";
+
+const TLS_NOTE =
+  "TLS over loopback TCP using Node's built-in tls stack; the client pins a CA file " +
+  "and verifies the server certificate. No client certificate/mTLS.";
 
 export const BINDINGS = {
   "loopback-ipc": {
     status: "IMPLEMENTED",
     endpoint: "tcp://127.0.0.1:<port>",
+    tls: "off",
     skeleton: false,
     note: "same-host loopback binding used by L3 interop and the transport bench",
+  },
+  "loopback-tls": {
+    status: "IMPLEMENTED",
+    endpoint: "tls://127.0.0.1:<port>",
+    tls: "on",
+    skeleton: false,
+    note: TLS_NOTE,
   },
   "unix-socket": WINDOWS
     ? {
         status: "NOT_IMPLEMENTED",
         endpoint: null,
+        tls: "off",
         skeleton: false,
         note:
           "POSIX local API binding; Node/libuv cannot bind AF_UNIX on Windows and WSL is " +
@@ -24,41 +37,48 @@ export const BINDINGS = {
     : {
         status: "IMPLEMENTED",
         endpoint: "unix://<path>",
+        tls: "off",
         skeleton: false,
-        note: "POSIX AF_UNIX local socket; exercised by L3 when the host is not Windows",
+        note: "POSIX AF_UNIX local socket; TLS over a Unix socket is not defined",
       },
   "named-pipe": WINDOWS
     ? {
         status: "IMPLEMENTED",
         endpoint: "pipe://<name>",
+        tls: "off",
         skeleton: false,
         note:
           "Windows named pipe; L3 interop and the 1/100-connection bench run on this host. " +
-          "Windows caps one pipe name at 255 concurrent instances, so 1000 is not run.",
+          "Windows caps one pipe name at 255 concurrent instances, so 1000 is not run. " +
+          "TLS is not layered over a named pipe.",
       }
     : {
         status: "NOT_IMPLEMENTED",
         endpoint: null,
+        tls: "off",
         skeleton: false,
         note: `Windows-only binding; this runtime is ${process.platform}`,
       },
+  ws: {
+    status: "IMPLEMENTED",
+    endpoint: "ws://127.0.0.1:<port>/mf",
+    tls: "off",
+    skeleton: false,
+    note: "RFC 6455 WebSocket over loopback TCP; binary messages carry the mf/0 frame stream.",
+  },
+  wss: {
+    status: "IMPLEMENTED",
+    endpoint: "wss://127.0.0.1:<port>/mf",
+    tls: "on",
+    skeleton: false,
+    note: "RFC 6455 WebSocket over TLS; same CA pin and hostname verification as loopback-tls.",
+  },
   quic: {
     status: "NOT_IMPLEMENTED",
     endpoint: null,
+    tls: "on",
     skeleton: true,
     note: "skeleton only; no QUIC stack is wired",
-  },
-  wss: {
-    status: "NOT_IMPLEMENTED",
-    endpoint: null,
-    skeleton: true,
-    note: "skeleton only; no WebSocket/TLS stack is wired",
-  },
-  tls: {
-    status: "NOT_IMPLEMENTED",
-    endpoint: null,
-    skeleton: true,
-    note: "no TLS stack is wired in this slice; --tls fails closed",
   },
 };
 
@@ -72,12 +92,20 @@ export class TransportNotImplementedError extends Error {
   }
 }
 
+export class TransportConfigError extends Error {
+  constructor(message, code = "E_UNSUPPORTED") {
+    super(message);
+    this.name = "TransportConfigError";
+    this.code = code;
+  }
+}
+
 export function bindingInfo(name) {
   return BINDINGS[name] ?? null;
 }
 
 // Transport abstraction factory. Only IMPLEMENTED bindings resolve; every other
-// binding fails closed so a caller can never silently believe QUIC/WSS/TLS ran.
+// binding fails closed so a caller can never silently believe QUIC ran.
 export async function createServer(binding, options = {}) {
   const entry = BINDINGS[binding];
   if (!entry) throw new TransportNotImplementedError(String(binding), "unknown binding");

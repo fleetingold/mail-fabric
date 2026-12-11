@@ -1,12 +1,17 @@
-// Minimal local transport server (P2 transport profile, docs/transport-v0.md).
+// Minimal local transport server (P2/WSS transport profile, docs/transport-v0.md).
 // The frame codec, hello/version handshake, certificate/SAK chain admission,
 // timestamp/replay checks, ack frames and the one-fsync dedup+spool journal are
 // shared by every binding:
-//   loopback-ipc (tcp://127.0.0.1:<port>), named-pipe (pipe://<name>, Windows)
-//   and unix-socket (unix://<path>, POSIX).
+//   loopback-ipc (tcp://127.0.0.1:<port>)   TLS off, raw frames
+//   loopback-tls (tls://127.0.0.1:<port>)   TLS on, raw frames
+//   ws           (ws://127.0.0.1:<port>/mf) WebSocket, TLS off
+//   wss          (wss://127.0.0.1:<port>/mf) WebSocket over TLS
+//   named-pipe   (pipe://<name>, Windows)   TLS not layered
+//   unix-socket  (unix://<path>, POSIX)     TLS not layered
 //
 // Scope limits, stated so they are not mistaken for conformance:
-//   - no TLS/QUIC/WSS, no client authentication beyond the envelope signature;
+//   - TLS protects the channel only; there is no client certificate/mTLS. The
+//     envelope signature + certificate/SAK chain remains the identity proof;
 //   - no peer/topic/principal policy or role checks;
 //   - no revocation distribution beyond the caller-supplied trust file.
 //
@@ -16,6 +21,7 @@
 // are never enabled by production/default code.
 
 import net from "node:net";
+import tls from "node:tls";
 import fs from "node:fs";
 import crypto from "node:crypto";
 import { FrameDecoder, encodeFrame } from "./frame.mjs";
@@ -23,21 +29,23 @@ import { ackFrame, errorFrame, timestamp } from "./errors.mjs";
 import { Journal } from "./journal.mjs";
 import { admitEnvelope, isRealm } from "./envelope.mjs";
 import { BROKER_ID } from "./status.mjs";
-import { parseEndpoint } from "./endpoints.mjs";
-import { BINDINGS, TransportNotImplementedError } from "./bindings.mjs";
+import { parseEndpoint, canonicalEndpoint } from "./endpoints.mjs";
+import { BINDINGS, TransportNotImplementedError, TransportConfigError } from "./bindings.mjs";
 import { TrustStore, loadTrustFile } from "./trust.mjs";
+import { loadServerMaterial, serverTlsOptions, serverTlsInfo, tlsInfoOf } from "./tls.mjs";
+import { acceptWebSocket } from "./websocket.mjs";
 
 const HANDSHAKE_VERSION = { min: 0, max: 0 };
 
-function connectionId(socket) {
-  const peer = `${socket.remoteAddress ?? "local"}:${socket.remotePort ?? 0}`;
+function connectionId(socket, binding) {
+  const peer = `${socket.remoteAddress ?? "local"}:${socket.remotePort ?? 0}:${binding}`;
   return `sha256:${crypto
     .createHash("sha256")
     .update(`${peer}:${crypto.randomBytes(8).toString("hex")}`)
     .digest("hex")}`;
 }
 
-function helloFrame(impl, capabilities, realm) {
+function helloFrame(impl, capabilities, realm, transport) {
   return {
     type: "hello",
     v: 0,
@@ -45,6 +53,7 @@ function helloFrame(impl, capabilities, realm) {
     impl,
     capabilities,
     realm,
+    transport,
   };
 }
 
@@ -78,6 +87,19 @@ function crashBeforeAppendEnabled() {
   return process.env.MF_TRANSPORT_CRASH_BEFORE_APPEND === "1";
 }
 
+// `--tls` upgrades a plain TCP/WebSocket endpoint to its TLS scheme. TLS over a
+// named pipe or Unix socket is not defined; refuse instead of pretending.
+function applyTlsFlag(endpoint, enabled) {
+  if (!enabled) return endpoint;
+  if (endpoint.startsWith("tls://") || endpoint.startsWith("wss://")) return endpoint;
+  if (endpoint.startsWith("tcp://")) return `tls://${endpoint.slice("tcp://".length)}`;
+  if (endpoint.startsWith("ws://")) return `wss://${endpoint.slice("ws://".length)}`;
+  throw new TransportConfigError(
+    `TLS is not defined over ${endpoint.split("://")[0]}://; use tls:// or wss://`,
+    "E_UNSUPPORTED"
+  );
+}
+
 export async function startServer({
   listen = null,
   binding = null,
@@ -86,13 +108,12 @@ export async function startServer({
   stateDir,
   realm = "local",
   broker = BROKER_ID,
-  capabilities = ["ack", "dedup", "spool", "cert-chain", "replay-cache"],
-  tls = false,
+  capabilities = ["ack", "dedup", "spool", "cert-chain", "replay-cache", "tls", "wss"],
+  tls: tlsFlag = false,
+  tlsCert = null,
+  tlsKey = null,
   now = () => new Date(),
 } = {}) {
-  if (tls) {
-    throw new TransportNotImplementedError("tls", "transport-serve --tls is not implemented in this slice");
-  }
   if (binding !== null) {
     const entry = BINDINGS[binding];
     if (!entry) throw new TransportNotImplementedError(String(binding), "unknown binding");
@@ -106,12 +127,6 @@ export async function startServer({
   if (typeof stateDir !== "string" || stateDir.length === 0) throw new Error("--state-dir is required");
   if (!isRealm(realm)) throw new Error("--realm must match ^[a-z][a-z0-9-]{2,31}$");
 
-  const journal = Journal.open(stateDir, {
-    replayTtlMs: trust.defaults.replay_ttl_seconds * 1000,
-    replayCapacity: trust.defaults.replay_capacity,
-    now: now(),
-  });
-
   let endpoint = listen;
   if (endpoint === null) {
     if (binding !== null && binding !== "loopback-ipc") {
@@ -119,17 +134,42 @@ export async function startServer({
     }
     endpoint = "tcp://127.0.0.1:0";
   }
+  endpoint = applyTlsFlag(endpoint, tlsFlag);
   const parsed = parseEndpoint(endpoint);
   if (binding !== null && parsed.binding !== binding) {
     throw new Error(`endpoint ${endpoint} is ${parsed.binding}, not ${binding}`);
   }
+  if (parsed.secure) {
+    if (!tlsCert || !tlsKey) {
+      throw new TransportConfigError(
+        `${parsed.binding} requires --tls-cert <pem> and --tls-key <pem>`,
+        "E_TLS_CONFIG"
+      );
+    }
+  } else if (tlsCert || tlsKey) {
+    throw new TransportConfigError(
+      "TLS material was supplied but the endpoint is not TLS; use tls:// or wss://",
+      "E_TLS_CONFIG"
+    );
+  }
+  const material = parsed.secure ? loadServerMaterial({ certFile: tlsCert, keyFile: tlsKey }) : null;
   if (parsed.kind === "unix") prepareUnixSocketPath(parsed.path);
 
+  const journal = Journal.open(stateDir, {
+    replayTtlMs: trust.defaults.replay_ttl_seconds * 1000,
+    replayCapacity: trust.defaults.replay_capacity,
+    now: now(),
+  });
+
   const sockets = new Set();
-  const server = net.createServer({ allowHalfOpen: false }, (socket) => {
+
+  const handleConnection = (socket, tlsInfo) => {
+    if (process.env.MF_TRANSPORT_DEBUG === "1") {
+      process.stderr.write(`transport: connection accepted (${parsed.binding})\n`);
+    }
     sockets.add(socket);
-    if (parsed.kind === "tcp") socket.setNoDelay(true);
-    const cid = connectionId(socket);
+    if (parsed.kind === "tcp" && typeof socket.setNoDelay === "function") socket.setNoDelay(true);
+    const cid = connectionId(socket, parsed.binding);
     let stage = "hello";
     let closed = false;
 
@@ -168,7 +208,7 @@ export async function startServer({
             return;
           }
           stage = "ready";
-          send(helloFrame("node", capabilities, realm));
+          send(helloFrame("node", capabilities, realm, { binding: parsed.binding, tls: tlsInfo }));
           return;
         }
 
@@ -252,25 +292,71 @@ export async function startServer({
       sockets.delete(socket);
     });
     socket.on("close", () => {
+      if (process.env.MF_TRANSPORT_DEBUG === "1") {
+        process.stderr.write(`transport: connection closed (${parsed.binding})\n`);
+      }
       closed = true;
       sockets.delete(socket);
     });
-  });
+  };
+
+  const handleWebSocket = async (socket, tlsInfo) => {
+    sockets.add(socket);
+    try {
+      const stream = await acceptWebSocket(socket, { path: parsed.path });
+      sockets.delete(socket);
+      stream.remoteAddress = socket.remoteAddress;
+      stream.remotePort = socket.remotePort;
+      handleConnection(stream, tlsInfo);
+    } catch (err) {
+      if (process.env.MF_TRANSPORT_DEBUG === "1") {
+        process.stderr.write(`transport: websocket upgrade failed: ${err.stack ?? err.message}\n`);
+      }
+      if (!socket.destroyed) socket.destroy();
+    }
+  };
+
+  let server;
+  if (parsed.kind === "ws") {
+    server = net.createServer({ allowHalfOpen: false }, (socket) => {
+      void handleWebSocket(socket, { active: false });
+    });
+  } else if (parsed.kind === "wss") {
+    const tlsOptions = serverTlsOptions(material);
+    server = tls.createServer(tlsOptions, (socket) => {
+      void handleWebSocket(socket, tlsInfoOf(socket));
+    });
+    server.on("tlsClientError", (err, socket) => {
+      if (socket && !socket.destroyed) socket.destroy();
+    });
+  } else if (parsed.kind === "tls") {
+    server = tls.createServer(serverTlsOptions(material), (socket) => {
+      handleConnection(socket, tlsInfoOf(socket));
+    });
+    server.on("tlsClientError", (err, socket) => {
+      if (socket && !socket.destroyed) socket.destroy();
+    });
+  } else {
+    server = net.createServer({ allowHalfOpen: false }, (socket) => {
+      handleConnection(socket, { active: false });
+    });
+  }
 
   await new Promise((resolve, reject) => {
     server.once("error", reject);
-    if (parsed.kind === "tcp") {
+    if (parsed.kind === "tcp" || parsed.kind === "tls" || parsed.kind === "ws" || parsed.kind === "wss") {
       server.listen({ host: parsed.host, port: parsed.port, backlog: 4096 }, resolve);
     } else {
       server.listen(parsed.path, resolve);
     }
   });
   const actual = server.address();
-  const actualEndpoint = parsed.kind === "tcp" ? `tcp://127.0.0.1:${actual.port}` : parsed.endpoint;
+  const actualEndpoint = canonicalEndpoint(parsed, actual.port);
 
   return {
     endpoint: actualEndpoint,
     binding: parsed.binding,
+    tls: material ? serverTlsInfo(material) : { active: false },
     journal,
     trust,
     server,

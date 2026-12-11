@@ -22,9 +22,9 @@ func usage() {
   manifest
   conformance
   boundary-check --config <file>
-  transport-serve --listen tcp://127.0.0.1:<port>|pipe://<name>|unix://<path> --trust <file> --state-dir <dir> [--realm <realm>] [--tls]
-  transport-send --endpoint tcp://127.0.0.1:<port>|pipe://<name>|unix://<path> --envelope-file <file> [--handshake-only] [--tls]
-  transport-deliver --endpoint tcp://127.0.0.1:<port>|pipe://<name>|unix://<path> --envelope-file <file> --state-dir <dir>
+  transport-serve --listen tcp://127.0.0.1:<port>|tls://127.0.0.1:<port>|ws://127.0.0.1:<port>/mf|wss://127.0.0.1:<port>/mf|pipe://<name>|unix://<path> --trust <file> --state-dir <dir> [--realm <realm>] [--tls --tls-cert <pem> --tls-key <pem>]
+  transport-send --endpoint <endpoint> --envelope-file <file> [--handshake-only] [--tls] [--tls-ca <pem>] [--tls-server-name <name>]
+  transport-deliver --endpoint <endpoint> --envelope-file <file> --state-dir <dir> [--tls] [--tls-ca <pem>] [--tls-server-name <name>]
   transport-outbox --state-dir <dir> [--id <envelope-id>]
   transport-receipt-apply --state-dir <dir> --trust <file> --receipt-file <file>
   transport-receipt-state --state-dir <dir> --msg-id <uuidv7>
@@ -201,11 +201,13 @@ func serve(args []string) {
 		os.Exit(3)
 	}
 	server, endpoint, err := transport.StartServer(transport.ServerOptions{
-		Listen:    argValue(args, "--listen", "tcp://127.0.0.1:0"),
-		TrustFile: argValue(args, "--trust", ""),
-		StateDir:  argValue(args, "--state-dir", ""),
-		Realm:     argValue(args, "--realm", "local"),
-		TLS:       hasFlag(args, "--tls"),
+		Listen:      argValue(args, "--listen", "tcp://127.0.0.1:0"),
+		TrustFile:   argValue(args, "--trust", ""),
+		StateDir:    argValue(args, "--state-dir", ""),
+		Realm:       argValue(args, "--realm", "local"),
+		TLS:         hasFlag(args, "--tls"),
+		TLSCertFile: argValue(args, "--tls-cert", ""),
+		TLSKeyFile:  argValue(args, "--tls-key", ""),
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "transport-serve: %v\n", err)
@@ -216,6 +218,7 @@ func serve(args []string) {
 		"binding":  server.Binding(),
 		"endpoint": endpoint,
 		"pid":      os.Getpid(),
+		"tls":      server.TLSInfo(),
 		"trust":    map[string]any{"realms": server.TrustRealms()},
 		"journal":  server.Recovery(),
 	})
@@ -229,13 +232,18 @@ func serve(args []string) {
 func send(args []string) {
 	endpoint := argValue(args, "--endpoint", "")
 	envelopeFile := argValue(args, "--envelope-file", "")
+	caFile := argValue(args, "--tls-ca", "")
+	serverName := argValue(args, "--tls-server-name", "")
 	if endpoint == "" {
 		fmt.Fprintln(os.Stderr, "transport-send requires --endpoint")
 		os.Exit(3)
 	}
 	if hasFlag(args, "--tls") {
-		fmt.Fprintln(os.Stderr, "transport-send: tls is NOT_IMPLEMENTED in this slice")
-		os.Exit(3)
+		upgraded, err := transport.UpgradeTLSEndpoint(endpoint)
+		if err != nil {
+			fail(err)
+		}
+		endpoint = upgraded
 	}
 	var envelope json.RawMessage
 	if !hasFlag(args, "--handshake-only") {
@@ -250,13 +258,18 @@ func send(args []string) {
 		}
 		envelope = json.RawMessage(data)
 	}
-	client, err := transport.ConnectClient(endpoint, 0, 0, 10*time.Second)
+	client, err := transport.ConnectClientOpts(transport.ClientOptions{
+		Endpoint:   endpoint,
+		Timeout:    10 * time.Second,
+		CAFile:     caFile,
+		ServerName: serverName,
+	})
 	if err != nil {
 		fail(err)
 	}
 	defer client.Close()
 	if envelope == nil {
-		printJSON(map[string]any{"ok": true, "hello": client.Hello})
+		printJSON(map[string]any{"ok": true, "hello": client.Hello, "binding": client.Binding, "tls": client.TLSInfo})
 		return
 	}
 	ack, err := client.SendEnvelope(envelope)
@@ -264,16 +277,25 @@ func send(args []string) {
 		printJSON(map[string]any{"ok": false, "error": map[string]any{"code": errorCode(err), "message": err.Error()}, "frame": ack})
 		os.Exit(2)
 	}
-	printJSON(map[string]any{"ok": true, "hello": client.Hello, "ack": ack})
+	printJSON(map[string]any{"ok": true, "hello": client.Hello, "binding": client.Binding, "tls": client.TLSInfo, "ack": ack})
 }
 
 func deliver(args []string) {
 	endpoint := argValue(args, "--endpoint", "")
 	envelopeFile := argValue(args, "--envelope-file", "")
 	stateDir := argValue(args, "--state-dir", "")
+	caFile := argValue(args, "--tls-ca", "")
+	serverName := argValue(args, "--tls-server-name", "")
 	if endpoint == "" || envelopeFile == "" || stateDir == "" {
 		fmt.Fprintln(os.Stderr, "transport-deliver requires --endpoint, --envelope-file and --state-dir")
 		os.Exit(3)
+	}
+	if hasFlag(args, "--tls") {
+		upgraded, err := transport.UpgradeTLSEndpoint(endpoint)
+		if err != nil {
+			fail(err)
+		}
+		endpoint = upgraded
 	}
 	data, err := readStrictFile(envelopeFile, "envelope file")
 	if err != nil {
@@ -310,6 +332,14 @@ func deliver(args []string) {
 		MaxAttempts: maxAttempts,
 		RetryWindow: retryWindow,
 		Backoff:     backoff,
+		Connect: func(target string, connectTimeout time.Duration) (*transport.Client, error) {
+			return transport.ConnectClientOpts(transport.ClientOptions{
+				Endpoint:   target,
+				Timeout:    connectTimeout,
+				CAFile:     caFile,
+				ServerName: serverName,
+			})
+		},
 	})
 	if err != nil {
 		fail(err)

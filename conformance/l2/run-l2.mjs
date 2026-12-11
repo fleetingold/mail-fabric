@@ -190,12 +190,18 @@ async function runImpl(impl, keyPair, envelope, tamperedBody, tamperedSig) {
     let { proc, client } = await startImpl(impl, stateDir);
     try {
       let r = await client.request("l2.transport.info");
-      // The P2 transport slice implements loopback IPC in Node/Go; Rust stays a
-      // status-only skeleton. QUIC/WSS remain NOT_IMPLEMENTED in every impl.
+      // The transport slice implements loopback IPC, TLS and WebSocket in
+      // Node/Go; Rust stays a status-only skeleton. QUIC remains
+      // NOT_IMPLEMENTED in every implementation.
       const expectedLocalIpc = impl.id === "rust" ? "NOT_IMPLEMENTED" : "IMPLEMENTED";
+      const expectedSecure = impl.id === "rust" ? "NOT_IMPLEMENTED" : "IMPLEMENTED";
       cases.push(caseResult(
         "transport.info",
-        r.ok && r.result?.local_ipc === expectedLocalIpc && r.result?.quic === "NOT_IMPLEMENTED" && r.result?.wss === "NOT_IMPLEMENTED",
+        r.ok &&
+          r.result?.local_ipc === expectedLocalIpc &&
+          r.result?.quic === "NOT_IMPLEMENTED" &&
+          r.result?.wss === expectedSecure &&
+          r.result?.tls === expectedSecure,
         JSON.stringify(r)
       ));
 

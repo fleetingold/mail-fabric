@@ -612,27 +612,38 @@ func TestStatusIsExplicit(t *testing.T) {
 	if pipe["status"] != wantPipe {
 		t.Fatalf("named-pipe status: %v, want %s", pipe["status"], wantPipe)
 	}
-	for _, name := range []string{"quic", "wss", "tls"} {
+	for _, name := range []string{"loopback-tls", "ws", "wss"} {
 		binding := bindings[name].(map[string]any)
-		if binding["status"] != "NOT_IMPLEMENTED" {
+		if binding["status"] != "IMPLEMENTED" {
 			t.Fatalf("%s status: %v", name, binding["status"])
 		}
-		if binding["skeleton"] != true {
-			t.Fatalf("%s must be marked as a skeleton", name)
+		if binding["skeleton"] != false {
+			t.Fatalf("%s must not be marked as a skeleton", name)
 		}
+	}
+	quic := bindings["quic"].(map[string]any)
+	if quic["status"] != "NOT_IMPLEMENTED" || quic["skeleton"] != true {
+		t.Fatalf("quic status: %v", quic)
+	}
+	if status["tls"].(map[string]any)["status"] != "IMPLEMENTED" {
+		t.Fatalf("tls status: %v", status["tls"])
 	}
 }
 
 func TestFactoryRejectsUnimplementedBindings(t *testing.T) {
-	for _, binding := range []string{"quic", "wss", "unknown"} {
+	for _, binding := range []string{"quic", "unknown"} {
 		_, _, err := NewServer(binding, ServerOptions{})
 		if !errors.Is(err, ErrNotImplemented) {
 			t.Fatalf("%s: expected ErrNotImplemented, got %v", binding, err)
 		}
 	}
-	_, _, err := StartServer(ServerOptions{TLS: true})
-	if !errors.Is(err, ErrNotImplemented) {
-		t.Fatalf("TLS: expected ErrNotImplemented, got %v", err)
+	rik := newTestRik(t, "win-a", "rik-win-a-factory")
+	_, _, err := StartServer(ServerOptions{
+		Listen: "tcp://127.0.0.1:0", Trust: testTrust(t, rik), StateDir: t.TempDir(), TLS: true,
+	})
+	var transportErr *Error
+	if !errors.As(err, &transportErr) || transportErr.Code != "E_TLS_CONFIG" {
+		t.Fatalf("TLS without material: expected E_TLS_CONFIG, got %v", err)
 	}
 }
 

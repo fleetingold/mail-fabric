@@ -16,6 +16,16 @@ import (
 
 // The transport endpoint grammar is documented in docs/transport-v0.md. It is a
 // P2 profile concern, not a change to the frozen mf/1.0.0 wire.
+//
+//   tcp://127.0.0.1:<port>       loopback IPC, TLS off
+//   tls://127.0.0.1:<port>       raw TLS over loopback TCP
+//   ws://127.0.0.1:<port>/mf     WebSocket, TLS off
+//   wss://127.0.0.1:<port>/mf    WebSocket over TLS
+//   pipe://<name>                Windows named pipe (TLS not layered)
+//   unix://<absolute-path>       Unix socket (TLS not layered)
+//   quic://…                     NOT_IMPLEMENTED fail-closed skeleton
+
+const defaultWSPath = "/mf"
 
 var pipeNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,200}$`)
 
@@ -26,10 +36,16 @@ type endpointInfo struct {
 	Port     int
 	Path     string
 	Endpoint string
+	Secure   bool
+	WS       bool
 }
 
 func notImplemented(binding, detail string) error {
 	return fmt.Errorf("%w: %s %s", ErrNotImplemented, binding, detail)
+}
+
+func isTCPKind(kind string) bool {
+	return kind == "tcp" || kind == "tls" || kind == "ws" || kind == "wss"
 }
 
 func parseEndpoint(endpoint string) (endpointInfo, error) {
@@ -38,23 +54,28 @@ func parseEndpoint(endpoint string) (endpointInfo, error) {
 	}
 	switch {
 	case strings.HasPrefix(endpoint, "tcp://"):
-		return parseTCPEndpoint(endpoint)
+		return parseTCPEndpoint(endpoint, "tcp")
+	case strings.HasPrefix(endpoint, "tls://"):
+		return parseTCPEndpoint(endpoint, "tls")
+	case strings.HasPrefix(endpoint, "ws://"):
+		return parseWSEndpoint(endpoint, "ws")
+	case strings.HasPrefix(endpoint, "wss://"):
+		return parseWSEndpoint(endpoint, "wss")
 	case strings.HasPrefix(endpoint, "pipe://"):
 		return parsePipeEndpoint(endpoint)
 	case strings.HasPrefix(endpoint, "unix://"):
 		return parseUnixEndpoint(endpoint)
 	case strings.HasPrefix(endpoint, "quic://"):
 		return endpointInfo{}, notImplemented("quic", "has no QUIC stack in this slice")
-	case strings.HasPrefix(endpoint, "wss://"):
-		return endpointInfo{}, notImplemented("wss", "has no WebSocket/TLS stack in this slice")
-	case strings.HasPrefix(endpoint, "tls://"):
-		return endpointInfo{}, notImplemented("tls", "has no TLS stack in this slice")
 	default:
-		return endpointInfo{}, fmt.Errorf("unsupported endpoint scheme in %s; expected tcp://, pipe:// or unix://", endpoint)
+		return endpointInfo{}, fmt.Errorf(
+			"unsupported endpoint scheme in %s; expected tcp://, tls://, ws://, wss://, pipe:// or unix://",
+			endpoint,
+		)
 	}
 }
 
-func parseTCPEndpoint(endpoint string) (endpointInfo, error) {
+func parseHostPort(endpoint, kind string) (endpointInfo, error) {
 	parsed, err := url.Parse(endpoint)
 	if err != nil {
 		return endpointInfo{}, fmt.Errorf("invalid endpoint: %s", endpoint)
@@ -65,15 +86,66 @@ func parseTCPEndpoint(endpoint string) (endpointInfo, error) {
 	if parsed.Port() == "" {
 		return endpointInfo{}, errors.New("TCP endpoint must carry a port")
 	}
+	if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Path != "" && parsed.Path != "/") {
+		return endpointInfo{}, fmt.Errorf("invalid %s endpoint; expected %s://127.0.0.1:<port>", kind, kind)
+	}
+	port, err := strconv.Atoi(parsed.Port())
+	if err != nil || port < 0 || port > 65535 {
+		return endpointInfo{}, errors.New("invalid TCP port")
+	}
+	info := endpointInfo{
+		Kind:     kind,
+		Host:     "127.0.0.1",
+		Port:     port,
+		Secure:   kind == "tls",
+		Endpoint: fmt.Sprintf("%s://127.0.0.1:%d", kind, port),
+	}
+	if kind == "tls" {
+		info.Binding = "loopback-tls"
+	} else {
+		info.Binding = "loopback-ipc"
+	}
+	return info, nil
+}
+
+func parseTCPEndpoint(endpoint, kind string) (endpointInfo, error) {
+	return parseHostPort(endpoint, kind)
+}
+
+func parseWSEndpoint(endpoint, kind string) (endpointInfo, error) {
+	parsed, err := url.Parse(endpoint)
+	if err != nil {
+		return endpointInfo{}, fmt.Errorf("invalid endpoint: %s", endpoint)
+	}
+	if parsed.Hostname() != "127.0.0.1" {
+		return endpointInfo{}, errors.New("WebSocket binding must be 127.0.0.1 (refusing wildcard/public bind)")
+	}
+	if parsed.Port() == "" {
+		return endpointInfo{}, errors.New("WebSocket endpoint must carry a port")
+	}
+	if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return endpointInfo{}, fmt.Errorf("invalid %s endpoint; expected %s://127.0.0.1:<port>/mf", kind, kind)
+	}
+	requestPath := parsed.Path
+	if requestPath == "" {
+		requestPath = defaultWSPath
+	}
+	if requestPath != defaultWSPath {
+		return endpointInfo{}, fmt.Errorf("%s endpoint path must be %s, got %s", kind, defaultWSPath, requestPath)
+	}
 	port, err := strconv.Atoi(parsed.Port())
 	if err != nil || port < 0 || port > 65535 {
 		return endpointInfo{}, errors.New("invalid TCP port")
 	}
 	return endpointInfo{
-		Binding: "loopback-ipc",
-		Kind:    "tcp",
-		Host:    "127.0.0.1",
-		Port:    port,
+		Binding:  kind,
+		Kind:     kind,
+		Host:     "127.0.0.1",
+		Port:     port,
+		Path:     requestPath,
+		Secure:   kind == "wss",
+		WS:       true,
+		Endpoint: fmt.Sprintf("%s://127.0.0.1:%d%s", kind, port, requestPath),
 	}, nil
 }
 
@@ -134,63 +206,107 @@ func prepareUnixSocketPath(path string) error {
 	return os.Remove(path)
 }
 
-// openListener resolves an endpoint into a real listener and its canonical
-// endpoint. Only tcp://, pipe:// and unix:// resolve; skeleton schemes fail
-// closed with ErrNotImplemented.
-func openListener(endpoint string) (net.Listener, string, error) {
+func canonicalEndpoint(info endpointInfo, port int) string {
+	switch info.Kind {
+	case "tcp", "tls":
+		return fmt.Sprintf("%s://127.0.0.1:%d", info.Kind, port)
+	case "ws", "wss":
+		return fmt.Sprintf("%s://127.0.0.1:%d%s", info.Kind, port, info.Path)
+	default:
+		return info.Endpoint
+	}
+}
+
+// openListener resolves a TCP/pipe/unix endpoint into a real listener and its
+// canonical endpoint. TLS and WebSocket are layered on the TCP connection by the
+// server accept loop; quic:// fails closed.
+func openListener(endpoint string) (net.Listener, string, endpointInfo, error) {
 	info, err := parseEndpoint(endpoint)
 	if err != nil {
-		return nil, "", err
+		return nil, "", endpointInfo{}, err
 	}
 	switch info.Kind {
-	case "tcp":
+	case "tcp", "tls", "ws", "wss":
 		listener, err := net.Listen("tcp", net.JoinHostPort(info.Host, strconv.Itoa(info.Port)))
 		if err != nil {
-			return nil, "", err
+			return nil, "", endpointInfo{}, err
 		}
 		addr, ok := listener.Addr().(*net.TCPAddr)
 		if !ok || addr.IP == nil || !addr.IP.IsLoopback() {
 			_ = listener.Close()
-			return nil, "", errors.New("listener is not loopback")
+			return nil, "", endpointInfo{}, errors.New("listener is not loopback")
 		}
-		return listener, fmt.Sprintf("tcp://127.0.0.1:%d", addr.Port), nil
+		return listener, canonicalEndpoint(info, addr.Port), info, nil
 	case "unix":
 		if err := prepareUnixSocketPath(info.Path); err != nil {
-			return nil, "", err
+			return nil, "", endpointInfo{}, err
 		}
 		listener, err := net.Listen("unix", info.Path)
 		if err != nil {
-			return nil, "", err
+			return nil, "", endpointInfo{}, err
 		}
-		return listener, info.Endpoint, nil
+		return listener, info.Endpoint, info, nil
 	case "pipe":
 		listener, err := listenNamedPipe(info.Path)
 		if err != nil {
-			return nil, "", err
+			return nil, "", endpointInfo{}, err
 		}
-		return listener, info.Endpoint, nil
+		return listener, info.Endpoint, info, nil
 	default:
-		return nil, "", fmt.Errorf("unsupported endpoint kind %q", info.Kind)
+		return nil, "", endpointInfo{}, fmt.Errorf("unsupported endpoint kind %q", info.Kind)
 	}
 }
 
-// dialEndpoint connects to a tcp://, pipe:// or unix:// endpoint.
-func dialEndpoint(endpoint string, timeout time.Duration) (net.Conn, error) {
+// dialEndpoint connects to the raw transport for an endpoint. TLS and WebSocket
+// wrapping happens in ConnectClientOpts so the negotiated TLS state can be
+// reported.
+func dialEndpoint(endpoint string, timeout time.Duration) (net.Conn, endpointInfo, error) {
 	info, err := parseEndpoint(endpoint)
 	if err != nil {
-		return nil, err
+		return nil, endpointInfo{}, err
 	}
 	switch info.Kind {
-	case "tcp":
+	case "tcp", "tls", "ws", "wss":
 		if info.Port == 0 {
-			return nil, errors.New("connect endpoint must use a nonzero port")
+			return nil, endpointInfo{}, errors.New("connect endpoint must use a nonzero port")
 		}
-		return net.DialTimeout("tcp", net.JoinHostPort(info.Host, strconv.Itoa(info.Port)), timeout)
+		conn, err := net.DialTimeout("tcp", net.JoinHostPort(info.Host, strconv.Itoa(info.Port)), timeout)
+		return conn, info, err
 	case "unix":
-		return net.DialTimeout("unix", info.Path, timeout)
+		conn, err := net.DialTimeout("unix", info.Path, timeout)
+		return conn, info, err
 	case "pipe":
-		return dialNamedPipe(info.Path, timeout)
+		conn, err := dialNamedPipe(info.Path, timeout)
+		return conn, info, err
 	default:
-		return nil, fmt.Errorf("unsupported endpoint kind %q", info.Kind)
+		return nil, endpointInfo{}, fmt.Errorf("unsupported endpoint kind %q", info.Kind)
+	}
+}
+
+// UpgradeTLSEndpoint is the CLI-facing form of --tls: tcp:// becomes tls:// and
+// ws:// becomes wss://; other schemes are refused.
+func UpgradeTLSEndpoint(endpoint string) (string, error) {
+	return applyTLSFlag(endpoint, true)
+}
+
+// applyTLSFlag upgrades tcp:// to tls:// and ws:// to wss://. TLS over a named
+// pipe or Unix socket is not defined; refuse instead of pretending.
+func applyTLSFlag(endpoint string, enabled bool) (string, error) {
+	if !enabled {
+		return endpoint, nil
+	}
+	switch {
+	case strings.HasPrefix(endpoint, "tls://"), strings.HasPrefix(endpoint, "wss://"):
+		return endpoint, nil
+	case strings.HasPrefix(endpoint, "tcp://"):
+		return "tls://" + strings.TrimPrefix(endpoint, "tcp://"), nil
+	case strings.HasPrefix(endpoint, "ws://"):
+		return "wss://" + strings.TrimPrefix(endpoint, "ws://"), nil
+	default:
+		scheme := endpoint
+		if index := strings.Index(endpoint, "://"); index >= 0 {
+			scheme = endpoint[:index]
+		}
+		return "", tlsSchemeError(scheme)
 	}
 }

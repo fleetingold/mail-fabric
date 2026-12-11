@@ -33,6 +33,7 @@ import {
   tamperSignature,
   uuidv7Like,
 } from "../../../conformance/l3/fixtures.mjs";
+import { makeTestCa, writeTlsMaterial } from "../../../conformance/l3/tls-fixtures.mjs";
 
 function tempDir(tag) {
   return fs.mkdtempSync(path.join(os.tmpdir(), `mf-node-${tag}-`));
@@ -345,21 +346,27 @@ test("transport status is explicit and platform-aware", () => {
     assert.equal(status.bindings["unix-socket"].status, "IMPLEMENTED");
     assert.equal(status.bindings["named-pipe"].status, "NOT_IMPLEMENTED");
   }
-  for (const binding of ["quic", "wss", "tls"]) {
-    assert.equal(status.bindings[binding].status, "NOT_IMPLEMENTED");
-    assert.equal(status.bindings[binding].skeleton, true);
+  for (const binding of ["loopback-tls", "ws", "wss"]) {
+    assert.equal(status.bindings[binding].status, "IMPLEMENTED");
+    assert.equal(status.bindings[binding].skeleton, false);
   }
+  assert.equal(status.bindings.quic.status, "NOT_IMPLEMENTED");
+  assert.equal(status.bindings.quic.skeleton, true);
+  assert.equal(status.tls.status, "IMPLEMENTED");
 });
 
-test("endpoint parser accepts local bindings and fails closed for QUIC/WSS/TLS", () => {
+test("endpoint parser accepts local/TLS/WebSocket bindings and fails closed for QUIC", () => {
   assert.equal(parseEndpoint("tcp://127.0.0.1:0").binding, "loopback-ipc");
+  assert.equal(parseEndpoint("tls://127.0.0.1:0").binding, "loopback-tls");
+  assert.equal(parseEndpoint("ws://127.0.0.1:0/mf").binding, "ws");
+  assert.equal(parseEndpoint("wss://127.0.0.1:0/mf").binding, "wss");
   assert.throws(() => parseEndpoint("tcp://0.0.0.0:1"), /127\.0\.0\.1/);
-  for (const binding of ["quic", "wss", "tls"]) {
-    assert.throws(
-      () => parseEndpoint(`${binding}://example`),
-      (err) => err instanceof TransportNotImplementedError && err.binding === binding
-    );
-  }
+  assert.throws(
+    () => parseEndpoint("quic://example"),
+    (err) => err instanceof TransportNotImplementedError && err.binding === "quic"
+  );
+  assert.throws(() => parseEndpoint("wss://example/mf"), /127\.0\.0\.1/);
+  assert.throws(() => parseEndpoint("wss://127.0.0.1:1/not-mf"), /\/mf/);
   if (process.platform === "win32") {
     assert.equal(parseEndpoint("pipe://mf-test").path, "\\\\.\\pipe\\mf-test");
     assert.throws(() => parseEndpoint("unix:///tmp/mf.sock"), TransportNotImplementedError);
@@ -369,12 +376,14 @@ test("endpoint parser accepts local bindings and fails closed for QUIC/WSS/TLS",
   }
 });
 
-test("transport factory resolves implemented local bindings and fails closed for QUIC/WSS/TLS", async () => {
+test("transport factory resolves implemented local bindings and fails closed for QUIC", async () => {
   const rik = makeRik("win-a", "rik-win-a-1");
   const trust = makeTrust([rik]);
   const dir = tempDir("factory");
+  const material = writeTlsMaterial(tempDir("factory-tls"), { ca: makeTestCa() });
   let server = null;
   let pipeServer = null;
+  let tlsServer = null;
   try {
     server = await createServer("loopback-ipc", { stateDir: dir, trust, realm: "wsl-b" });
     assert.match(server.endpoint, /^tcp:\/\/127\.0\.0\.1:\d+$/);
@@ -387,28 +396,84 @@ test("transport factory resolves implemented local bindings and fails closed for
       });
       assert.match(pipeServer.endpoint, /^pipe:\/\//);
     }
-    for (const binding of ["quic", "wss", "tls"]) {
-      await assert.rejects(
-        createServer(binding, {}),
-        (err) =>
-          err instanceof TransportNotImplementedError &&
-          err.status === "NOT_IMPLEMENTED" &&
-          err.binding === binding
-      );
-    }
+    tlsServer = await createServer("wss", {
+      listen: "wss://127.0.0.1:0/mf",
+      stateDir: dir,
+      trust,
+      realm: "wsl-b",
+      tlsCert: material.certFile,
+      tlsKey: material.keyFile,
+    });
+    assert.match(tlsServer.endpoint, /^wss:\/\/127\.0\.0\.1:\d+\/mf$/);
+    await assert.rejects(
+      createServer("quic", {}),
+      (err) =>
+        err instanceof TransportNotImplementedError &&
+        err.status === "NOT_IMPLEMENTED" &&
+        err.binding === "quic"
+    );
   } finally {
+    if (tlsServer) await tlsServer.close();
     if (pipeServer) await pipeServer.close();
     if (server) await server.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("TLS fails closed as NOT_IMPLEMENTED", async () => {
+test("TLS/WSS require material and verify the pinned CA", async () => {
   const rik = makeRik("win-a", "rik-win-a-1");
+  const identity = makeIdentity({ rik, subject: { kind: "session", id: SESSION_ID } });
+  const trust = makeTrust([rik]);
+  const stateDir = tempDir("tls");
+  const material = writeTlsMaterial(tempDir("tls-material"), { ca: makeTestCa() });
+  const other = writeTlsMaterial(tempDir("tls-other"), { ca: makeTestCa({ commonName: "other-ca" }) });
   await assert.rejects(
-    startServer({ tls: true, trust: makeTrust([rik]), stateDir: tempDir("tls") }),
-    TransportNotImplementedError
+    startServer({ listen: "tls://127.0.0.1:0", trust, stateDir }),
+    (err) => err.code === "E_TLS_CONFIG"
   );
+  for (const [listen, binding, pattern] of [
+    ["tls://127.0.0.1:0", "loopback-tls", /^tls:\/\/127\.0\.0\.1:\d+$/],
+    ["wss://127.0.0.1:0/mf", "wss", /^wss:\/\/127\.0\.0\.1:\d+\/mf$/],
+  ]) {
+    const dir = tempDir(`${binding}-state`);
+    const server = await startServer({
+      listen,
+      trust,
+      stateDir: dir,
+      tlsCert: material.certFile,
+      tlsKey: material.keyFile,
+    });
+    try {
+      assert.equal(server.binding, binding);
+      assert.match(server.endpoint, pattern);
+      assert.equal(server.tls.active, true);
+      const client = await TransportClient.connect({ endpoint: server.endpoint, caFile: material.caFile });
+      try {
+        assert.equal(client.binding, binding);
+        assert.equal(client.tlsInfo.active, true);
+        assert.match(client.tlsInfo.protocol, /^TLSv1\.[23]$/);
+        assert.equal(client.tlsInfo.authorized, true);
+        const envelope = makeEnvelope(identity, { body: `over ${binding}` });
+        const ack = await client.sendEnvelope(envelope);
+        assert.equal(ack.payload.state, "accepted");
+        const duplicate = await client.sendEnvelope(envelope);
+        assert.equal(duplicate.payload.state, "duplicate");
+      } finally {
+        client.close();
+      }
+      await assert.rejects(
+        TransportClient.connect({ endpoint: server.endpoint, caFile: other.caFile }),
+        (err) => err.code === "E_TLS"
+      );
+      await assert.rejects(
+        TransportClient.connect({ endpoint: server.endpoint, caFile: material.caFile, serverName: "wrong.example" }),
+        (err) => err.code === "E_TLS"
+      );
+    } finally {
+      await server.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
 });
 
 test("named pipe server accepts, dedups and stops cleanly", { skip: process.platform !== "win32" }, async () => {

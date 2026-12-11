@@ -1,0 +1,77 @@
+{
+  "profile": "transport-matrix-round3",
+  "protocol_release": "mf/1.0.0",
+  "implements": ["node", "go"],
+  "bindings": {
+    "loopback-ipc": {
+      "transport": "loopback-ipc",
+      "tls": "off",
+      "endpoint": "tcp://127.0.0.1:0",
+      "connections": [1, 100, 1000]
+    },
+    "loopback-tls": {
+      "transport": "loopback-tls",
+      "tls": "on",
+      "endpoint": "tls://127.0.0.1:0",
+      "connections": [1, 100, 1000]
+    },
+    "ws": {
+      "transport": "ws",
+      "tls": "off",
+      "endpoint": "ws://127.0.0.1:0/mf",
+      "connections": [1, 100, 1000]
+    },
+    "wss": {
+      "transport": "wss",
+      "tls": "on",
+      "endpoint": "wss://127.0.0.1:0/mf",
+      "connections": [1, 100, 1000]
+    },
+    "named-pipe": {
+      "transport": "named-pipe",
+      "tls": "off",
+      "endpoint": "pipe://<generated>",
+      "connections": [1, 100],
+      "not_measured": {
+        "1000": "NOT_IMPLEMENTED: Windows named pipes are capped at 255 concurrent instances per pipe name"
+      }
+    }
+  },
+  "sizes": {
+    "1kb": {
+      "body_bytes": 1024,
+      "messages_per_connection": { "1": 200, "100": 10, "1000": 1 }
+    },
+    "64kb": {
+      "body_bytes": 65536,
+      "messages_per_connection": { "1": 100, "100": 5, "1000": 1 }
+    },
+    "1mb-lab": {
+      "body_bytes": "largest_frame",
+      "lab": true,
+      "messages_per_connection": { "1": 5, "100": 1, "1000": 1 },
+      "connections": [1, 100, 1000],
+      "extreme_samples": 1
+    }
+  },
+  "process_samples": 2,
+  "warmup_messages": 20,
+  "scope": "Same-host local transport with the mf/0 frame, hello handshake, Ed25519 envelope admission, ack and one-fsync dedup+spool journal. The Node client drives both servers so the server transport is compared; WSS/TLS use a test CA generated outside the repo and verified by both implementations. 1 MB rows use the largest envelope body that fits the frozen 1 MiB frame (lab, one process sample at 1000 connections).",
+  "not_implemented": [
+    "QUIC: NOT_IMPLEMENTED (status only; no QUIC stack)",
+    "Rust transport: NOT_IMPLEMENTED (status-only skeleton; WSS/TLS are Node/Go only)",
+    "1000 named-pipe connections: NOT_IMPLEMENTED (255-instance Windows cap)",
+    "Unix-socket bench: NOT_MEASURED on this host (Node/libuv cannot drive AF_UNIX on Windows; WSL unavailable)",
+    "TLS client certificate / mTLS: NOT_IMPLEMENTED (server certificate only)",
+    "peer/topic/principal/role policy: not in this slice"
+  ],
+  "not_measured_reason": "Only measured bindings, sizes and connection counts carry numbers. Rust/QUIC have no transport; 1000 named-pipe connections hit the Windows 255-instance cap; the Unix-socket bench needs a POSIX host/WSL.",
+  "caveats": [
+    "Single host (Windows, same machine), test-only Ed25519/ECDSA material, no production traffic.",
+    "Ack RTT is client-observed send -> ack; it includes one fsynced journal append on the server.",
+    "Server RSS is the child process WorkingSet64; CPU is TotalProcessorTime delta over the row.",
+    "The client is held constant (Node) so servers are compared; cross-client acceptance is proven in L3, not timed here.",
+    "1 MB rows are lab runs: the body is sized to the frozen 1 MiB frame, not exactly 1,048,576 bytes.",
+    "This is not a Broker capacity result and does not change the frozen protocol."
+  ]
+}

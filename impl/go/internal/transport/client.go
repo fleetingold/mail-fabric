@@ -1,54 +1,110 @@
 package transport
 
 import (
+	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"net"
 	"time"
 )
 
+// ClientOptions configures a transport client. TLS trust is pinned: CAFile
+// (--tls-ca) replaces the system root store, and ServerName (--tls-server-name)
+// overrides the endpoint host for certificate identity. There is no client
+// certificate/mTLS.
+type ClientOptions struct {
+	Endpoint   string
+	VersionMin int
+	VersionMax int
+	Timeout    time.Duration
+	CAFile     string
+	ServerName string
+}
+
 // Client is a minimal local transport client.
 type Client struct {
-	conn  net.Conn
-	Hello map[string]any
+	conn     net.Conn
+	Hello    map[string]any
+	Binding  string
+	Endpoint string
+	TLSInfo  map[string]any
 }
 
 // ConnectClient dials endpoint, performs the hello handshake and returns a
-// client ready to send envelopes.
+// client ready to send envelopes. It keeps the historical signature; TLS/WSS
+// callers should use ConnectClientOpts with a CA file.
 func ConnectClient(endpoint string, versionMin, versionMax int, timeout time.Duration) (*Client, error) {
-	conn, err := dialEndpoint(endpoint, timeout)
+	return ConnectClientOpts(ClientOptions{
+		Endpoint:   endpoint,
+		VersionMin: versionMin,
+		VersionMax: versionMax,
+		Timeout:    timeout,
+	})
+}
+
+// ConnectClientOpts dials an endpoint, layers TLS and/or WebSocket when the
+// scheme requires it, and performs the hello handshake.
+func ConnectClientOpts(opts ClientOptions) (*Client, error) {
+	if opts.Endpoint == "" {
+		return nil, &Error{Code: "E_PROTO", Message: "transport endpoint is required"}
+	}
+	if opts.Timeout <= 0 {
+		opts.Timeout = 10 * time.Second
+	}
+	conn, info, err := dialEndpoint(opts.Endpoint, opts.Timeout)
 	if err != nil {
 		return nil, err
 	}
-	_ = conn.SetDeadline(time.Now().Add(timeout))
-	client := &Client{conn: conn}
+	closeOnError := func(err error) (*Client, error) {
+		_ = conn.Close()
+		return nil, err
+	}
+	tlsInfo := map[string]any{"active": false}
+	if info.Secure {
+		config, err := clientTLSConfig(opts.CAFile, opts.ServerName)
+		if err != nil {
+			return closeOnError(err)
+		}
+		tlsConn := tls.Client(conn, config)
+		if err := tlsHandshake(tlsConn, opts.Timeout); err != nil {
+			return closeOnError(&Error{Code: "E_TLS", Message: "TLS handshake failed: " + err.Error()})
+		}
+		conn = tlsConn
+		tlsInfo = tlsInfoOf(tlsConn)
+	}
+	if info.WS {
+		wsStream, err := dialWebSocket(conn, net.JoinHostPort(info.Host, fmt.Sprintf("%d", info.Port)), info.Path, opts.Timeout)
+		if err != nil {
+			return closeOnError(err)
+		}
+		conn = wsStream
+	}
+	_ = conn.SetDeadline(time.Now().Add(opts.Timeout))
+	client := &Client{conn: conn, Binding: info.Binding, Endpoint: info.Endpoint, TLSInfo: tlsInfo}
 	if err := WriteFrame(conn, map[string]any{
 		"type":         "hello",
 		"v":            0,
-		"version":      map[string]int{"min": versionMin, "max": versionMax},
+		"version":      map[string]int{"min": opts.VersionMin, "max": opts.VersionMax},
 		"impl":         "go-client",
 		"capabilities": []string{"ack", "dedup"},
+		"transport":    map[string]any{"binding": info.Binding, "tls": tlsInfo},
 	}); err != nil {
-		_ = conn.Close()
-		return nil, err
+		return closeOnError(err)
 	}
 	raw, err := ReadFrame(conn)
 	if err != nil {
-		_ = conn.Close()
-		return nil, err
+		return closeOnError(err)
 	}
 	var frame map[string]any
 	if err := json.Unmarshal(raw, &frame); err != nil {
-		_ = conn.Close()
-		return nil, protoError("hello response is not an object")
+		return closeOnError(protoError("hello response is not an object"))
 	}
 	if frame["type"] == "error" {
-		_ = conn.Close()
 		code, message := frameError(frame)
-		return nil, &Error{Code: code, Message: message}
+		return closeOnError(&Error{Code: code, Message: message})
 	}
 	if frame["type"] != "hello" {
-		_ = conn.Close()
-		return nil, protoError("server did not answer hello")
+		return closeOnError(protoError("server did not answer hello"))
 	}
 	client.Hello = frame
 	return client, nil

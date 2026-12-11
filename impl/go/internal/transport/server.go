@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"net"
@@ -10,16 +11,19 @@ import (
 )
 
 // ServerOptions configures the local transport server. Listen accepts tcp://,
-// pipe:// (Windows) and unix:// endpoints; TLS is a fail-closed skeleton.
+// tls://, ws://, wss://, pipe:// (Windows) and unix:// endpoints; QUIC is a
+// fail-closed skeleton. TLS material is required only for tls:// and wss://.
 type ServerOptions struct {
-	Listen    string
-	TrustFile string
-	Trust     *TrustStore
-	StateDir  string
-	Realm     string
-	Broker    string
-	TLS       bool
-	Now       func() time.Time
+	Listen      string
+	TrustFile   string
+	Trust       *TrustStore
+	StateDir    string
+	Realm       string
+	Broker      string
+	TLS         bool
+	TLSCertFile string
+	TLSKeyFile  string
+	Now         func() time.Time
 }
 
 // Server is a running local transport listener.
@@ -34,16 +38,24 @@ type Server struct {
 	once     sync.Once
 	endpoint string
 	binding  string
+	info     endpointInfo
+	material *tlsMaterial
+	tlsConf  *tls.Config
 }
 
 // StartServer opens the journal and starts the local listener. The returned
-// endpoint is canonical (an actual TCP port for tcp:// endpoints).
+// endpoint is canonical (an actual TCP port for TCP-based endpoints).
 func StartServer(opts ServerOptions) (*Server, string, error) {
 	if opts.Listen == "" {
 		opts.Listen = "tcp://127.0.0.1:0"
 	}
-	if opts.TLS {
-		return nil, "", notImplemented("tls", "is not implemented in this slice")
+	endpoint, err := applyTLSFlag(opts.Listen, opts.TLS)
+	if err != nil {
+		return nil, "", err
+	}
+	info, err := parseEndpoint(endpoint)
+	if err != nil {
+		return nil, "", err
 	}
 	if opts.Trust == nil {
 		if opts.TrustFile == "" {
@@ -67,6 +79,18 @@ func StartServer(opts ServerOptions) (*Server, string, error) {
 	if opts.Broker == "" {
 		opts.Broker = "mf-go"
 	}
+	var material *tlsMaterial
+	if info.Secure {
+		material, err = loadServerMaterial(opts.TLSCertFile, opts.TLSKeyFile)
+		if err != nil {
+			return nil, "", err
+		}
+	} else if opts.TLSCertFile != "" || opts.TLSKeyFile != "" {
+		return nil, "", &Error{
+			Code:    "E_TLS_CONFIG",
+			Message: "TLS material was supplied but the endpoint is not TLS; use tls:// or wss://",
+		}
+	}
 	now := time.Now().UTC()
 	if opts.Now != nil {
 		now = opts.Now().UTC()
@@ -79,16 +103,26 @@ func StartServer(opts ServerOptions) (*Server, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	listener, endpoint, err := openListener(opts.Listen)
+	listener, actualEndpoint, info, err := openListener(endpoint)
 	if err != nil {
 		return nil, "", err
 	}
-	server := &Server{ln: listener, journal: journal, opts: opts, conns: make(map[net.Conn]struct{}), done: make(chan struct{}), endpoint: endpoint}
-	if parsed, parseErr := parseEndpoint(endpoint); parseErr == nil {
-		server.binding = parsed.Binding
+	server := &Server{
+		ln:       listener,
+		journal:  journal,
+		opts:     opts,
+		conns:    make(map[net.Conn]struct{}),
+		done:     make(chan struct{}),
+		endpoint: actualEndpoint,
+		binding:  info.Binding,
+		info:     info,
+		material: material,
+	}
+	if material != nil {
+		server.tlsConf = material.serverConfig()
 	}
 	go server.acceptLoop()
-	return server, endpoint, nil
+	return server, actualEndpoint, nil
 }
 
 func (s *Server) acceptLoop() {
@@ -105,9 +139,32 @@ func (s *Server) acceptLoop() {
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
-			s.handle(conn)
+			s.serveConn(conn)
 		}()
 	}
+}
+
+func (s *Server) serveConn(raw net.Conn) {
+	conn := raw
+	tlsInfo := map[string]any{"active": false}
+	if s.info.Secure {
+		tlsConn := tls.Server(raw, s.tlsConf)
+		if err := tlsHandshake(tlsConn, 30*time.Second); err != nil {
+			_ = raw.Close()
+			return
+		}
+		conn = tlsConn
+		tlsInfo = tlsInfoOf(tlsConn)
+	}
+	if s.info.WS {
+		wsConn, err := acceptWebSocket(conn, s.info.Path, 10*time.Second)
+		if err != nil {
+			_ = conn.Close()
+			return
+		}
+		conn = wsConn
+	}
+	s.handle(conn, tlsInfo)
 }
 
 func (s *Server) now() time.Time {
@@ -117,7 +174,7 @@ func (s *Server) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (s *Server) handle(conn net.Conn) {
+func (s *Server) handle(conn net.Conn, tlsInfo map[string]any) {
 	s.mu.Lock()
 	s.conns[conn] = struct{}{}
 	s.mu.Unlock()
@@ -177,8 +234,9 @@ func (s *Server) handle(conn net.Conn) {
 		"v":            0,
 		"version":      map[string]int{"min": 0, "max": 0},
 		"impl":         "go",
-		"capabilities": []string{"ack", "dedup", "spool", "cert-chain", "replay-cache"},
+		"capabilities": []string{"ack", "dedup", "spool", "cert-chain", "replay-cache", "tls", "wss"},
 		"realm":        s.opts.Realm,
+		"transport":    map[string]any{"binding": s.binding, "tls": tlsInfo},
 	}) {
 		return
 	}
@@ -297,8 +355,22 @@ func (s *Server) TrustRealms() []string {
 	return s.opts.Trust.Realms()
 }
 
-// Binding returns the resolved binding name (loopback-ipc, named-pipe or
-// unix-socket).
+// Binding returns the resolved binding name (loopback-ipc, loopback-tls, ws,
+// wss, named-pipe or unix-socket).
 func (s *Server) Binding() string {
 	return s.binding
+}
+
+// Endpoint returns the canonical listener endpoint.
+func (s *Server) Endpoint() string {
+	return s.endpoint
+}
+
+// TLSInfo returns the configured server certificate facts, or active=false for
+// a plaintext binding. Negotiated session facts are in each connection hello.
+func (s *Server) TLSInfo() map[string]any {
+	if s.material == nil {
+		return map[string]any{"active": false}
+	}
+	return s.material.info()
 }

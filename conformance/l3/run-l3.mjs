@@ -21,6 +21,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
+import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { listImpls } from "../lib/runner.mjs";
 import { loadSpec } from "../lib/spec.mjs";
@@ -40,6 +41,7 @@ import {
   RECEIVER_SESSION_ID,
   tamperSignature,
 } from "./fixtures.mjs";
+import { makeTestCa, issueServerCert, writeTlsMaterial } from "./tls-fixtures.mjs";
 
 const root = path.resolve(import.meta.dirname, "..", "..");
 const argv = process.argv.slice(2);
@@ -134,7 +136,7 @@ async function readSpool(impl, stateDir) {
   return result.json.items;
 }
 
-function startServer(impl, { trustFile, stateDir, env = {}, listen = "tcp://127.0.0.1:0" } = {}) {
+function startServer(impl, { trustFile, stateDir, env = {}, listen = "tcp://127.0.0.1:0", extraArgs = [] } = {}) {
   const { command, args, cwd } = commandFor(impl, [
     "transport-serve",
     "--listen",
@@ -145,6 +147,7 @@ function startServer(impl, { trustFile, stateDir, env = {}, listen = "tcp://127.
     stateDir,
     "--realm",
     "wsl-b",
+    ...extraArgs,
   ]);
   const proc = spawn(command, args, {
     cwd,
@@ -204,8 +207,8 @@ async function stopServer(server) {
   ]);
 }
 
-async function nodeSend(endpoint, envelope) {
-  const client = await TransportClient.connect({ endpoint });
+async function nodeSend(endpoint, envelope, options = {}) {
+  const client = await TransportClient.connect({ endpoint, ...options });
   try {
     return await client.sendEnvelope(envelope);
   } finally {
@@ -213,10 +216,10 @@ async function nodeSend(endpoint, envelope) {
   }
 }
 
-async function goSend(goImpl, endpoint, envelope, tmpDir) {
+async function goSend(goImpl, endpoint, envelope, tmpDir, extraArgs = []) {
   const file = path.join(tmpDir, `envelope-${uuidv7()}.json`);
   fs.writeFileSync(file, JSON.stringify(envelope), "utf8");
-  const result = await runCli(goImpl, ["transport-send", "--endpoint", endpoint, "--envelope-file", file]);
+  const result = await runCli(goImpl, ["transport-send", "--endpoint", endpoint, "--envelope-file", file, ...extraArgs]);
   if (result.code !== 0 || !result.json?.ok) {
     throw new Error(`Go client failed: ${result.stdout} ${result.stderr}`);
   }
@@ -321,7 +324,15 @@ async function runStatusCases(cases, impls) {
       const bindings = status.bindings ?? {};
       if (status.protocol !== "mf/0") throw new Error("protocol mismatch");
       if (impl.id === "rust") {
-        for (const name of ["loopback-ipc", "unix-socket", "named-pipe", "quic", "wss", "tls"]) {
+        for (const name of [
+          "loopback-ipc",
+          "loopback-tls",
+          "unix-socket",
+          "named-pipe",
+          "ws",
+          "wss",
+          "quic",
+        ]) {
           if (bindings[name]?.status !== "NOT_IMPLEMENTED") {
             throw new Error(`${name} must be NOT_IMPLEMENTED for rust`);
           }
@@ -331,6 +342,17 @@ async function runStatusCases(cases, impls) {
       const win32 = process.platform === "win32";
       if (bindings["loopback-ipc"]?.status !== "IMPLEMENTED") {
         throw new Error("loopback-ipc must be IMPLEMENTED");
+      }
+      for (const name of ["loopback-tls", "ws", "wss"]) {
+        if (bindings[name]?.status !== "IMPLEMENTED") {
+          throw new Error(`${name} must be IMPLEMENTED`);
+        }
+        if (bindings[name]?.skeleton !== false) {
+          throw new Error(`${name} must not be marked skeleton`);
+        }
+      }
+      if (status.tls?.status !== "IMPLEMENTED") {
+        throw new Error(`tls status ${status.tls?.status} != IMPLEMENTED`);
       }
       if (impl.id === "node") {
         const expectedPipe = win32 ? "IMPLEMENTED" : "NOT_IMPLEMENTED";
@@ -350,15 +372,13 @@ async function runStatusCases(cases, impls) {
           throw new Error(`go named-pipe ${bindings["named-pipe"]?.status} != ${expectedPipe}`);
         }
       }
-      for (const name of ["quic", "wss", "tls"]) {
-        if (bindings[name]?.status !== "NOT_IMPLEMENTED") {
-          throw new Error(`${name} must be NOT_IMPLEMENTED`);
-        }
-        if (bindings[name]?.skeleton !== true) {
-          throw new Error(`${name} must be marked skeleton`);
-        }
+      if (bindings.quic?.status !== "NOT_IMPLEMENTED") {
+        throw new Error("quic must be NOT_IMPLEMENTED");
       }
-      return `${impl.id}: loopback + platform-local binding; quic/wss/tls skeleton`;
+      if (bindings.quic?.skeleton !== true) {
+        throw new Error("quic must be marked skeleton");
+      }
+      return `${impl.id}: loopback + TLS + ws/wss + platform-local binding; quic skeleton`;
     });
   }
 }
@@ -1096,46 +1116,247 @@ async function runUnixGroup(cases, goImpl, world) {
   }
 }
 
-async function runSkeletonCases(cases, impls, world) {
-  const envelopeDir = tempDir("skeleton-env");
+function assertTlsRejected(result, label) {
+  const text = `${result.stdout}\n${result.stderr}\n${JSON.stringify(result.json ?? {})}`;
+  if (result.code === 0) throw new Error(`${label}: expected failure, got exit 0: ${text}`);
+  if (!/E_TLS|UNABLE_TO_VERIFY|CERT_HAS_EXPIRED|ALTNAME|handshake failed|certificate/i.test(text)) {
+    throw new Error(`${label}: expected a TLS trust failure, got: ${text}`);
+  }
+}
+
+function largestFrameEnvelope(identity) {
+  const empty = makeEnvelope(identity, { body: "" });
+  const overhead = encodeFrame({ type: "envelope", v: 0, stream_id: 0, envelope: empty }).length;
+  const body = "x".repeat(MAX_FRAME_BYTES - overhead - 32);
+  const envelope = makeEnvelope(identity, { body });
+  const frameBytes = encodeFrame({ type: "envelope", v: 0, stream_id: 0, envelope }).length;
+  if (frameBytes > MAX_FRAME_BYTES) {
+    throw new Error(`large envelope is ${frameBytes} bytes, over the ${MAX_FRAME_BYTES} frame limit`);
+  }
+  return { envelope, frameBytes, bodyBytes: body.length };
+}
+
+async function runQuicFailClosed(cases, impls, world) {
+  const envelopeDir = tempDir("quic-env");
   const envelopeFile = writeJsonFile(envelopeDir, "envelope.json", makeEnvelope(world.sender));
   try {
     for (const impl of impls) {
-      for (const scheme of ["quic", "wss"]) {
-        await check(cases, `skeleton.${impl.id}.${scheme}-serve`, async () => {
-          const stateDir = tempDir(`skeleton-${impl.id}-${scheme}`);
-          try {
-            const result = await runCli(impl, [
-              "transport-serve", "--listen", `${scheme}://example`, "--trust", world.trustFile,
-              "--state-dir", stateDir,
-            ]);
-            assertFailClosed(result);
-          } finally {
-            cleanup(stateDir);
-          }
-        });
-      }
-      await check(cases, `skeleton.${impl.id}.tls-serve`, async () => {
-        const stateDir = tempDir(`skeleton-${impl.id}-tls`);
+      await check(cases, `quic.${impl.id}.serve`, async () => {
+        const stateDir = tempDir(`quic-${impl.id}-serve`);
         try {
           const result = await runCli(impl, [
-            "transport-serve", "--listen", "tcp://127.0.0.1:0", "--trust", world.trustFile,
-            "--state-dir", stateDir, "--tls",
+            "transport-serve", "--listen", "quic://example", "--trust", world.trustFile,
+            "--state-dir", stateDir,
           ]);
           assertFailClosed(result);
         } finally {
           cleanup(stateDir);
         }
       });
-      await check(cases, `skeleton.${impl.id}.wss-send`, async () => {
+      await check(cases, `quic.${impl.id}.send`, async () => {
         const result = await runCli(impl, [
-          "transport-send", "--endpoint", "wss://example", "--envelope-file", envelopeFile,
+          "transport-send", "--endpoint", "quic://example", "--envelope-file", envelopeFile,
         ]);
         assertFailClosed(result);
       });
     }
   } finally {
     cleanup(envelopeDir);
+  }
+}
+
+async function runTlsWssCases(cases, impls, world, goImpl) {
+  const tls = world.tls;
+  const envDir = tempDir("tls-env");
+  const schemes = [
+    { scheme: "tls", listen: "tls://127.0.0.1:0", binding: "loopback-tls", secure: true },
+    { scheme: "wss", listen: "wss://127.0.0.1:0/mf", binding: "wss", secure: true },
+    { scheme: "ws", listen: "ws://127.0.0.1:0/mf", binding: "ws", secure: false },
+  ];
+  try {
+    for (const impl of impls) {
+      for (const { scheme, listen, binding, secure } of schemes) {
+        const stateDir = tempDir(`${scheme}-${impl.id}`);
+        const extraArgs = secure ? ["--tls-cert", tls.certFile, "--tls-key", tls.keyFile] : [];
+        const server = startServer(impl, { trustFile: world.trustFile, stateDir, listen, extraArgs });
+        try {
+          const ready = await server.ready;
+          const endpoint = ready.endpoint;
+          const clientArgs = secure ? { caFile: tls.caFile } : {};
+
+          await check(cases, `${scheme}.${impl.id}.ready`, async () => {
+            if (ready.binding !== binding) throw new Error(`binding ${ready.binding} != ${binding}`);
+            if (secure) {
+              if (ready.tls?.active !== true) throw new Error("ready line has no active TLS facts");
+              if (!/^SHA256:[0-9a-f]{64}$/.test(ready.tls.cert_fingerprint ?? "")) {
+                throw new Error(`bad certificate fingerprint: ${ready.tls.cert_fingerprint}`);
+              }
+              if (ready.tls.cert_issuer_cn !== world.tls.ca.commonName) {
+                throw new Error(`issuer ${ready.tls.cert_issuer_cn} != ${world.tls.ca.commonName}`);
+              }
+            } else if (ready.tls?.active !== false) {
+              throw new Error("plaintext ready line claims TLS");
+            }
+            return `${ready.binding}${secure ? " " + ready.tls.cert_fingerprint.slice(0, 15) : " tls-off"}`;
+          });
+
+          await check(cases, `${scheme}.${impl.id}.node-client.accepted`, async () => {
+            const envelope = makeEnvelope(world.sender, { body: `${scheme} node ${impl.id}` });
+            const client = await TransportClient.connect({ endpoint, ...clientArgs });
+            try {
+              if (client.binding !== binding) throw new Error(`client binding ${client.binding}`);
+              if (secure) {
+                if (client.tlsInfo.active !== true || client.tlsInfo.authorized !== true) {
+                  throw new Error(`client TLS info: ${JSON.stringify(client.tlsInfo)}`);
+                }
+                if (!/^TLSv1\.[23]$/.test(client.tlsInfo.protocol ?? "")) {
+                  throw new Error(`unexpected TLS protocol ${client.tlsInfo.protocol}`);
+                }
+              }
+              const ack = await client.sendEnvelope(envelope);
+              assertAck(ack, envelope.id, "accepted", null);
+              const duplicate = await client.sendEnvelope(envelope);
+              assertAck(duplicate, envelope.id, "duplicate", null);
+              const transport = client.hello.transport;
+              if (transport?.binding !== binding) throw new Error(`hello.transport ${JSON.stringify(transport)}`);
+              if (secure && transport?.tls?.active !== true) throw new Error("hello has no active TLS facts");
+              return secure ? transport.tls.protocol : "tls-off";
+            } finally {
+              client.close();
+            }
+          });
+
+          await check(cases, `${scheme}.${impl.id}.go-client.accepted`, async () => {
+            const envelope = makeEnvelope(world.sender, { body: `${scheme} go ${impl.id}` });
+            const extra = secure ? ["--tls-ca", tls.caFile] : [];
+            const result = await goSend(goImpl, endpoint, envelope, envDir, extra);
+            assertAck(result.ack, envelope.id, "accepted", null);
+            if (secure && result.tls?.active !== true) throw new Error("Go client did not report TLS");
+          });
+
+          if (secure) {
+            await check(cases, `${scheme}.${impl.id}.node-client.wrong-ca`, async () => {
+              await assert.rejects(
+                TransportClient.connect({ endpoint, caFile: world.tls.otherCaFile }),
+                (err) => err.code === "E_TLS"
+              );
+            });
+            await check(cases, `${scheme}.${impl.id}.node-client.hostname-mismatch`, async () => {
+              await assert.rejects(
+                TransportClient.connect({ endpoint, caFile: tls.caFile, serverName: "wrong.example" }),
+                (err) => err.code === "E_TLS"
+              );
+            });
+            await check(cases, `${scheme}.${impl.id}.node-client.missing-ca`, async () => {
+              await assert.rejects(
+                TransportClient.connect({ endpoint }),
+                (err) => err.code === "E_TLS_CONFIG"
+              );
+            });
+            await check(cases, `${scheme}.${impl.id}.go-client.wrong-ca`, async () => {
+              const envelope = makeEnvelope(world.sender, { body: "wrong ca" });
+              const file = path.join(envDir, `wrong-ca-${uuidv7()}.json`);
+              fs.writeFileSync(file, JSON.stringify(envelope), "utf8");
+              const result = await runCli(goImpl, [
+                "transport-send", "--endpoint", endpoint, "--envelope-file", file,
+                "--tls-ca", world.tls.otherCaFile,
+              ]);
+              assertTlsRejected(result, `${scheme}.${impl.id}.go-client.wrong-ca`);
+            });
+            await check(cases, `${scheme}.${impl.id}.go-client.hostname-mismatch`, async () => {
+              const envelope = makeEnvelope(world.sender, { body: "wrong host" });
+              const file = path.join(envDir, `wrong-host-${uuidv7()}.json`);
+              fs.writeFileSync(file, JSON.stringify(envelope), "utf8");
+              const result = await runCli(goImpl, [
+                "transport-send", "--endpoint", endpoint, "--envelope-file", file,
+                "--tls-ca", tls.caFile, "--tls-server-name", "wrong.example",
+              ]);
+              assertTlsRejected(result, `${scheme}.${impl.id}.go-client.hostname-mismatch`);
+            });
+          }
+        } finally {
+          await stopServer(server);
+          cleanup(stateDir);
+        }
+      }
+
+      // The largest envelope that fits the frozen 1 MiB frame over WSS.
+      const largeStateDir = tempDir(`wss-large-${impl.id}`);
+      const largeServer = startServer(impl, {
+        trustFile: world.trustFile,
+        stateDir: largeStateDir,
+        listen: "wss://127.0.0.1:0/mf",
+        extraArgs: ["--tls-cert", tls.certFile, "--tls-key", tls.keyFile],
+      });
+      try {
+        const ready = await largeServer.ready;
+        await check(cases, `wss.${impl.id}.large-1m-frame`, async () => {
+          const { envelope, frameBytes, bodyBytes } = largestFrameEnvelope(world.sender);
+          const ack = await nodeSend(ready.endpoint, envelope, { caFile: tls.caFile });
+          assertAck(ack, envelope.id, "accepted", null);
+          return `${frameBytes} B frame / ${bodyBytes} B body`;
+        });
+      } finally {
+        await stopServer(largeServer);
+        cleanup(largeStateDir);
+      }
+
+      // Expired server certificate: both clients must reject it.
+      const expiredStateDir = tempDir(`wss-expired-${impl.id}`);
+      const expiredServer = startServer(impl, {
+        trustFile: world.trustFile,
+        stateDir: expiredStateDir,
+        listen: "wss://127.0.0.1:0/mf",
+        extraArgs: [
+          "--tls-cert", world.tls.expired.certFile,
+          "--tls-key", world.tls.expired.keyFile,
+        ],
+      });
+      try {
+        const ready = await expiredServer.ready;
+        await check(cases, `wss.${impl.id}.node-client.expired-cert`, async () => {
+          await assert.rejects(
+            TransportClient.connect({ endpoint: ready.endpoint, caFile: world.tls.expired.caFile }),
+            (err) => err.code === "E_TLS"
+          );
+        });
+        await check(cases, `wss.${impl.id}.go-client.expired-cert`, async () => {
+          const envelope = makeEnvelope(world.sender, { body: "expired" });
+          const file = path.join(envDir, `expired-${uuidv7()}.json`);
+          fs.writeFileSync(file, JSON.stringify(envelope), "utf8");
+          const result = await runCli(goImpl, [
+            "transport-send", "--endpoint", ready.endpoint, "--envelope-file", file,
+            "--tls-ca", world.tls.expired.caFile,
+          ]);
+          assertTlsRejected(result, `wss.${impl.id}.go-client.expired-cert`);
+        });
+      } finally {
+        await stopServer(expiredServer);
+        cleanup(expiredStateDir);
+      }
+
+      if (process.platform === "win32") {
+        await check(cases, `tls.${impl.id}.pipe-not-defined`, async () => {
+          const stateDir = tempDir(`tls-pipe-${impl.id}`);
+          try {
+            const result = await runCli(impl, [
+              "transport-serve", "--listen", `pipe://${uniquePipeName(`tls-${impl.id}`)}`,
+              "--trust", world.trustFile, "--state-dir", stateDir, "--tls",
+              "--tls-cert", tls.certFile, "--tls-key", tls.keyFile,
+            ]);
+            const text = `${result.stdout}\n${result.stderr}`;
+            if (result.code === 0) throw new Error(`expected failure, got exit 0: ${text}`);
+            if (!/TLS is not defined over pipe|E_UNSUPPORTED/i.test(text)) {
+              throw new Error(`unexpected pipe+TLS failure: ${text}`);
+            }
+          } finally {
+            cleanup(stateDir);
+          }
+        });
+      }
+    }
+  } finally {
+    cleanup(envDir);
   }
 }
 
@@ -1196,6 +1417,21 @@ async function main() {
     validUntil: new Date(Date.now() + 30 * 24 * 3600_000),
   });
   world.trustFile = writeTrustFile(worldDir, [world.rikA, world.rikB]);
+  const expiredCa = makeTestCa({ commonName: "expired-ca" });
+  const tlsRoot = path.join(worldDir, "tls");
+  world.tls = writeTlsMaterial(tlsRoot, { ca: makeTestCa(), prefix: "good" });
+  world.tls.otherCaFile = writeTlsMaterial(tlsRoot, {
+    ca: makeTestCa({ commonName: "other-ca" }),
+    prefix: "other",
+  }).caFile;
+  world.tls.expired = writeTlsMaterial(tlsRoot, {
+    ca: expiredCa,
+    server: issueServerCert(expiredCa, {
+      notBefore: new Date(Date.now() - 96 * 3600_000),
+      notAfter: new Date(Date.now() - 48 * 3600_000),
+    }),
+    prefix: "expired",
+  });
 
   const cases = [];
   const startedAt = new Date().toISOString();
@@ -1211,7 +1447,8 @@ async function main() {
       await runNamedPipeGroup(cases, impl, world, goImpl);
     }
     await runUnixGroup(cases, goImpl, world);
-    await runSkeletonCases(cases, [nodeImpl, goImpl], world);
+    await runQuicFailClosed(cases, [nodeImpl, goImpl], world);
+    await runTlsWssCases(cases, [nodeImpl, goImpl], world, goImpl);
     await runCrossImpl(cases, world, nodeImpl, goImpl);
     const ids = new Set(cases.map((c) => c.name));
     if (ids.size !== cases.length) {
@@ -1227,8 +1464,8 @@ async function main() {
     passed: cases.filter((c) => c.ok).length,
     failed: cases.filter((c) => !c.ok).length,
   };
-  if (summary.total !== 120) {
-    console.warn(`L3 union count is ${summary.total}, expected 120 unique IDs`);
+  if (summary.total !== 162) {
+    console.warn(`L3 union count is ${summary.total}, expected 162 unique IDs`);
   }
   const report = {
     ok: summary.failed === 0,
@@ -1239,9 +1476,10 @@ async function main() {
     startedAt,
     finishedAt: new Date().toISOString(),
     notClaimed: [
-      "QUIC/WSS/TLS: NOT_IMPLEMENTED skeletons",
+      "QUIC: NOT_IMPLEMENTED skeleton",
       "Node↔Go Unix-socket interop: Node AF_UNIX is NOT_IMPLEMENTED on win32; Go↔Go only",
-      "Rust transport: status-only skeleton",
+      "Rust transport: status-only skeleton (WSS/TLS NOT_IMPLEMENTED in Rust)",
+      "TLS client-certificate/mTLS authentication: not implemented (server certificate only)",
       "peer/topic/principal/role policy: not in this slice",
       "rotation/retention/compaction: not in this slice",
     ],

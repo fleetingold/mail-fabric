@@ -1,14 +1,15 @@
 // CLI entry points for the transport profile. These commands are test/P2
 // utilities, not a production local API. They never read mailbox, role or
 // credential data; the only state directory is the one passed on the command
-// line.
+// line, and TLS material is read only from explicit file arguments.
 
 import fs from "node:fs";
 import { startServer } from "./server.mjs";
 import { TransportClient, TransportError } from "./client.mjs";
 import { transportStatus } from "./status.mjs";
 import { Journal } from "./journal.mjs";
-import { TransportNotImplementedError } from "./bindings.mjs";
+import { TransportNotImplementedError, TransportConfigError } from "./bindings.mjs";
+import { TlsMaterialError } from "./tls.mjs";
 import { loadTrustFile, TrustError } from "./trust.mjs";
 import { Outbox, OutboxError, deliver, summarize } from "./outbox.mjs";
 import { ReceiptStore, ReceiptError } from "./receipt.mjs";
@@ -56,6 +57,13 @@ function readJsonFile(file, label) {
   return value;
 }
 
+function upgradedEndpoint(endpoint) {
+  if (endpoint.startsWith("tls://") || endpoint.startsWith("wss://")) return endpoint;
+  if (endpoint.startsWith("tcp://")) return `tls://${endpoint.slice("tcp://".length)}`;
+  if (endpoint.startsWith("ws://")) return `wss://${endpoint.slice("ws://".length)}`;
+  throw new TransportConfigError(`TLS is not defined over ${endpoint.split("://")[0]}://; use tls:// or wss://`);
+}
+
 async function serve(args) {
   const listen = option(args, "--listen", null);
   const trustFile = option(args, "--trust");
@@ -63,19 +71,22 @@ async function serve(args) {
   const stateDir = option(args, "--state-dir");
   const realm = option(args, "--realm", "local");
   const tls = hasFlag(args, "--tls");
+  const tlsCert = option(args, "--tls-cert");
+  const tlsKey = option(args, "--tls-key");
   if (publicKey) {
     throw new Error("--public-key is no longer accepted; supply --trust <file> for certificate/SAK chain mode");
   }
   if (!trustFile) throw new Error("transport-serve requires --trust <file>");
   if (!stateDir) throw new Error("transport-serve requires --state-dir <dir>");
   const trust = loadTrustFile(trustFile);
-  const instance = await startServer({ listen, trust, stateDir, realm, tls });
+  const instance = await startServer({ listen, trust, stateDir, realm, tls, tlsCert, tlsKey });
   process.stdout.write(
     `MF_TRANSPORT_READY ${JSON.stringify({
       impl: "node",
       binding: instance.binding,
       endpoint: instance.endpoint,
       pid: process.pid,
+      tls: instance.tls,
       trust: trust.status(),
       journal: instance.journal.recovery,
     })}\n`
@@ -90,12 +101,12 @@ async function serve(args) {
 }
 
 async function send(args) {
-  const endpoint = option(args, "--endpoint");
+  let endpoint = option(args, "--endpoint");
   const envelopeFile = option(args, "--envelope-file");
+  const caFile = option(args, "--tls-ca");
+  const serverName = option(args, "--tls-server-name");
   if (!endpoint) throw new Error("transport-send requires --endpoint");
-  if (hasFlag(args, "--tls")) {
-    throw new TransportNotImplementedError("tls", "transport-send --tls is not implemented in this slice");
-  }
+  if (hasFlag(args, "--tls")) endpoint = upgradedEndpoint(endpoint);
   let envelope = null;
   if (!hasFlag(args, "--handshake-only")) {
     if (!envelopeFile) throw new Error("transport-send requires --envelope-file or --handshake-only");
@@ -106,14 +117,16 @@ async function send(args) {
   const client = await TransportClient.connect({
     endpoint,
     version: { min: versionMin, max: versionMax },
+    caFile,
+    serverName,
   });
   try {
     if (envelope === null) {
-      writeJson({ ok: true, hello: client.hello });
+      writeJson({ ok: true, hello: client.hello, tls: client.tlsInfo });
       return 0;
     }
     const ack = await client.sendEnvelope(envelope);
-    writeJson({ ok: true, hello: client.hello, ack });
+    writeJson({ ok: true, hello: client.hello, tls: client.tlsInfo, ack });
     return 0;
   } finally {
     client.close();
@@ -121,10 +134,13 @@ async function send(args) {
 }
 
 async function deliverCommand(args) {
-  const endpoint = option(args, "--endpoint");
+  let endpoint = option(args, "--endpoint");
   const envelopeFile = option(args, "--envelope-file");
   const stateDir = option(args, "--state-dir");
+  const caFile = option(args, "--tls-ca");
+  const serverName = option(args, "--tls-server-name");
   if (!endpoint) throw new Error("transport-deliver requires --endpoint");
+  if (hasFlag(args, "--tls")) endpoint = upgradedEndpoint(endpoint);
   if (!envelopeFile) throw new Error("transport-deliver requires --envelope-file");
   if (!stateDir) throw new Error("transport-deliver requires --state-dir");
   const envelope = readJsonFile(envelopeFile, "envelope file");
@@ -135,6 +151,8 @@ async function deliverCommand(args) {
     maxAttempts: integerOption(args, "--max-attempts", 8),
     retryWindowMs: integerOption(args, "--retry-window-ms", 3600000),
     backoffMs: backoffOption(args),
+    connect: ({ endpoint: target, timeoutMs }) =>
+      TransportClient.connect({ endpoint: target, timeoutMs, caFile, serverName }),
   });
   let receiptState = null;
   if (record.state === "accepted" || record.state === "duplicate") {
@@ -227,7 +245,9 @@ export async function runTransportCli(args) {
       err instanceof TransportError ||
       err instanceof TrustError ||
       err instanceof OutboxError ||
-      err instanceof ReceiptError
+      err instanceof ReceiptError ||
+      err instanceof TlsMaterialError ||
+      err instanceof TransportConfigError
     ) {
       writeJson({ ok: false, error: { code: err.code, message: err.message } });
       return 2;
