@@ -1,7 +1,8 @@
 # Repository strategy — independent monorepo
 
 Status: target architecture, not executed yet. M1 (generic core dogfood +
-automated boundary guard) passed on 2026-12-11; the layout move is still
+automated boundary guard) passed and M2 (read-only adapter split under
+`adapters/dsh-v1/`) landed on 2026-12-11; the monorepo layout move (M3) is still
 deferred until an explicit owner decision.
 Date: 2026-12-11.
 
@@ -112,19 +113,19 @@ v1 is predecessor, not the core model
 ```text
 formal name is not selected
 public target should not be locked before naming
-M2/M3 (adapter split + monorepo layout) are not executed
-M1 is complete (2026-12-11); the move still needs explicit owner approval
+M3 (monorepo layout) is not executed
+M1/M2 are complete (2026-12-11); the layout move still needs explicit owner approval
 ```
 
 ## Migration order
 
 ```text
 M1: generic core dogfood in current repo   (done 2026-12-11)
-M2: adapter split under adapters/
-M3: independent monorepo layout
+M2: adapter split under adapters/          (done 2026-12-11; read-only dsh-v1)
+M3: independent monorepo layout            (not executed)
 M4: public beta
 ```
 
 The move is a layout change, not a rewrite. Protocol and conformance must remain
-unchanged during the move. M1 passing does not itself authorize the move; this
-task stayed in the current repository and did not rename or migrate.
+unchanged during the move. M1/M2 passing does not itself authorize the layout
+move; this task stayed in the current repository and did not rename or migrate.

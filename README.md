@@ -15,6 +15,13 @@ forbidden DSH imports, `package.json` dependencies and `.session-mailbox` / `own
 references; violations exit non-zero. Record: `docs/m1-dogfood-boundary-20261211.md`. No
 rename, monorepo move or push was performed.
 
+**M2 (2026-12-11): read-only v1 adapter split** — the synthetic importer now lives under
+`adapters/dsh-v1/` (pure mapping + explicit-`--input` CLI); core and impl still contain no v1
+paths, and the guard also rejects core imports that reach `adapters/` and live v1 artifact
+references inside the adapter. `migrate/v1-import.mjs` remains a deprecated shim with
+byte-identical output. Record: `docs/m2-adapter-boundary-20261211.md`. No rename, M3 layout
+move, production access or push was performed.
+
 P2 now adds three minimal local transports over the same frozen frame/hello/envelope/ack
 path: **loopback IPC**, **Windows named pipe**, and **Go Unix socket (AF_UNIX)**, plus the
 one-fsync dedup+spool journal. The L3 close-out adds **certificate/SAK chain validation**
@@ -49,14 +56,15 @@ the matrices are `bench/reports/20261211-transport-round3.md` (Node/Go),
 | `spec/schemas/` | 7 frozen JSON Schemas: envelope, receipt, ack, error, manifest, SAK cert, boundary config. |
 | `spec/vectors/` | 8 frozen synthetic vector sets; regeneration is deterministic. |
 | `conformance/` | Language-neutral bootstrap harness (Node, zero deps): L0 static + L1 control. |
-| `conformance/bin/mf-boundary-check.mjs` | Read-only core boundary guard: forbidden DSH imports/dependencies and v1 mailbox references; exact-path exemptions; exit 1 on violation. |
+| `conformance/bin/mf-boundary-check.mjs` | Read-only boundary guard: forbidden DSH imports/dependencies, core→adapter imports, and v1/live-artifact references in core and `adapters/dsh-v1/`; exact-path exemptions; exit 1 on violation. |
 | `conformance/l2/` | P2 shared L2 slice: Ed25519 verify, dedup, spool, transport status; 33/33 cases. |
 | `conformance/l3/` | P2 transport interop + security/state-machine matrix: 162 cases (loopback, TLS, ws/wss, named pipe, Go Unix socket, cert/SAK/replay, ack/receipt, crash recovery, fail-closed QUIC). |
 | `impl/node/` | Node reference: control/boundary/L2 plus the transport server/client (TCP, TLS, ws/wss, named pipe, POSIX Unix), cert/SAK chain, outbox/receipt state machines and crash recovery. |
 | `impl/go/` | Go skeleton: builds with Go 1.27.5, passes L1/L2 and implements loopback, raw TLS, ws/wss, named pipe and Unix socket with the same cert/SAK/outbox/receipt slice. |
 | `impl/rust/` | Rust: builds with Rust 1.99.1, passes L1/L2; loopback IPC, raw TLS (rustls + RustCrypto provider), ws/wss, strict JSON/JCS, durable replay journal and crash hooks. QUIC/named pipe/Unix socket and sender outbox/receipts NOT_IMPLEMENTED. |
 | `bench/` | Control/L2 benches plus the round 3 transport matrix (Node/Go), the WSL/Linux Unix-socket follow-up (1/100 connections, 1 KB/64 KB; 1000 NOT_RUN) and the round 7 Rust matrix (loopback IPC/TLS/ws/wss, 1/100/1000 connections, 1 KB/64 KB, server RSS/CPU). |
-| `migrate/` | Synthetic v1→v2 importer skeleton (unsigned staging; no mailbox access). |
+| `adapters/dsh-v1/` | Read-only synthetic v1→v2 staging adapter: pure mapping, explicit-`--input` CLI, synthetic fixture and adapter boundary tests; no live mailbox/role/credential access. |
+| `migrate/` | Deprecated compatibility path: `migrate/v1-import.mjs` delegates to `adapters/dsh-v1/`, fixture kept byte-identical (synthetic only; no mailbox access). |
 | `docs/transport-v0.md` | P2 transport binding profile + state matrix + cert/SAK/replay/outbox/receipt/crash + TLS/WebSocket semantics (not a frozen-spec change). |
 | `docs/l3-close-20261211.md` | L3 close-out results (historical 120/120); round 3 extends the suite to 162/162. |
 | `docs/wss-tls-round3-20261211.md` | Round 3 WSS/TLS implementation, trust semantics, 162-case evidence and matrix pointer. |
@@ -64,6 +72,7 @@ the matrices are `bench/reports/20261211-transport-round3.md` (Node/Go),
 | `docs/wsl-unix-interop-20261211.md` | Follow-up WSL/Linux Node↔Go AF_UNIX interop: 67/67 checks, both directions, accepted + duplicate, evidence and limits. |
 | `docs/wsl-unix-bench-20261211.md` | WSL/Linux Unix-socket bench: 1/100 connections, 1 KB/64 KB, 2 samples, journal counts, 1000 NOT_RUN and evidence. |
 | `docs/m1-dogfood-boundary-20261211.md` | M1 record: core dogfood PASS 35/35 (`20261211T145946Z-cb04`) and boundary-guard scope/results. |
+| `docs/m2-adapter-boundary-20261211.md` | M2 record: read-only `adapters/dsh-v1/` split, guard extension, compatibility and regression results. |
 | `docs/` | Freeze record, P1/P2 status, realm boundary, worktree plan, P0 baseline. |
 
 ## Quick start
@@ -75,12 +84,14 @@ other two implementations; git.
 npm run verify:freeze       # spec tree == mf/1.0.0 manifest
 npm run lint:spec           # L0 static, must stay 135/135
 npm run boundary:check      # core/adapter boundary; exit 1 on violation
-npm test                    # Node + boundary-guard unit tests
+npm run adapter:test        # read-only dsh-v1 adapter boundary tests
+npm test                    # Node + boundary-guard + adapter unit tests
 npm run conformance:node    # Node L1: 161 pass / 0 fail / 9 pending
 npm run conformance:all     # strict all three: 213 pass / 0 fail / 9 pending
 npm run conformance:l2      # shared L2: 33/33 pass
 npm run conformance:l3      # transport/TLS/ws/wss + security/state machines: 162/162 pass
-npm run migrate:dry         # synthetic v1 importer, no mailbox access
+npm run adapter:migrate:dry # canonical synthetic v1 importer, no mailbox access
+npm run migrate:dry         # deprecated shim, same synthetic output
 npm run bench:control       # control-path round 1 (no message-path claims)
 npm run bench:l2            # local Ed25519 verify; transport/connections NOT_IMPLEMENTED
 npm run bench:transport     # round 2 historical bench (TLS off)
@@ -111,6 +122,10 @@ external evidence):
 - M1 boundary guard: **PASS** — 96 text files + 1 `package.json`, 0 violations, 5
   exact-path exemptions (30 suppressions), 15/15 counterexample tests; `exit 1` on the
   negative fixtures.
+- M2 boundary guard: **PASS** — 99 text files (3 adapter) + 1 `package.json`, 0
+  violations, 6/6 exact-path exemptions (44 suppressions), 21/21 guard tests and 11/11
+  adapter tests; the guard now also fails on core→adapter imports and live v1 artifact
+  references inside `adapters/dsh-v1/`.
 - Node L1: **161 pass, 0 fail, 9 skipped, 0 unavailable**.
 - Go L1: **161 pass, 0 fail, 9 skipped, 0 unavailable** (Go 1.27.5 build).
 - Rust L1: **161 pass, 0 fail, 9 skipped, 0 unavailable** (Rust 1.99.1 build).
@@ -144,7 +159,9 @@ external evidence):
   loopback-IPC-only 1 MB-lab row. Peak working set stayed at or below 213 MiB for the
   1 KB/64 KB rows and reached about 1.0 GiB for the 1 MB × 1000 lab row; Node client, Rust
   server. See `bench/reports/20261211-rust-transport.md`.
-- Migration importer: **19/19 unit tests pass** including 3 synthetic importer tests.
+- Migration importer (M2): **66 unit tests in `npm test` — 65 pass, 0 fail, 1 skipped**
+  (the pre-existing Windows Unix-socket skip), including the 3 preserved legacy synthetic
+  importer tests and 11 adapter-boundary tests; legacy and adapter outputs are byte-identical.
 - Toolchains: Node 24.14.0 / Go 1.27.5 / Rust 1.99.1 / Cargo 1.99.1.
 - No production deployment, no push, no mailbox/role/credential access.
 
@@ -166,11 +183,17 @@ external evidence):
   USER-interactive scheduled task (unregistered after the run) and did not restart WSL or
   any service. The boundary guard remains a **pure configuration check** (W1–W7/P1/P2);
   live WSL `statfs`/ACL/socket validation is P3.
-- The M1 core/adapter boundary guard is a **read-only static source/metadata scan**; it does
+- The core/adapter boundary guard is a **read-only static source/metadata scan**; it does
   not execute core, does not prove runtime isolation, and does not scan `docs/`, `spec/`,
-  `bench/`, `migrate/` or `scripts/`. "Core runs without DSH installed" remains a separate
-  runtime check. Its exact-path v1-name exemptions are the three realm validators, the guard
-  itself and its negative tests; every suppression is reported on each run.
+  `bench/`, `migrate/` or `scripts/`. It scans `impl/`, `conformance/`, `adapters/dsh-v1/`
+  and `package.json` manifests, including one-way core→adapter imports. "Core runs without
+  DSH installed" remains a separate runtime check. Its exact-path v1/live-name exemptions
+  are the three realm validators, the guard itself, its negative tests and the
+  adapter-owned live-artifact deny-list test; every suppression is reported on each run.
+- The read-only adapter guarantee is structural, not a sandbox: `adapter.mjs` has no
+  filesystem/process/network access, the CLI opens only the explicit `--input` and `--out`
+  paths, and the guard rejects live DSH artifact names in adapter sources. An operator can
+  still pass any file as synthetic input; input data is untrusted and never executed.
 - TLS test material (CA/leaf) is generated into a temporary directory at test/bench time and
   is never committed; no production key store, DPAPI or `.credentials.yaml` is read.
 - Mailbox content is untrusted input; nothing here executes message bodies.
