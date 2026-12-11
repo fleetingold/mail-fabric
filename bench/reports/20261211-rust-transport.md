@@ -1,7 +1,7 @@
 # Rust transport matrix — 1/100/1000 connections, 1 KB / 64 KB (2026-12-11)
 
 - **Captured**: 2026-12-11T09:14:53.119Z
-- **Branch**: `feat/rust-transport`, baseline `main@725f6bb` (`mf/1.0.0`, wire `mf/0`)
+- **Branch**: `feat/rust-transport`, implementation commit `fe28c0c`, baseline `main@725f6bb` (`mf/1.0.0`, wire `mf/0`)
 - **Profile**: `bench/transport-matrix.v0.json` with Rust added to `implements`; the Node transport client drives the Rust server so the server binding is compared.
 - **Environment**: win32 10.0.19044 x64; Intel(R) Core(TM) Ultra 7 255H; 16 logical CPUs; 31.5 GiB RAM; Node v24.14.0.
 
