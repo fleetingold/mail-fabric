@@ -45,6 +45,7 @@ const samplesOverride = option("--samples", null) === null ? null : Number(optio
 const quick = argv.includes("--quick");
 const outPath = option("--out");
 const reportPath = option("--report");
+const rawLabel = option("--raw-label", "bench-transport-matrix-round3.json");
 
 function tempDir(tag) {
   return fs.mkdtempSync(path.join(os.tmpdir(), `mf-bench-matrix-${tag}-`));
@@ -60,7 +61,9 @@ function cleanup(dir) {
 
 function git(args) {
   try {
-    return execFileSync("git", args, { cwd: root, encoding: "utf8", timeout: 5000 }).trim();
+    // WSL runs as root against a /mnt/c worktree owned by the Windows user; pin
+    // the ownership exception to this repository only.
+    return execFileSync("git", ["-c", `safe.directory=${root}`, ...args], { cwd: root, encoding: "utf8", timeout: 5000 }).trim();
   } catch {
     return "";
   }
@@ -88,6 +91,24 @@ function median(values) {
   if (sorted.length === 0) return null;
   const mid = Math.floor(sorted.length / 2);
   return Number((sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2).toFixed(3));
+}
+
+// `ps -o time=` prints [[dd-]hh:]mm:ss; convert to CPU seconds for the POSIX
+// rows. Windows uses TotalProcessorTime in processStats instead.
+function parseCpuTime(text) {
+  if (!text) return null;
+  let days = 0;
+  let rest = text;
+  const dash = rest.indexOf("-");
+  if (dash >= 0) {
+    days = Number(rest.slice(0, dash));
+    rest = rest.slice(dash + 1);
+  }
+  const parts = rest.split(":").map(Number);
+  if (parts.some((value) => !Number.isFinite(value))) return null;
+  let seconds = 0;
+  for (const part of parts) seconds = seconds * 60 + part;
+  return Number((days * 86400 + seconds).toFixed(3));
 }
 
 function frameSizeFor(identity, bodyBytes) {
@@ -121,6 +142,11 @@ function serverEndpoint(bindingName, implId, sample) {
     const suffix = crypto.randomBytes(4).toString("hex");
     return `pipe://mf-bench-${implId}-${bindingName}-${sample}-${process.pid}-${suffix}`;
   }
+  if (config.transport === "unix-socket") {
+    if (process.platform === "win32") throw new Error("unix-socket bench requires POSIX/WSL");
+    const suffix = crypto.randomBytes(4).toString("hex");
+    return `unix://${path.join(os.tmpdir(), `mf-bench-unix-${implId}-${sample}-${process.pid}-${suffix}.sock`)}`;
+  }
   throw new Error(`no bench endpoint for binding ${bindingName}`);
 }
 
@@ -129,8 +155,10 @@ function startServer(impl, { trustFile, stateDir, listen, tlsMaterial }) {
   let command = process.execPath;
   let cwd = path.resolve(root, "impl", "node");
   if (impl.id === "go") {
-    command = path.join(root, impl.cwd, impl.run[0]);
-    if (!fs.existsSync(command)) throw new Error(`Go binary not built: ${command}`);
+    command = process.env.MF_GO_BIN || path.join(root, impl.cwd, impl.run[0]);
+    if (!fs.existsSync(command)) {
+      throw new Error(`Go binary not built: ${command} (set MF_GO_BIN for a linux/amd64 binary)`);
+    }
     args.length = 0;
     args.push("transport-serve");
     cwd = path.resolve(root, impl.cwd);
@@ -184,9 +212,23 @@ function processStats(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return null;
   if (process.platform !== "win32") {
     try {
-      const out = execFileSync("ps", ["-o", "rss=,etimes=,time=", "-p", String(pid)], { encoding: "utf8" }).trim();
+      let out;
+      try {
+        out = execFileSync("ps", ["-o", "rss=,etimes=,cputimes=", "-p", String(pid)], { encoding: "utf8" }).trim();
+      } catch {
+        out = execFileSync("ps", ["-o", "rss=,etimes=,time=", "-p", String(pid)], { encoding: "utf8" }).trim();
+      }
       const [rssKb, elapsed, cpu] = out.split(/\s+/);
-      return { rss_bytes: Number(rssKb) * 1024, private_bytes: null, peak_bytes: null, cpu_s: null, handles: null, elapsed_s: Number(elapsed) };
+      const rss = Number(rssKb);
+      const elapsedS = Number(elapsed);
+      return {
+        rss_bytes: Number.isFinite(rss) ? rss * 1024 : null,
+        private_bytes: null,
+        peak_bytes: null,
+        cpu_s: parseCpuTime(cpu),
+        handles: null,
+        elapsed_s: Number.isFinite(elapsedS) ? elapsedS : null,
+      };
     } catch {
       return null;
     }
@@ -225,14 +267,33 @@ function journalBytes(stateDir) {
   }
 }
 
-function journalLineCount(file, limitBytes = 32 * 1024 * 1024) {
+function journalLineCount(file) {
+  let fd;
   try {
-    const stats = fs.statSync(file);
-    if (stats.size > limitBytes) return null;
-    const text = fs.readFileSync(file, "utf8");
-    return text.split("\n").filter(Boolean).length;
+    fd = fs.openSync(file, "r");
+    const buffer = Buffer.allocUnsafe(1024 * 1024);
+    let count = 0;
+    let lastByte = 0;
+    for (;;) {
+      const bytes = fs.readSync(fd, buffer, 0, buffer.length, null);
+      if (bytes === 0) break;
+      for (let i = 0; i < bytes; i++) {
+        if (buffer[i] === 10) count++;
+      }
+      lastByte = buffer[bytes - 1];
+    }
+    if (lastByte !== 0 && lastByte !== 10) count++;
+    return count;
   } catch {
     return null;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // test-only file
+      }
+    }
   }
 }
 
@@ -399,6 +460,7 @@ async function runRow(impl, bindingName, sizeKey, connections, world, samples) {
 
 function notMeasuredRows(bindingFilterName) {
   const rows = [];
+  const wants = (name) => bindingFilterName === "all" || bindingFilterName === name;
   for (const impl of ["rust"]) {
     rows.push({
       impl,
@@ -419,7 +481,7 @@ function notMeasuredRows(bindingFilterName) {
     status: "NOT_IMPLEMENTED",
     reason: "No QUIC stack is wired; quic:// fails closed",
   });
-  if (bindingFilterName === "all" || bindingFilterName === "named-pipe") {
+  if (wants("named-pipe") && process.platform === "win32") {
     rows.push({
       impl: "node/go",
       binding: "named-pipe",
@@ -430,15 +492,30 @@ function notMeasuredRows(bindingFilterName) {
       reason: "Windows caps one pipe name at 255 concurrent instances",
     });
   }
-  rows.push({
-    impl: "node/go",
-    binding: "unix-socket",
-    tls: "off",
-    size: "all",
-    connections: "all",
-    status: "NOT_MEASURED",
-    reason: "No POSIX host/WSL for Node↔Go AF_UNIX; Go↔Go only in L3",
-  });
+  if (wants("unix-socket")) {
+    if (process.platform === "win32") {
+      rows.push({
+        impl: "node/go",
+        binding: "unix-socket",
+        tls: "off",
+        size: "all",
+        connections: "all",
+        status: "NOT_MEASURED",
+        reason:
+          "Node/libuv cannot bind AF_UNIX on Windows; the WSL/Linux rows are in bench/reports/20261211-transport-wsl-unix.md",
+      });
+    } else {
+      rows.push({
+        impl: "node/go",
+        binding: "unix-socket",
+        tls: "off",
+        size: "all",
+        connections: 1000,
+        status: "NOT_RUN",
+        reason: "Focused WSL/Linux Unix run measured 1/100 connections only; 1000 not run",
+      });
+    }
+  }
   return rows;
 }
 
@@ -474,24 +551,29 @@ function recommendation(result) {
   }
   stats.sort((a, b) => (b.throughput ?? 0) - (a.throughput ?? 0));
   const winner = stats[0]?.impl ?? null;
+  const has1000 = measured.some((row) => row.connections === 1000);
   // Resource caps are derived from the 1 KB / 64 KB rows only. The 1 MB lab
   // rows deliberately saturate the journal/spool and are reported separately.
   const capRows = measured.filter((row) => row.size !== "1mb-lab");
   const labRows = measured.filter((row) => row.size === "1mb-lab");
-  const maxRss = Math.max(...capRows.filter((row) => row.connections === 1000).map((row) => row.summary.server_rss_bytes ?? 0), 0);
-  const maxPeak = Math.max(...capRows.map((row) => row.summary.server_peak_bytes ?? 0), 0);
-  const labMaxPeak = Math.max(...labRows.map((row) => row.summary.server_peak_bytes ?? 0), 0);
-  const rssCapMb = maxPeak > 0 ? Math.ceil((maxPeak * 2.5) / 1024 / 1024 / 256) * 256 : null;
+  const maxRss = has1000
+    ? Math.max(...capRows.filter((row) => row.connections === 1000).map((row) => row.summary.server_rss_bytes ?? 0), 0)
+    : 0;
+  const peaks = capRows.map((row) => row.summary.server_peak_bytes).filter((value) => Number.isFinite(value));
+  const maxPeak = peaks.length > 0 ? Math.max(...peaks) : null;
+  const labPeaks = labRows.map((row) => row.summary.server_peak_bytes).filter((value) => Number.isFinite(value));
+  const labMaxPeak = labPeaks.length > 0 ? Math.max(...labPeaks) : null;
+  const rssCapMb = maxPeak !== null && maxPeak > 0 ? Math.ceil((maxPeak * 2.5) / 1024 / 1024 / 256) * 256 : null;
   return {
     stats,
     winner,
     resource_caps: {
-      measured_max_rss_mib: Number((maxRss / 1024 / 1024).toFixed(1)),
-      measured_max_peak_mib: Number((maxPeak / 1024 / 1024).toFixed(1)),
-      lab_max_peak_mib: Number((labMaxPeak / 1024 / 1024).toFixed(1)),
+      measured_max_rss_mib: has1000 ? Number((maxRss / 1024 / 1024).toFixed(1)) : null,
+      measured_max_peak_mib: maxPeak !== null ? Number((maxPeak / 1024 / 1024).toFixed(1)) : null,
+      lab_max_peak_mib: labMaxPeak !== null ? Number((labMaxPeak / 1024 / 1024).toFixed(1)) : null,
       suggested_server_rss_cap_mib: rssCapMb,
-      suggested_max_connections_soft: 1000,
-      suggested_max_connections_hard: 2000,
+      suggested_max_connections_soft: has1000 ? 1000 : null,
+      suggested_max_connections_hard: has1000 ? 2000 : null,
       max_frame_bytes: MAX_FRAME_BYTES,
       max_inflight_frames_per_connection: 1,
       tls_handshake_timeout_s: 10,
@@ -501,14 +583,24 @@ function recommendation(result) {
 
 function markdown(result) {
   const lines = [];
-  lines.push("# Transport matrix — WSS/TLS + full round 3 (P2)");
+  const bindingLabels = {
+    "loopback-ipc": "loopback IPC",
+    "loopback-tls": "loopback TLS",
+    ws: "WebSocket ws",
+    wss: "WebSocket wss",
+    "named-pipe": "Windows named pipe",
+    "unix-socket": "Unix socket (POSIX/WSL)",
+  };
+  const measuredBindings = result.config.bindings.map((name) => bindingLabels[name] ?? name).join(", ");
+  const focused = result.config.bindings.length === 1;
+  lines.push(focused ? `# Transport matrix — ${measuredBindings} (focused, P2)` : "# Transport matrix — WSS/TLS + full round 3 (P2)");
   lines.push("");
   lines.push(`- **Captured**: ${result.environment.captured_at}`);
   lines.push(`- **Release**: \`mf/1.0.0\` (wire \`mf/0\`), profile \`bench/transport-matrix.v0.json\``);
   lines.push(`- **Commit**: \`${result.environment.commit}\` (${result.environment.describe})`);
   lines.push(`- **Freeze tag**: \`${result.environment.freeze_tag}\` @ \`${result.environment.freeze_commit}\``);
   lines.push(
-    `- **Matrix**: loopback IPC (TLS off/on), WebSocket (ws/wss), Windows named pipe; 1/100/1000 connections; 1 KB / 64 KB / 1 MB-lab bodies; ${profile.process_samples} process samples (1 MB × 1000 connections: 1 lab sample).`
+    `- **Matrix**: ${measuredBindings}; ${result.config.sizes.join(" / ")} bodies; ${profile.process_samples} process samples; connection counts are per-row.`
   );
   lines.push(
     `- **Environment**: ${result.environment.platform} ${result.environment.release} ${result.environment.arch}; ${result.environment.cpu}; ${result.environment.cpu_count} logical CPUs; ${result.environment.total_mem_gb} GiB RAM; Node ${result.environment.node}.`
@@ -536,22 +628,49 @@ function markdown(result) {
     lines.push(`| ${row.impl} | ${row.binding} | ${row.connections} | ${row.status} | ${row.reason} |`);
   }
   lines.push("");
-  lines.push("## Default implementation recommendation");
-  lines.push("");
   const rec = result.recommendation;
-  lines.push(`Measured servers: ${rec.stats.map((entry) => `${entry.impl} (${entry.rows} rows, median ${fmt(entry.throughput, 1)} msg/s, ack p50 ${fmt(entry.ackP50)} ms, RSS@1000 ${mib(entry.rssAt1000)} MiB)`).join("; ")}.`);
+  lines.push(focused ? "## Focused binding result (not a global default)" : "## Default implementation recommendation");
   lines.push("");
-  lines.push(
-    `**Recommended default: ${rec.winner?.toUpperCase() ?? "n/a"} server** for the local transport slice, with the Node implementation kept as the reference/interop client. This recommendation is from the medians above only; the two implementations use the same frozen frame/admission/journal path and the same pinned CA semantics, so the choice is operational (throughput/RSS/CPU), not a protocol difference.`
-  );
+  lines.push(`Measured servers: ${rec.stats.map((entry) => {
+    const rss = Number.isFinite(entry.rssAt1000) ? `, RSS@1000 ${mib(entry.rssAt1000)} MiB` : "";
+    return `${entry.impl} (${entry.rows} rows, median ${fmt(entry.throughput, 1)} msg/s, ack p50 ${fmt(entry.ackP50)} ms${rss})`;
+  }).join("; ")}.`);
+  lines.push("");
+  if (focused) {
+    lines.push(
+      `**Focused result: ${rec.winner?.toUpperCase() ?? "n/a"} server** for \`${result.config.bindings[0]}\` only, with the Node transport client driving both servers. This is not a global default and does not select a production binding; Go-client timings are not measured by this harness.`
+    );
+  } else {
+    lines.push(
+      `**Recommended default: ${rec.winner?.toUpperCase() ?? "n/a"} server** for the local transport slice, with the Node implementation kept as the reference/interop client. This recommendation is from the medians above only; the two implementations use the same frozen frame/admission/journal path and the same pinned CA semantics, so the choice is operational (throughput/RSS/CPU), not a protocol difference.`
+    );
+  }
   lines.push("");
   lines.push("## Resource caps (suggested, not enforced by this slice)");
   lines.push("");
-  lines.push(`- Server RSS cap: **${rec.resource_caps.suggested_server_rss_cap_mib ?? "n/a"} MiB** (2.5× the non-lab measured peak working set, rounded up to 256 MiB). Non-lab max peak: ${rec.resource_caps.measured_max_peak_mib} MiB; max RSS at 1000 connections: ${rec.resource_caps.measured_max_rss_mib} MiB. The 1 MB-lab rows alone reached ${rec.resource_caps.lab_max_peak_mib} MiB, so the cap is explicitly not sized from the lab extreme.`);
-  lines.push(`- Connections: **${rec.resource_caps.suggested_max_connections_soft} soft / ${rec.resource_caps.suggested_max_connections_hard} hard** per broker; 1000 was measured, not a capacity claim beyond it.`);
+  if (rec.resource_caps.suggested_server_rss_cap_mib !== null) {
+    const rssAt1000 =
+      rec.resource_caps.measured_max_rss_mib !== null
+        ? `; max RSS at 1000 connections: ${rec.resource_caps.measured_max_rss_mib} MiB`
+        : "; max RSS at 1000 connections: not measured";
+    const labPeak =
+      rec.resource_caps.lab_max_peak_mib !== null
+        ? ` The 1 MB-lab rows alone reached ${rec.resource_caps.lab_max_peak_mib} MiB, so the cap is explicitly not sized from the lab extreme.`
+        : "";
+    lines.push(`- Server RSS cap: **${rec.resource_caps.suggested_server_rss_cap_mib} MiB** (2.5× the non-lab measured peak working set, rounded up to 256 MiB). Non-lab max peak: ${rec.resource_caps.measured_max_peak_mib} MiB${rssAt1000}.${labPeak}`);
+  } else {
+    lines.push("- Server RSS cap: **n/a** (no non-null peak working set on this platform; the RSS column is descriptive).");
+  }
+  if (rec.resource_caps.suggested_max_connections_soft !== null) {
+    lines.push(`- Connections: **${rec.resource_caps.suggested_max_connections_soft} soft / ${rec.resource_caps.suggested_max_connections_hard} hard** per broker; 1000 was measured, not a capacity claim beyond it.`);
+  } else {
+    lines.push("- Connections: **1000 NOT_RUN** for this focused subset; no connection cap is derived.");
+  }
   lines.push(`- Frame: **${rec.resource_caps.max_frame_bytes} B** (frozen). One in-flight frame per connection (the hello/ack protocol is sequential); enforce a per-connection read buffer bound of one frame plus 4-byte header.`);
-  lines.push(`- TLS handshake timeout: **${rec.resource_caps.tls_handshake_timeout_s} s**; cap concurrent handshakes separately from established connections.`);
-  lines.push("- Journal: one fsynced line per accepted envelope; 1 MB-lab rows show the growth. Rotation/retention is **NOT_IMPLEMENTED** and is the prerequisite for a production disk cap.");
+  if (result.rows.some((row) => row.tls === "on")) {
+    lines.push(`- TLS handshake timeout: **${rec.resource_caps.tls_handshake_timeout_s} s**; cap concurrent handshakes separately from established connections.`);
+  }
+  lines.push("- Journal: one fsynced line per accepted envelope; journal bytes grow with body size and message count. Rotation/retention is **NOT_IMPLEMENTED** and is the prerequisite for a production disk cap.");
   lines.push("");
   lines.push("## Scope and caveats");
   lines.push("");
@@ -561,9 +680,17 @@ function markdown(result) {
   lines.push("");
   lines.push("## Raw data");
   lines.push("");
-  lines.push("Raw JSON is written outside the repository; see the evidence directory for `bench-transport-matrix-round3.json` and its SHA256 in `MANIFEST.md`.");
+  lines.push(`Raw JSON is written outside the repository; see the evidence directory for \`${rawLabel}\` and its SHA256 in \`MANIFEST.md\`.`);
   lines.push("");
   return `${lines.join("\n")}\n`;
+}
+
+function bindingRunnableOnPlatform(name) {
+  const config = profile.bindings[name];
+  if (!config) return false;
+  if (config.transport === "named-pipe") return process.platform === "win32";
+  if (config.transport === "unix-socket") return process.platform !== "win32";
+  return true;
 }
 
 async function main() {
@@ -573,9 +700,10 @@ async function main() {
   if (impls.length === 0) throw new Error(`no implementation matched --impl ${implFilter}`);
   const bindingNames = Object.keys(profile.bindings)
     .filter((name) => bindingFilter === "all" || name === bindingFilter)
-    .filter((name) => name !== "named-pipe" || process.platform === "win32");
+    .filter(bindingRunnableOnPlatform);
   if (bindingNames.length === 0) throw new Error(`no binding matched --binding ${bindingFilter}`);
-  const sizeNames = Object.keys(profile.sizes).filter((name) => sizeFilter === "all" || name === sizeFilter);
+  const wantedSizes = sizeFilter === "all" ? null : sizeFilter.split(",").map((value) => value.trim()).filter(Boolean);
+  const sizeNames = Object.keys(profile.sizes).filter((name) => wantedSizes === null || wantedSizes.includes(name));
   if (sizeNames.length === 0) throw new Error(`no size matched --size ${sizeFilter}`);
 
   const worldDir = tempDir("world");
@@ -652,10 +780,12 @@ async function main() {
     config: {
       bindings: bindingNames,
       sizes: sizeNames,
+      connections: connectionFilter,
       process_samples: profile.process_samples,
       warmup_messages: profile.warmup_messages,
       client: "node transport client (constant across servers)",
       tls: "test CA + leaf generated in a temp dir; not stored in the repository",
+      raw_json: rawLabel,
     },
     rows,
     not_measured: notMeasuredRows(bindingFilter),

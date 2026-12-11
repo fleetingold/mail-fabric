@@ -35,6 +35,15 @@
       "not_measured": {
         "1000": "NOT_IMPLEMENTED: Windows named pipes are capped at 255 concurrent instances per pipe name"
       }
+    },
+    "unix-socket": {
+      "transport": "unix-socket",
+      "tls": "off",
+      "endpoint": "unix://<generated>",
+      "connections": [1, 100],
+      "not_measured": {
+        "1000": "NOT_RUN: the focused WSL/Linux run measured 1/100 connections only"
+      }
     }
   },
   "sizes": {
@@ -56,21 +65,22 @@
   },
   "process_samples": 2,
   "warmup_messages": 20,
-  "scope": "Same-host local transport with the mf/0 frame, hello handshake, Ed25519 envelope admission, ack and one-fsync dedup+spool journal. The Node client drives both servers so the server transport is compared; WSS/TLS use a test CA generated outside the repo and verified by both implementations. 1 MB rows use the largest envelope body that fits the frozen 1 MiB frame (lab, one process sample at 1000 connections).",
+  "scope": "Same-host local transport with the mf/0 frame, hello handshake, Ed25519 envelope admission, ack and one-fsync dedup+spool journal. The Node client drives both servers so the server transport is compared; WSS/TLS use a test CA generated outside the repo and verified by both implementations. The Windows named pipe runs on win32; the Unix socket rows run on WSL/Linux. 1 MB rows use the largest envelope body that fits the frozen 1 MiB frame (lab, one process sample at 1000 connections).",
   "not_implemented": [
     "QUIC: NOT_IMPLEMENTED (status only; no QUIC stack)",
     "Rust transport: NOT_IMPLEMENTED (status-only skeleton; WSS/TLS are Node/Go only)",
     "1000 named-pipe connections: NOT_IMPLEMENTED (255-instance Windows cap)",
-    "Unix-socket bench: NOT_MEASURED on this host (Node/libuv cannot drive AF_UNIX on Windows; WSL unavailable)",
+    "Unix-socket bench: WSL/Linux measured 1/100 connections at 1 KB/64 KB; 1000 NOT_RUN; Windows NOT_MEASURED (Node/libuv cannot drive AF_UNIX)",
     "TLS client certificate / mTLS: NOT_IMPLEMENTED (server certificate only)",
     "peer/topic/principal/role policy: not in this slice"
   ],
-  "not_measured_reason": "Only measured bindings, sizes and connection counts carry numbers. Rust/QUIC have no transport; 1000 named-pipe connections hit the Windows 255-instance cap; the Unix-socket bench needs a POSIX host/WSL.",
+  "not_measured_reason": "Only measured bindings, sizes and connection counts carry numbers. Rust/QUIC have no transport; 1000 named-pipe connections hit the Windows 255-instance cap; the Unix-socket rows were measured on WSL/Linux at 1/100 connections, and 1000 was not run.",
   "caveats": [
-    "Single host (Windows, same machine), test-only Ed25519/ECDSA material, no production traffic.",
+    "Single host (Windows or WSL/Linux, same machine), test-only Ed25519/ECDSA material, no production traffic.",
     "Ack RTT is client-observed send -> ack; it includes one fsynced journal append on the server.",
-    "Server RSS is the child process WorkingSet64; CPU is TotalProcessorTime delta over the row.",
+    "Server RSS/CPU are taken from the child process: Windows uses WorkingSet64/TotalProcessorTime; POSIX uses ps rss/time. Peak/private/handles are Windows-only and are n/a on POSIX.",
     "The client is held constant (Node) so servers are compared; cross-client acceptance is proven in L3, not timed here.",
+    "Unix-socket rows are WSL/Linux only; Windows AF_UNIX is Go↔Go in L3 and is not bench-comparable. 1000 Unix connections were not run.",
     "1 MB rows are lab runs: the body is sized to the frozen 1 MiB frame, not exactly 1,048,576 bytes.",
     "This is not a Broker capacity result and does not change the frozen protocol."
   ]
