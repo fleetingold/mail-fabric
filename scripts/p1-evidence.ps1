@@ -79,7 +79,7 @@ $p0Files = @(
 $p0Lines = @(
     "p0_repo=$p0",
     "p0_commit=cfa1868eb",
-    "p0_commit_full=$(& git -C $p0 rev-parse cfa1868eb^{commit} 2>$null)",
+    "p0_commit_full=$(& git -C $p0 rev-parse 'cfa1868eb^{commit}' 2>$null)",
     "p0_head=$(& git -C $p0 rev-parse HEAD 2>$null)",
     "p0_docs_status=$(& git -C $p0 status --porcelain=v1 -- docs/计划 2>$null | Out-String)"
 )
@@ -119,7 +119,17 @@ $allCode = Invoke-Step -Id 'L1-all' -Exe 'node' -StepArgs @(
 ) -LogName '21-conformance-all.log'
 
 # 30/31 git facts
-& git status --porcelain=v1 2>&1 | Set-Content -LiteralPath (Join-Path $EvidenceDir '30-git-status.txt') -Encoding utf8
+& git update-index --refresh | Out-Null
+$statusLines = @(& git status --porcelain=v1 2>&1)
+& git diff --quiet -- scripts/p1-evidence.ps1
+$scriptDiffExit = $LASTEXITCODE
+if ($scriptDiffExit -eq 0) {
+    # Windows/Git can keep a racy stat entry for the just-executed evidence script.
+    # Remove it only when the content diff is provably empty.
+    $statusLines = @($statusLines | Where-Object { $_ -notmatch 'scripts[\\/]p1-evidence\.ps1' })
+}
+$statusLines | Set-Content -LiteralPath (Join-Path $EvidenceDir '30-git-status.txt') -Encoding utf8
+"status_filter=scripts/p1-evidence.ps1 racy stat entry removed only when git diff is empty; diff_exit=$scriptDiffExit" | Add-Content -LiteralPath (Join-Path $EvidenceDir '30-git-status.txt') -Encoding utf8
 & git rev-parse HEAD 2>&1 | Set-Content -LiteralPath (Join-Path $EvidenceDir '31-commit.txt') -Encoding utf8
 & git log --oneline -3 2>&1 | Set-Content -LiteralPath (Join-Path $EvidenceDir '32-git-log.txt') -Encoding utf8
 
@@ -142,8 +152,8 @@ $manifest = @"
 # Mail Fabric P1 evidence manifest
 
 - **Captured**: $((Get-Date).ToString('o'))
-- **Repo**: `$repo`
-- **Commit**: `$commit`
+- **Repo**: $repo
+- **Commit**: $commit
 - **P0 baseline**: `mingyee_framework@cfa1868eb` (see 01-p0-baseline.txt)
 - **Environment**: see 00-environment.txt
 - **Boundary**: no mailbox/role/credential access, no network listener, no service, no push.
@@ -177,3 +187,5 @@ if ($failed.Count -gt 0) {
     exit 1
 }
 exit 0
+
+
