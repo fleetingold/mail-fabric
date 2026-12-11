@@ -37,28 +37,33 @@ a .session-mailbox implementation
 
 ## 3. Repository strategy
 
-Recommended final shape:
+Target: an **independent monorepo**, not `dsh-custom-plugins`.
 
 ```text
-independent repository: missor (tentative)
-  core/
-  adapters/dsh-v1/
-  adapters/dsh-v2/
+independent repo: missor (tentative)
+  packages/{protocol,core,cli}/
+  adapters/{dsh-v1,dsh-v2,mcp,http}/   # adapters added as needed
+  impl/{go,rust}/
   spec/
   conformance/
   bench/
   docs/
 ```
 
+Detailed target: `docs/repository-strategy-20261211.md`.
+
 Reasons:
 
 - public project should not be defined by DSH;
 - DSH integration is an optional adapter;
 - v1 `dsh-session-mail` is the predecessor and migration source, not the
-  repository identity.
+  repository identity;
+- many adapters benefit from one protocol/conformance/CI.
 
 Do **not** move the core into `dsh-custom-plugins` unless the project is
 deliberately kept private to the DSH ecosystem.
+
+Do **not** execute the monorepo move before M1 dogfood and boundary guards.
 
 ## 4. Core / adapter boundary
 
