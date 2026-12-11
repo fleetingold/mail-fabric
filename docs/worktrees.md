@@ -1,13 +1,20 @@
 # Worktrees and ownership (freeze `mf/1.0.0` → P2)
 
+> **M3 layout note (2026-12-12)**: `impl/`, `conformance/` and `bench/` now live
+> under `packages/core/`. Commands in this historical plan that still cite the
+> pre-M3 literal paths are kept as the plan of record; use the root
+> `npm run …` scripts or `packages/core/bin/mf-conformance.mjs` instead. The
+> frozen `spec/` remains at the repository root.
+
 ## Freeze base
 
 - **Tag**: `mf/1.0.0` (annotated; release identity, wire protocol `mf/0`).
 - **Release manifest**: `spec/freeze-mf-1.0.0.json`; verify with `npm run verify:freeze`.
 - The main worktree (`C:\Users\USER\source\repos\mail-fabric`) owns `spec/`,
-  `conformance/`, release docs and integration. Implementation worktrees MUST NOT edit
-  `spec/`, `conformance/` or the freeze manifest. A protocol change requires a new owner
-  decision and a new release, not a worktree patch.
+  `packages/core/conformance/`, release docs and integration. Implementation
+  worktrees MUST NOT edit `spec/`, `packages/core/conformance/` or the freeze
+  manifest. A protocol change requires a new owner decision and a new release,
+  not a worktree patch.
 
 ## P2 three worktrees
 
@@ -44,9 +51,9 @@ enforced, not assumed:
 
 ```powershell
 npm run verify:freeze                              # spec tree == mf/1.0.0 manifest
-git diff --exit-code mf/1.0.0 -- spec conformance  # no local spec/harness edits
+git diff --exit-code mf/1.0.0 -- spec              # no local spec edits (M3: spec stayed at root)
 npm run lint:spec                                  # L0 must stay 135/135
-node conformance/bin/mf-conformance.mjs run --impl node   # or go / rust
+node packages/core/bin/mf-conformance.mjs run --impl node   # or go / rust
 ```
 
 - `verify:freeze` also rejects **unrecorded** files under `spec/`, so a new vector or schema

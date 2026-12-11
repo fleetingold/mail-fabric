@@ -20,12 +20,15 @@ It is **not**:
 ## 2. Package boundary
 
 ```text
-core/                 # protocol, envelope, broker, transport, realms, roles
+packages/core/        # protocol, envelope, broker, transport, realms, roles (M3, 2026-12-12)
   no DSH imports
   no .session-mailbox paths
   no owner.json
   no cordis
   no @deepseek-ai/* dependency
+
+spec/                 # frozen mf/1.0.0 release; stays at the repo root
+  release manifest binds spec/... paths and its SHA256
 
 adapters/dsh-v1/      # predecessor bridge only (M2, 2026-12-11)
   read-only synthetic v1 importer
@@ -68,27 +71,32 @@ No DSH process, profile, mailbox or credential is required.
 Implemented 2026-12-11 (read-only):
 
 ```text
-conformance/bin/mf-boundary-check.mjs        # guard; exit 1 on violation
-conformance/test/mf-boundary-check.test.mjs  # 21 positive/negative cases (M2)
+packages/core/bin/mf-boundary-check.mjs        # guard; exit 1 on violation
+packages/core/conformance/test/mf-boundary-check.test.mjs  # 21 positive/negative cases (M2)
 npm run boundary:check
 npm run boundary:test
 npm run adapter:test                         # adapter-owned read-only tests
 .github/workflows/core-boundary.yml          # CI
 ```
 
-Scan scope: `impl/`, `conformance/`, `package.json` manifests, and the read-only
-`adapters/dsh-v1/` scope (the adapter scope is optional for temporary fixtures).
-The guard checks JS/TS static/dynamic imports, `require`, `export ... from`, Go
-imports, Rust `use`/`extern crate`/`#[path]`, Cargo dependency keys,
-`package.json` dependency sections, case-insensitive `.session-mailbox` /
-`owner.json` references in core text files, core imports that reach `adapters/`,
-and case-insensitive `.session-mailbox` / `owner.json` / `.credentials` / DPAPI
-references in adapter text files.
+Scan scope: `packages/core/impl/`, `packages/core/conformance/`, the core entry
+(`packages/core/index.mjs`, `package.json`, `lib/`, `bin/`), `package.json`
+manifests, and the read-only `adapters/dsh-v1/` scope (optional for temporary
+fixtures). The guard checks JS/TS static/dynamic imports, `require`,
+`export ... from`, Go imports, Rust `use`/`extern crate`/`#[path]`, Cargo
+dependency keys, `package.json` dependency sections, case-insensitive
+`.session-mailbox` / `owner.json` references in core text files, core imports
+that reach `adapters/`, and case-insensitive `.session-mailbox` / `owner.json` /
+`.credentials` / DPAPI references in adapter text files.
 
-Current result (M2): **99 text files (3 adapter) + 1 manifest, 0 violations,
-6/6 exact-path exemptions, 44 suppressions.**
+Current result (M3): **104 text files (3 adapter) + 2 manifests, 0 violations,
+6/6 exact-path exemptions, 44 suppressions.** The extra 5 files and second
+manifest are the new core entry/package/layout/bin wrappers; the exemption
+count did not change.
 
-Exemptions are exact-path with a stated reason, never directory-wide:
+Exemptions are exact-path with a stated reason, never directory-wide (paths are
+core-relative in the table and prefixed with `packages/core/` when the nested
+layout is scanned):
 
 ```text
 conformance/bin/mf-boundary-check.mjs        # guard's own detector constants
@@ -122,5 +130,7 @@ v1 fixture: adapters/dsh-v1 tests only
 
 M2 (2026-12-11) executed that split in the current repository: the importer,
 fixture and tests live under `adapters/dsh-v1/`; `migrate/v1-import.mjs` is a
-deprecated shim for backward compatibility. The monorepo layout move (M3) has
-not been executed.
+deprecated shim for backward compatibility. M3 (2026-12-12) executed the first
+layout slice: `impl/`, `conformance/` and `bench/` now live under
+`packages/core/`, while the frozen `spec/` stays at the repository root until a
+new owner-approved release re-binds the manifest.

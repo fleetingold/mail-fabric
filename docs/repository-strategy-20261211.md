@@ -1,10 +1,15 @@
 # Repository strategy — independent monorepo
 
-Status: target architecture, not executed yet. M1 (generic core dogfood +
+Status: target architecture, first M3 slice executed 2026-12-12 in
+`mail-fabric-m3-layout` (`feat/m3-layout`, no push). M1 (generic core dogfood +
 automated boundary guard) passed and M2 (read-only adapter split under
-`adapters/dsh-v1/`) landed on 2026-12-11; the monorepo layout move (M3) is still
-deferred until an explicit owner decision.
-Date: 2026-12-11.
+`adapters/dsh-v1/`) landed on 2026-12-11. The first M3 slice moved
+`impl/`, `conformance/` and `bench/` under `packages/core/`, added the
+workspace root and a stable core entry; the frozen `spec/` stays at the
+repository root until an owner-approved release can re-bind the manifest.
+The remaining layout work (`packages/protocol`, `packages/cli`, multi-language
+workspace files) is still deferred.
+Date: 2026-12-11 (updated 2026-12-12).
 
 ## Decision
 
@@ -16,40 +21,35 @@ It should **not** be placed inside `dsh-custom-plugins`.
 independent repo (name tentative)
   packages/
   adapters/
-  impl/
   spec/
-  conformance/
-  bench/
   docs/
 ```
 
 Current `mail-fabric` remains the working repository. The M1 gate (core
-dogfood and automated boundary checks) passed on 2026-12-11; no rename or
-layout change has been executed.
+dogfood and automated boundary checks) passed on 2026-12-11; the first M3 slice
+moved the core implementation/harness/bench trees under `packages/core/` on
+2026-12-12, with the frozen `spec/` retained at the root and no rename or push.
 
 ## Target layout
 
 ```text
 mail-fabric/                 # future independent repo
-  package.json               # private root
-  pnpm-workspace.yaml        # JS/TS packages
-  go.work                    # Go workspace
-  Cargo.toml                 # Rust workspace
+  package.json               # private root; workspaces ["packages/*"] (landed)
+  pnpm-workspace.yaml        # future JS/TS packages
+  go.work                    # future Go workspace
+  Cargo.toml                 # future Rust workspace
   packages/
-    protocol/                # schemas, vectors, spec bindings
-    core/                    # broker / routing / delivery
-    cli/
+    protocol/                # future; spec/ retained at root for mf/1.0.0
+    core/                    # landed 2026-12-12: entry + impl + conformance + bench
+    cli/                     # future
   adapters/
     dsh-v1/                  # read-only migration adapter
     dsh-v2/                  # future DSH plugin
     mcp/                     # future
     http/                    # future
-  impl/
-    go/                      # Go implementation
-    rust/                    # Rust implementation
-  spec/
-  conformance/
-  bench/
+  spec/                      # frozen mf/1.0.0 release (root, unchanged)
+  migrate/                   # deprecated adapter shim
+  scripts/                   # release/evidence tooling
   docs/
 ```
 
@@ -65,7 +65,9 @@ root:  Makefile / justfile / task runner
 CI:    matrix for Node, Go, Rust
 ```
 
-No single package manager is expected to own all languages.
+No single package manager is expected to own all languages. The first M3 slice
+uses the root `package.json` npm workspace only; `pnpm-workspace.yaml`,
+`go.work`, the Cargo workspace and a task runner are still future work.
 
 ## Adapter boundary
 
@@ -113,8 +115,9 @@ v1 is predecessor, not the core model
 ```text
 formal name is not selected
 public target should not be locked before naming
-M3 (monorepo layout) is not executed
-M1/M2 are complete (2026-12-11); the layout move still needs explicit owner approval
+M3 first slice executed (packages/core + workspace root, 2026-12-12)
+M3 remainder (spec/protocol move, packages/cli, multi-language workspaces) is not executed
+M1/M2 and the M3 slice are complete; the remaining layout still needs explicit owner approval
 ```
 
 ## Migration order
@@ -122,10 +125,10 @@ M1/M2 are complete (2026-12-11); the layout move still needs explicit owner appr
 ```text
 M1: generic core dogfood in current repo   (done 2026-12-11)
 M2: adapter split under adapters/          (done 2026-12-11; read-only dsh-v1)
-M3: independent monorepo layout            (not executed)
+M3: independent monorepo layout            (first slice 2026-12-12; spec/ retained at root)
 M4: public beta
 ```
 
 The move is a layout change, not a rewrite. Protocol and conformance must remain
 unchanged during the move. M1/M2 passing does not itself authorize the layout
-move; this task stayed in the current repository and did not rename or migrate.
+move; the M3 slice stayed in a worktree and did not rename, publish or push.

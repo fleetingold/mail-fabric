@@ -22,6 +22,16 @@ references inside the adapter. `migrate/v1-import.mjs` remains a deprecated shim
 byte-identical output. Record: `docs/m2-adapter-boundary-20261211.md`. No rename, M3 layout
 move, production access or push was performed.
 
+**M3 (2026-12-12): first monorepo-layout slice** — the core tree (`impl/`, `conformance/`,
+`bench/`) now lives under `packages/core/`, with a workspace root
+(`workspaces: ["packages/*"]`), a stable `@mail-fabric/core` entry (`index.mjs`, `bin/`,
+`lib/layout.mjs` path resolver) and the root `package.json` kept as the single command
+surface. `adapters/` stays independent, `migrate/` remains the deprecated shim, and the
+frozen `spec/` release stays at the repository root because the `mf/1.0.0` manifest records
+`spec/...` paths and its SHA256 (`2ee04aec…`). Protocol, vectors, conformance behavior and
+all test counts are unchanged. Record: `docs/m3-monorepo-layout-20261212.md`. No rename, no
+merge into `dsh-custom-plugins`, no production/mailbox access and no push.
+
 P2 now adds three minimal local transports over the same frozen frame/hello/envelope/ack
 path: **loopback IPC**, **Windows named pipe**, and **Go Unix socket (AF_UNIX)**, plus the
 one-fsync dedup+spool journal. The L3 close-out adds **certificate/SAK chain validation**
@@ -35,7 +45,7 @@ expired certificate, missing CA, pipe+TLS refusal, 1 MiB frame over WSS). A foll
 WSL/Linux run on 2026-12-11 proves **Node↔Go Unix-socket interop in both directions** on
 WSL Ubuntu 24.04 (67/67 checks; `docs/wsl-unix-interop-20261211.md`), and the transport
 matrix now includes **WSL/Linux Unix-socket bench rows** at 1/100 connections and 1 KB/64 KB
-bodies (1000 NOT_RUN; `bench/reports/20261211-transport-wsl-unix.md`). The round 4 slice
+bodies (1000 NOT_RUN; `packages/core/bench/reports/20261211-transport-wsl-unix.md`). The round 4 slice
 implements **loopback IPC, raw TLS and WebSocket ws/wss in Rust** with the same frozen
 frame/hello/envelope/trust/replay/journal path, and records Node↔Rust and Go↔Rust interop
 plus a 1/100/1000 × 1 KB/64 KB Rust matrix. QUIC, the Rust named pipe/Unix socket and the
@@ -43,9 +53,9 @@ Rust sender outbox/receipt state machine remain explicit **NOT_IMPLEMENTED**; pe
 policy, online revocation and the local realm/Windows client remain later slices. The
 transport profile is `docs/transport-v0.md`; the round 3 record is
 `docs/wss-tls-round3-20261211.md`, the Rust record is `docs/rust-transport-20261211.md`, and
-the matrices are `bench/reports/20261211-transport-round3.md` (Node/Go),
-`bench/reports/20261211-transport-wsl-unix.md` (WSL Unix socket) and
-`bench/reports/20261211-rust-transport.md` (Rust).
+the matrices are `packages/core/bench/reports/20261211-transport-round3.md` (Node/Go),
+`packages/core/bench/reports/20261211-transport-wsl-unix.md` (WSL Unix socket) and
+`packages/core/bench/reports/20261211-rust-transport.md` (Rust).
 
 ## What is here
 
@@ -55,14 +65,15 @@ the matrices are `bench/reports/20261211-transport-round3.md` (Node/Go),
 | `spec/freeze-mf-1.0.0.json` | Release manifest: SHA256 of every spec artifact; verify with `npm run verify:freeze`. |
 | `spec/schemas/` | 7 frozen JSON Schemas: envelope, receipt, ack, error, manifest, SAK cert, boundary config. |
 | `spec/vectors/` | 8 frozen synthetic vector sets; regeneration is deterministic. |
-| `conformance/` | Language-neutral bootstrap harness (Node, zero deps): L0 static + L1 control. |
-| `conformance/bin/mf-boundary-check.mjs` | Read-only boundary guard: forbidden DSH imports/dependencies, core→adapter imports, and v1/live-artifact references in core and `adapters/dsh-v1/`; exact-path exemptions; exit 1 on violation. |
-| `conformance/l2/` | P2 shared L2 slice: Ed25519 verify, dedup, spool, transport status; 33/33 cases. |
-| `conformance/l3/` | P2 transport interop + security/state-machine matrix: 162 cases (loopback, TLS, ws/wss, named pipe, Go Unix socket, cert/SAK/replay, ack/receipt, crash recovery, fail-closed QUIC). |
-| `impl/node/` | Node reference: control/boundary/L2 plus the transport server/client (TCP, TLS, ws/wss, named pipe, POSIX Unix), cert/SAK chain, outbox/receipt state machines and crash recovery. |
-| `impl/go/` | Go skeleton: builds with Go 1.27.5, passes L1/L2 and implements loopback, raw TLS, ws/wss, named pipe and Unix socket with the same cert/SAK/outbox/receipt slice. |
-| `impl/rust/` | Rust: builds with Rust 1.99.1, passes L1/L2; loopback IPC, raw TLS (rustls + RustCrypto provider), ws/wss, strict JSON/JCS, durable replay journal and crash hooks. QUIC/named pipe/Unix socket and sender outbox/receipts NOT_IMPLEMENTED. |
-| `bench/` | Control/L2 benches plus the round 3 transport matrix (Node/Go), the WSL/Linux Unix-socket follow-up (1/100 connections, 1 KB/64 KB; 1000 NOT_RUN) and the round 7 Rust matrix (loopback IPC/TLS/ws/wss, 1/100/1000 connections, 1 KB/64 KB, server RSS/CPU). |
+| `packages/core/` | Core workspace package (`@mail-fabric/core`): stable entry, M3 path resolver, conformance harness, Node/Go/Rust implementations and benches. |
+| `packages/core/conformance/` | Language-neutral bootstrap harness (Node, zero deps): L0 static + L1 control. |
+| `packages/core/bin/mf-boundary-check.mjs` | Read-only boundary guard: forbidden DSH imports/dependencies, core→adapter imports, and v1/live-artifact references in core and `adapters/dsh-v1/`; exact-path exemptions; exit 1 on violation. |
+| `packages/core/conformance/l2/` | P2 shared L2 slice: Ed25519 verify, dedup, spool, transport status; 33/33 cases. |
+| `packages/core/conformance/l3/` | P2 transport interop + security/state-machine matrix: 162 cases (loopback, TLS, ws/wss, named pipe, Go Unix socket, cert/SAK/replay, ack/receipt, crash recovery, fail-closed QUIC). |
+| `packages/core/impl/node/` | Node reference: control/boundary/L2 plus the transport server/client (TCP, TLS, ws/wss, named pipe, POSIX Unix), cert/SAK chain, outbox/receipt state machines and crash recovery. |
+| `packages/core/impl/go/` | Go skeleton: builds with Go 1.27.5, passes L1/L2 and implements loopback, raw TLS, ws/wss, named pipe and Unix socket with the same cert/SAK/outbox/receipt slice. |
+| `packages/core/impl/rust/` | Rust: builds with Rust 1.99.1, passes L1/L2; loopback IPC, raw TLS (rustls + RustCrypto provider), ws/wss, strict JSON/JCS, durable replay journal and crash hooks. QUIC/named pipe/Unix socket and sender outbox/receipts NOT_IMPLEMENTED. |
+| `packages/core/bench/` | Control/L2 benches plus the round 3 transport matrix (Node/Go), the WSL/Linux Unix-socket follow-up (1/100 connections, 1 KB/64 KB; 1000 NOT_RUN) and the round 7 Rust matrix (loopback IPC/TLS/ws/wss, 1/100/1000 connections, 1 KB/64 KB, server RSS/CPU). |
 | `adapters/dsh-v1/` | Read-only synthetic v1→v2 staging adapter: pure mapping, explicit-`--input` CLI, synthetic fixture and adapter boundary tests; no live mailbox/role/credential access. |
 | `migrate/` | Deprecated compatibility path: `migrate/v1-import.mjs` delegates to `adapters/dsh-v1/`, fixture kept byte-identical (synthetic only; no mailbox access). |
 | `docs/transport-v0.md` | P2 transport binding profile + state matrix + cert/SAK/replay/outbox/receipt/crash + TLS/WebSocket semantics (not a frozen-spec change). |
@@ -101,13 +112,13 @@ npm run bench:matrix        # round 3 WSS/TLS full matrix (TLS off/on, 1/100/100
 The Node skeleton can also be invoked directly:
 
 ```powershell
-node impl/node/src/main.mjs manifest
-node impl/node/src/main.mjs conformance            # test-only control channel
-node impl/node/src/main.mjs boundary-check --config <file>
-node impl/node/src/main.mjs transport-status
-node impl/node/src/main.mjs transport-serve --listen tcp://127.0.0.1:0 --trust <file> --state-dir <dir>
-node impl/node/src/main.mjs transport-serve --listen wss://127.0.0.1:0/mf --trust <file> --state-dir <dir> --tls-cert <pem> --tls-key <pem>
-node impl/node/src/main.mjs transport-send --endpoint wss://127.0.0.1:<port>/mf --envelope-file <file> --tls-ca <ca.pem>
+node packages/core/impl/node/src/main.mjs manifest
+node packages/core/impl/node/src/main.mjs conformance            # test-only control channel
+node packages/core/impl/node/src/main.mjs boundary-check --config <file>
+node packages/core/impl/node/src/main.mjs transport-status
+node packages/core/impl/node/src/main.mjs transport-serve --listen tcp://127.0.0.1:0 --trust <file> --state-dir <dir>
+node packages/core/impl/node/src/main.mjs transport-serve --listen wss://127.0.0.1:0/mf --trust <file> --state-dir <dir> --tls-cert <pem> --tls-key <pem>
+node packages/core/impl/node/src/main.mjs transport-send --endpoint wss://127.0.0.1:<port>/mf --envelope-file <file> --tls-ca <ca.pem>
 ```
 
 ## Verification after the freeze
@@ -126,6 +137,11 @@ external evidence):
   violations, 6/6 exact-path exemptions (44 suppressions), 21/21 guard tests and 11/11
   adapter tests; the guard now also fails on core→adapter imports and live v1 artifact
   references inside `adapters/dsh-v1/`.
+- M3 boundary guard (after the layout move): **PASS** — 104 text files (3 adapter) +
+  2 manifests (root and `packages/core`), 0 violations, 6/6 exact-path exemptions
+  (44 suppressions); the extra files are the new core entry `index.mjs`, `package.json`,
+  `lib/` and `bin/`. L0 static stays **135/135**; the freeze manifest is byte-identical
+  (`2ee04aec…`).
 - Node L1: **161 pass, 0 fail, 9 skipped, 0 unavailable**.
 - Go L1: **161 pass, 0 fail, 9 skipped, 0 unavailable** (Go 1.27.5 build).
 - Rust L1: **161 pass, 0 fail, 9 skipped, 0 unavailable** (Rust 1.99.1 build).
@@ -138,7 +154,7 @@ external evidence):
   directions, wrong CA, hostname mismatch, missing CA, expired certificate, pipe+TLS
   refusal, 1 MiB frame over WSS) and 4 QUIC fail-closed cases. The L3 status case now checks
   the Rust matrix (`loopback-ipc`/`loopback-tls`/`ws`/`wss` IMPLEMENTED); Rust interop itself
-  is the separate `impl/rust/tests/interop.mjs` slice. A snapshot at the earlier L3 close-out
+  is the separate `packages/core/impl/rust/tests/interop.mjs` slice. A snapshot at the earlier L3 close-out
   is 120/120 in `docs/l3-close-20261211.md`; the round 3 record is
   `docs/wss-tls-round3-20261211.md`.
 - WSL/Linux Unix-socket interop (follow-up): **67/67 checks** on WSL Ubuntu 24.04 —
@@ -146,22 +162,30 @@ external evidence):
   `docs/wsl-unix-interop-20261211.md`.
 - WSL/Linux Unix-socket bench (follow-up): **8 measured rows** at 1/100 connections ×
   1 KB/64 KB, Node/Go servers, 2 samples; journal counts verified (`220/1020/120/520` per
-  sample); **1000 NOT_RUN**; `bench/reports/20261211-transport-wsl-unix.md` and
+  sample); **1000 NOT_RUN**; `packages/core/bench/reports/20261211-transport-wsl-unix.md` and
   `docs/wsl-unix-bench-20261211.md`.
 - Transport matrix round 3 (WSS/TLS): loopback IPC (TLS off/on), `ws`/`wss`, and the Windows
   named pipe; 1/100/1000 connections; 1 KB/64 KB and a 1 MB-lab body; server RSS/peak/CPU/
   journal sampled. Node and Go measured; QUIC is explicit `NOT_IMPLEMENTED`. **Go remains
   the recommended local transport server** from the round 3 medians; see
-  `bench/reports/20261211-transport-round3.md` for tables, caveats and suggested resource
+  `packages/core/bench/reports/20261211-transport-round3.md` for tables, caveats and suggested resource
   caps. The round 2 bench is kept as historical evidence.
 - Transport matrix round 4 (Rust): loopback IPC, raw TLS, `ws` and `wss`; 1/100/1000
   connections; 1 KB/64 KB bodies (2 process samples for IPC/TLS, 1 for ws/wss) plus a
   loopback-IPC-only 1 MB-lab row. Peak working set stayed at or below 213 MiB for the
   1 KB/64 KB rows and reached about 1.0 GiB for the 1 MB × 1000 lab row; Node client, Rust
-  server. See `bench/reports/20261211-rust-transport.md`.
+  server. See `packages/core/bench/reports/20261211-rust-transport.md`.
 - Migration importer (M2): **66 unit tests in `npm test` — 65 pass, 0 fail, 1 skipped**
   (the pre-existing Windows Unix-socket skip), including the 3 preserved legacy synthetic
   importer tests and 11 adapter-boundary tests; legacy and adapter outputs are byte-identical.
+- M3 layout (2026-12-12): after moving `impl/`, `conformance/` and `bench/` under
+  `packages/core/`, the after-run matched the baseline exactly — L0 **135/135**; boundary
+  **PASS** (104 files, 2 manifests, 6/6 exemptions, 44 suppressions); `npm test`
+  **66 (65 pass, 1 skipped)**; Node L1 **161/0/9**; strict all **213/0/9**; L2 **33/33**;
+  L3 **162/162**; `go test ./...` + build **PASS**; `cargo test` **44/44** + release build
+  **PASS**; `npm run check` **PASS**. The freeze manifest is byte-identical
+  (`2ee04aec1ebf9e6a37281b2d113548773af279a54546708f1bbbb7a7b4a851f0`); no spec or vector
+  file changed.
 - Toolchains: Node 24.14.0 / Go 1.27.5 / Rust 1.99.1 / Cargo 1.99.1.
 - No production deployment, no push, no mailbox/role/credential access.
 
@@ -185,8 +209,10 @@ external evidence):
   live WSL `statfs`/ACL/socket validation is P3.
 - The core/adapter boundary guard is a **read-only static source/metadata scan**; it does
   not execute core, does not prove runtime isolation, and does not scan `docs/`, `spec/`,
-  `bench/`, `migrate/` or `scripts/`. It scans `impl/`, `conformance/`, `adapters/dsh-v1/`
-  and `package.json` manifests, including one-way core→adapter imports. "Core runs without
+  `packages/core/bench/`, `migrate/` or `scripts/`. It scans `packages/core/impl/`,
+  `packages/core/conformance/`, the core package entry (`packages/core/index.mjs`,
+  `package.json`, `lib/`, `bin/`), `adapters/dsh-v1/` and the root `package.json`,
+  including one-way core→adapter imports. "Core runs without
   DSH installed" remains a separate runtime check. Its exact-path v1/live-name exemptions
   are the three realm validators, the guard itself, its negative tests and the
   adapter-owned live-artifact deny-list test; every suppression is reported on each run.
@@ -197,6 +223,10 @@ external evidence):
 - TLS test material (CA/leaf) is generated into a temporary directory at test/bench time and
   is never committed; no production key store, DPAPI or `.credentials.yaml` is read.
 - Mailbox content is untrusted input; nothing here executes message bodies.
+- M3 moved only the core tooling/implementation trees. `spec/` remains the root-level frozen
+  release because the `mf/1.0.0` manifest binds `spec/...` paths and its SHA256 is the
+  release identity; relocating it needs a new owner-approved release/manifest, not a layout
+  patch. `packages/core` is a private workspace package; no package was published.
 - The protocol freeze is not a Broker compliance certificate: full L2/L3 and the
   independent D3-A harness are still required.
 
@@ -210,5 +240,11 @@ external evidence):
 3. Decide the production local API binding (named pipe vs Unix socket) and harden its ACL;
    the TLS channel profile is implemented but not a production deployment.
 4. Local realm and Windows client (P1 exit); no remote is configured and nothing is pushed.
+5. M3 is a first slice, not the full target layout: `spec/` relocation (requires a new
+   frozen-release manifest), the `packages/protocol` / `packages/cli` split, `go.work` /
+   Cargo workspace files, per-package independent versioning and CI matrix expansion remain
+   open. The stable interface today is the root `npm run …` scripts plus
+   `packages/core/index.mjs`; old literal `impl/…` / `conformance/…` paths are not kept as
+   compatibility shims.
 
 No remote is configured; nothing is pushed.
