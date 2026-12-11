@@ -117,7 +117,18 @@ manifest check, tamper check, git/tag facts). The old P1 evidence in the parent 
 preserved; this freeze run writes to its own subdirectory.
 
 **Not claimed**: L2 behavior, L3 interop, local realm, benchmark numbers, Windows client, or
-Go/Rust build success. The spec freeze is not a P1 exit certificate.
+Go/Rust build success at freeze time. The spec freeze is not a P1 exit certificate.
+
+### Post-freeze update (2026-12-11)
+
+The Go 1.27.5 and Rust 1.99.1 toolchains were provided after the tag. A post-freeze run at
+`6baab9e` builds and tests both, and all three implementations pass the same frozen L1
+suite: Node/Go/Rust **161 pass / 0 fail / 9 skipped / 0 unavailable** each; strict all
+**213 pass / 0 fail / 9 skipped / 0 unavailable**. The release manifest is unchanged
+(`2ee04aec…`), so the spec did not drift. Details and the control-path bench round 1 are in
+`docs/toolchain-conformance-20261211.md` and
+`bench/reports/20261211-round1.md`. The §5 statements above remain the freeze-time
+snapshot; they are not the current toolchain status.
 
 ## 6. P2 split (summary)
 
@@ -126,8 +137,8 @@ Full plan and commands: `docs/worktrees.md`.
 | Worktree | Branch | Scope | Priority |
 |---|---|---|---|
 | `mail-fabric-node` | `impl/node` | Full L2 behavior: envelope verification, ack/receipt state machine, dedup persistence; reference behavior | **first** |
-| `mail-fabric-go` | `impl/go` | Build skeleton C0–C3; compile/test/L1 when Go 1.22+ is available | after Node behavior |
-| `mail-fabric-rust` | `impl/rust` | Build skeleton C0–C3; compile/test/L1 when Rust 1.75+/crates are available | after Node behavior |
+| `mail-fabric-go` | `impl/go` | Build skeleton C0–C3; compile/test/L1 with the installed Go 1.27.5 | after Node behavior |
+| `mail-fabric-rust` | `impl/rust` | Build skeleton C0–C3; compile/test/L1 with the installed Rust 1.99.1/crates | after Node behavior |
 
 All three start from tag `mf/1.0.0`, validate `npm run verify:freeze`, and treat `spec/` +
 `conformance/` as read-only. Node-first is an implementation priority, not protocol

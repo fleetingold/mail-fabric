@@ -4,8 +4,9 @@
 still the P1 skeleton; not production, not a full P1 exit.** Owner D1–D18 all A
 (`mingyee_framework@c807ec59a`, input freeze
 `docs/计划/Mail-Fabric-v2-P1-输入冻结-20261211.md`). The freeze record is
-`docs/freeze-mf-1.0.0.md`; L2 behavior, L3 interop, the local realm, the benchmark report and
-the Windows client remain P2/P1-exit work.
+`docs/freeze-mf-1.0.0.md`; Go 1.27.5 and Rust 1.99.1 now build and pass the same L1 suite
+(`docs/toolchain-conformance-20261211.md`). L2 behavior, L3 interop, the local realm, the
+Windows client and the full benchmark matrix remain P2/P1-exit work.
 
 ## What is here
 
@@ -20,9 +21,9 @@ the Windows client remain P2/P1-exit work.
 | `spec/control-v0.md` | Test-only JSON-lines control channel; not the production local API. |
 | `conformance/` | Language-neutral bootstrap harness (Node, zero deps): L0 static + L1 control. |
 | `impl/node/` | Runnable skeleton: manifest/control/boundary guard; Node L1 green. |
-| `impl/go/` | Go source/build skeleton; **UNAVAILABLE** until Go 1.22+ exists. |
-| `impl/rust/` | Rust source/build skeleton; **UNAVAILABLE** until Rust 1.75+/crates exist. |
-| `bench/` | Benchmark matrix skeleton only; **no numbers**. |
+| `impl/go/` | Go skeleton; **builds** with Go 1.27.5 and passes L1. |
+| `impl/rust/` | Rust skeleton; **builds** with Rust 1.99.1 and passes L1 (`Cargo.lock` committed). |
+| `bench/` | Control-path round 1 measured; full message/transport matrix still pending. |
 | `docs/` | Freeze record, P1 status, realm boundary, P2 worktree plan, P0 baseline. |
 
 ## Quick start
@@ -34,7 +35,8 @@ npm run verify:freeze       # spec tree == mf/1.0.0 manifest
 npm run lint:spec           # L0 static, must stay 135/135
 npm test                    # 16 unit tests
 npm run conformance:node    # Node L1: 161 pass / 0 fail / 9 pending
-npm run conformance:all     # Go/Rust report UNAVAILABLE until built
+npm run conformance:all     # strict all three: 213 pass / 0 fail / 9 pending
+npm run bench:control       # control-path round 1 (no message-path claims)
 ```
 
 The Node skeleton can also be invoked directly:
@@ -45,18 +47,20 @@ node impl/node/src/main.mjs conformance        # test-only control channel
 node impl/node/src/main.mjs boundary-check --config <file>
 ```
 
-## Verification at the freeze
+## Verification after the freeze
 
-At the `mf/1.0.0` freeze commit (see `docs/p1-status.md` and the external evidence):
+At the post-freeze toolchain run (see `docs/toolchain-conformance-20261211.md` and the
+external evidence):
 
 - L0 static: **135/135** checks pass.
 - Unit tests: **16/16** pass.
-- Node L1: **161 pass, 0 fail, 9 skipped, 0 unavailable**; the 9 are explicit L2/bench
-  `PENDING`, not green claims.
-- `run --impl all --allow-unavailable`: **161 pass, 0 fail, 11 skipped, 2 unavailable**;
-  Go/Rust are never reported as PASS.
-- Toolchains: Node 24.14.0 / npm 11.9.0; Go and Rust/cargo absent. Sources were not
-  compiled on this host.
+- Node L1: **161 pass, 0 fail, 9 skipped, 0 unavailable**.
+- Go L1: **161 pass, 0 fail, 9 skipped, 0 unavailable** (Go 1.27.5 build).
+- Rust L1: **161 pass, 0 fail, 9 skipped, 0 unavailable** (Rust 1.99.1 build).
+- Strict all: **213 pass, 0 fail, 9 skipped, 0 unavailable**; no `--allow-unavailable`.
+- Bench round 1 is **control-path only**: cold start/RTT/shutdown/working set/binary size.
+  Message, transport, dedup and interop metrics are explicitly not measured.
+- Toolchains: Node 24.14.0 / Go 1.27.5 / Rust 1.99.1 / Cargo 1.99.1.
 - No network listener, no store, no keys, no mailbox/role/credential access, no push.
 
 ## Boundaries
@@ -73,11 +77,12 @@ At the `mf/1.0.0` freeze commit (see `docs/p1-status.md` and the external eviden
 ## Next (P2)
 
 1. Create the three worktrees from `mf/1.0.0` (`docs/worktrees.md`): Node first for full L2
-   behavior, Go/Rust buildable skeletons.
+   behavior; Go/Rust keep their buildable skeletons and L1 green.
 2. Keep `spec/` + `conformance/` pinned and read-only in every implementation worktree;
    `npm run verify:freeze` gates each run.
-3. Port the harness to an independent Go/Python CLI (D3-A) and make all three L1/L2 runs
-   real; no `UNAVAILABLE` as green.
-4. Then L3 interop, bench report v0, local realm and Windows client (P1 exit).
+3. Port the harness to an independent Go/Python CLI (D3-A); the current Node harness is a
+   bootstrap and must not define the protocol.
+4. Then L2 behavior, L3 interop, the full message/transport bench matrix, local realm and
+   Windows client (P1 exit). Control-path round 1 is not a capacity result.
 
 No remote is configured; nothing is pushed.

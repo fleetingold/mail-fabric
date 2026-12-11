@@ -1,10 +1,18 @@
 {
   "version": 0,
-  "status": "skeleton",
+  "status": "round1-control-path",
   "protocol_release": "mf/1.0.0",
   "protocol_frozen": true,
   "frozen": false,
-  "note": "Planned matrix only; no measurements were taken in P1. Do not cite as results.",
+  "note": "Full matrix planned. Round 1 measured only the test-only control path; control-path numbers are not Broker throughput and must not select a default implementation.",
+  "round1": {
+    "profile": "bench/control-path.v0.json",
+    "harness": "bench/harness.mjs",
+    "report": "bench/reports/20261211-round1.md",
+    "scope": "control path only",
+    "measured": ["cold-start", "manifest-rtt", "boundary-rtt", "shutdown", "working-set", "binary-bytes"],
+    "not_measured": ["message-throughput", "1kb-64kb-1mb", "connections", "quic", "wss", "ack-receipt", "dedup-persistence", "kill9-recovery", "queue-depth", "cpu-gc", "interop"]
+  },
   "axes": {
     "message_bytes": [1024, 65536, 1048576],
     "production_default_body_bytes": 65536,
@@ -15,5 +23,5 @@
     "os": ["linux-native", "wsl-ubuntu-24.04", "windows-11"],
     "metrics": ["throughput", "p50", "p95", "p99", "cpu", "rss", "startup", "binary-bytes", "fsync", "kill9-recovery", "queue-depth", "queue-age"]
   },
-  "pending": ["go-rust-toolchains", "harness-implementation", "same-hardware-run", "owner-report-review"]
+  "pending": ["full-message-path-harness", "same-hardware-full-matrix", "owner-report-review"]
 }

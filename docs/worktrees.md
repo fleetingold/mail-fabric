@@ -17,8 +17,8 @@ Create them only when P2 starts; all three branch from the freeze tag, not from 
 | Worktree | Path | Branch | Scope | Priority |
 |---|---|---|---|---|
 | `mail-fabric-node` | `..\mail-fabric-node` | `impl/node` | **Full behavior**: envelope signature/cert validation, ack/receipt state machine, dedup persistence, boundary guard; reference behavior for the other two | **first** |
-| `mail-fabric-go` | `..\mail-fabric-go` | `impl/go` | Buildable skeleton C0–C3; `go test`/build/L1 only when Go 1.22+ exists | after Node behavior |
-| `mail-fabric-rust` | `..\mail-fabric-rust` | `impl/rust` | Buildable skeleton C0–C3; `cargo test`/build/L1 only when Rust 1.75+ and crates exist | after Node behavior |
+| `mail-fabric-go` | `..\mail-fabric-go` | `impl/go` | Buildable skeleton C0–C3; `go test`/build/L1 with the installed Go 1.27.5 | after Node behavior |
+| `mail-fabric-rust` | `..\mail-fabric-rust` | `impl/rust` | Buildable skeleton C0–C3; `cargo test`/build/L1 with the installed Rust 1.99.1 and crates | after Node behavior |
 
 Commands (from the main worktree; do not run twice):
 
@@ -48,21 +48,20 @@ node conformance/bin/mf-conformance.mjs run --impl node   # or go / rust
   cannot slip into a worktree without a release change.
 - The harness copies are identical by tag; the normative vectors are the same files. A
   worktree that cannot pass `verify:freeze` must not claim conformance.
-- Go/Rust runs remain `UNAVAILABLE` until the toolchain is installed and the binary built;
-  `UNAVAILABLE` is never converted to PASS, even with `--allow-unavailable`.
+- Go/Rust binaries are built on this host; a fresh worktree must rebuild and pass L1. A
+  missing binary is `UNAVAILABLE`, never converted to PASS, even with `--allow-unavailable`.
 
 ## Node-first behavior, Go/Rust skeleton
 
 P2 order is deliberate:
 
 1. **Node**: complete the L2 behavior first (signature chain, ack/receipt transitions, dedup
-   write-before-delivery, crash recovery) because it is the runnable reference and the only
-   implementation whose toolchain exists on this host. This is implementation priority, not
-   protocol ownership.
-2. **Go**: make the skeleton buildable and pass L1 when Go 1.22+ is available. No behavior
+   write-before-delivery, crash recovery) because it is the runnable reference and the
+   fastest surface to extend. This is implementation priority, not protocol ownership.
+2. **Go**: keep the skeleton buildable and pass L1 with the installed Go 1.27.5; no behavior
    claim before a real build/test run.
-3. **Rust**: same with Rust 1.75+ and `serde`/`serde_json`; do not claim a build until
-   `cargo build --release` actually ran.
+3. **Rust**: keep it buildable and pass L1 with the installed Rust 1.99.1 and `serde`; do
+   not claim a build unless `cargo build --release` actually ran.
 
 D3-A still applies: the Node harness is a P1 bootstrap. Before a broader "conformance
 green" claim, P2 must deliver the independent Go or Python black-box CLI. That is a gate,
@@ -72,9 +71,9 @@ not a waiver; the Node implementation must not define the protocol.
 
 - `npm run verify:freeze` passes and the spec pin is unchanged.
 - L0 135/135 in the worktree.
-- L1 per implementation: Node 161 pass / 0 fail / 9 pending; Go/Rust only after a real
-  build, never via `UNAVAILABLE`.
-- Node L2 green (P2); Go/Rust L1 green when toolchains exist.
+- L1 per implementation: Node/Go/Rust **161 pass / 0 fail / 9 pending** each after a real
+  build; strict all **213 pass / 0 fail / 9 pending**.
+- Node/Go/Rust L1 green (currently 161/0/9/0 each); Node L2 green (P2).
 - No spec edits from an implementation branch; no merge that changes the freeze manifest.
 - No push. The main coordinator controls the milestone push after owner GO.
 
