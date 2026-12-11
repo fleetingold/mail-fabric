@@ -1,10 +1,12 @@
 # Benchmark harness
 
 **No full Broker benchmark exists yet.** Control-path and L2-local rounds are measured, and
-P2 now has a **local-transport** round: loopback IPC at 1/100/1000 connections and a Windows
-named pipe at 1/100 connections (TLS off). QUIC, WSS, TLS-on, the Unix-socket bench and 1000
-named-pipe connections remain unimplemented or unmeasured; those rows are explicit
-`NOT_IMPLEMENTED`/`NOT_MEASURED`, not fabricated numbers.
+P2 has a **local-transport** series: the round 2 historical bench (loopback 1/100/1000 and
+named pipe 1/100, TLS off) and the **round 3 WSS/TLS matrix** (loopback TLS off/on, `ws`,
+`wss`, named pipe; 1/100/1000 connections; 1 KB/64 KB/1 MB-lab; server RSS/peak/CPU).
+QUIC, the Unix-socket bench, 1000 named-pipe connections and the Rust transport remain
+unimplemented or unmeasured; those rows are explicit `NOT_IMPLEMENTED`/`NOT_MEASURED`, not
+fabricated numbers.
 
 ## Round 1 (2026-12-11) — control path
 
@@ -60,6 +62,25 @@ named-pipe connections remain unimplemented or unmeasured; those rows are explic
 - Node client drives both the Node and Go servers (client held constant); this is not a
   Broker capacity result and selects no default implementation.
 
+## Round 5 (2026-12-11) — WSS/TLS full matrix (round 3 transport)
+
+- Profile: `bench/transport-matrix.v0.json`; harness: `bench/transport-matrix.mjs`.
+- Report: `bench/reports/20261211-transport-round3.md`; raw JSON outside the repo.
+- Bindings: loopback IPC TLS **off/on** (`tcp`/`tls`), WebSocket **TLS off/on** (`ws`/`wss`),
+  Windows named pipe; 1/100/1000 connections; 1 KB / 64 KB / **1 MB-lab** bodies; 2 process
+  samples (1 MB × 1000 connections: one lab sample).
+- TLS uses a test CA + leaf generated in a temp dir; the Node client pins the CA. Node and
+  Go servers implement the same trust rules (TLS 1.2 floor, hostname/IP check, no mTLS).
+- Measures connect+hello p50/p95, ack RTT p50/p95/p99, throughput, server RSS/peak/private/
+  CPU and journal bytes per row; checks journal record count where the file is small enough
+  to count.
+- Node is the constant client; Go-client acceptance over TLS/WSS is proven in L3, not timed.
+- **Default recommendation: Go server** (non-lab medians: 572.1 vs 300.3 msg/s, ack p50
+  146.0 vs 229.3 ms, RSS@1000 120.7 vs 229.1 MiB). Suggested cap: **1536 MiB** server RSS,
+  **1000 soft / 2000 hard** connections, frozen 1 MiB frame, 10 s TLS handshake timeout.
+- **NOT_IMPLEMENTED / not measured**: QUIC, Rust transport, 1000 named-pipe connections,
+  Unix-socket bench, mTLS. No numbers are assigned to those rows.
+
 ## Planned full matrix (from ADR-002 §6)
 
 - Message sizes: 1 KB / 64 KB / 1 MB (1 MB is lab-only; production default 64 KiB).
@@ -87,15 +108,19 @@ cd impl/rust; cargo test; cargo build --release; cd ../..
 npm run bench:control
 npm run bench:l2
 npm run bench:transport
+npm run bench:matrix
 node bench/harness.mjs --impl all --out <evidence>/bench-round1.json --report <evidence>/bench-round1.md
 node bench/l2-harness.mjs --impl all --out <evidence>/bench-l2-round1.json --report <evidence>/bench-l2-round1.md
 node bench/transport-harness.mjs --impl all --out <evidence>/bench-transport-round2.json --report <evidence>/bench-transport-round2.md
+node bench/transport-matrix.mjs --impl all --out <evidence>/bench-transport-matrix-round3.json --report <evidence>/bench-transport-round3.md
 ```
 
-`transport-harness.mjs` also accepts `--binding all|loopback-ipc|named-pipe`; on non-Windows
-hosts the named-pipe binding is skipped (NOT_IMPLEMENTED, no numbers).
+`transport-harness.mjs` also accepts `--binding all|loopback-ipc|named-pipe`;
+`transport-matrix.mjs` accepts `--impl`, `--binding`, `--size`, `--connections`,
+`--samples` and `--quick` for scoped reruns. On non-Windows hosts the named-pipe binding is
+skipped (NOT_IMPLEMENTED, no numbers).
 
-## P2 deliverables (local transport round 2 done; full matrix not started)
+## P2 deliverables (local transport matrix done; WSS/TLS round 3)
 
 - A message-path harness with adapters for the three `mf-impl` binaries; no protocol changes
   for measurement. (Loopback + named pipe Node/Go done; Unix Go↔Go done; QUIC/WSS pending.)

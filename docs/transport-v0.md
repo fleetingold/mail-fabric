@@ -3,8 +3,8 @@
 **Status**: P2 implementation profile. The frozen release `mf/1.0.0` (wire `mf/0`) does
 not define transport bindings; this document records the bindings and the P2 hardening
 slice used by the transport/L3 code so the two agree. It is **not** a new protocol version
-and it does not change `spec/`. Peer/topic/principal policy, TLS, QUIC and WSS remain later
-slices.
+and it does not change `spec/`. Peer/topic/principal policy and QUIC remain later slices;
+TLS and WebSocket are implemented for Node/Go in the round 3 slice described in §13.
 
 ## 1. Binding matrix
 
@@ -14,17 +14,18 @@ reported `NOT_IMPLEMENTED`, never as zero and never as a measured result.
 | Binding | Node | Go | Rust | Endpoint |
 |---|---|---|---|---|
 | loopback IPC (`loopback-ipc`) | IMPLEMENTED | IMPLEMENTED | NOT_IMPLEMENTED | `tcp://127.0.0.1:<port>` |
+| loopback TLS (`loopback-tls`) | IMPLEMENTED | IMPLEMENTED | NOT_IMPLEMENTED | `tls://127.0.0.1:<port>` |
 | Windows named pipe (`named-pipe`) | IMPLEMENTED (win32) | IMPLEMENTED (win32) | NOT_IMPLEMENTED | `pipe://<name>` |
 | Unix socket (`unix-socket`) | IMPLEMENTED on POSIX (Node↔Go PASS in WSL, 2026-12-11); NOT_IMPLEMENTED on Windows | IMPLEMENTED (AF_UNIX; Windows 10 + WSL Linux) | NOT_IMPLEMENTED | `unix://<path>` |
+| WebSocket (`ws`) | IMPLEMENTED | IMPLEMENTED | NOT_IMPLEMENTED | `ws://127.0.0.1:<port>/mf` |
+| WebSocket over TLS (`wss`) | IMPLEMENTED | IMPLEMENTED | NOT_IMPLEMENTED | `wss://127.0.0.1:<port>/mf` |
 | QUIC (`quic`) | skeleton / NOT_IMPLEMENTED | skeleton / NOT_IMPLEMENTED | NOT_IMPLEMENTED | `quic://…` fails closed |
-| WSS (`wss`) | skeleton / NOT_IMPLEMENTED | skeleton / NOT_IMPLEMENTED | NOT_IMPLEMENTED | `wss://…` fails closed |
-| TLS (`tls`) | skeleton / NOT_IMPLEMENTED | skeleton / NOT_IMPLEMENTED | NOT_IMPLEMENTED | `--tls` fails closed |
 
-`transport-status` and `l3.transport.status` return this matrix per implementation. The
-transport factory (`createServer` in Node, `NewServer` in Go) resolves only `IMPLEMENTED`
-bindings; every other binding fails closed with a `NOT_IMPLEMENTED` error. QUIC/WSS/TLS
-schemes and `--tls` are parsed only to fail closed, so a caller cannot silently believe
-they ran.
+`transport-status` and `l3.transport.status` return this matrix per implementation and a
+top-level `tls` block. The transport factory (`createServer` in Node, `NewServer` in Go)
+resolves only `IMPLEMENTED` bindings; every other binding fails closed with a
+`NOT_IMPLEMENTED` error. QUIC is parsed only to fail closed, so a caller cannot silently
+believe it ran.
 
 **Why the loopback binding stays first:** it is the only same-host binding Node and Go can
 both implement on this Windows host without new dependencies, and it satisfies the boundary
@@ -49,31 +50,41 @@ because the DSH process is SYSTEM; it did not restart WSL or a service.
 | Scheme | Form | Notes |
 |---|---|---|
 | `tcp` | `tcp://127.0.0.1:<port>` | Loopback only; wildcard/public binds are refused. Port `0` means an ephemeral listener port. |
-| `pipe` | `pipe://<name>` (also accepts `pipe://./pipe/<name>` / `\\.\pipe\<name>`) | Windows only; `<name>` matches `[A-Za-z0-9._-]{1,200}`. |
-| `unix` | `unix://<absolute-path>` (`unix:///tmp/mf.sock` on POSIX, `unix://C:/tmp/mf.sock` on Windows) | Absolute path only. A stale socket at the path is removed; a non-socket path is refused. |
-| `quic` / `wss` / `tls` | any | `NOT_IMPLEMENTED` fail-closed skeletons. |
+| `tls` | `tls://127.0.0.1:<port>` | Raw mf/0 frames over TLS. Requires server `--tls-cert/--tls-key`; client requires `--tls-ca`. |
+| `ws` | `ws://127.0.0.1:<port>/mf` | RFC 6455 WebSocket, TLS off. Path must be `/mf`. |
+| `wss` | `wss://127.0.0.1:<port>/mf` | WebSocket over TLS; same certificate/trust rules as `tls://`. |
+| `pipe` | `pipe://<name>` (also accepts `pipe://./pipe/<name>` / `\\.\pipe\<name>`) | Windows only; `<name>` matches `[A-Za-z0-9._-]{1,200}`. TLS is not layered over a pipe. |
+| `unix` | `unix://<absolute-path>` (`unix:///tmp/mf.sock` on POSIX, `unix://C:/tmp/mf.sock` on Windows) | Absolute path only. A stale socket at the path is removed; a non-socket path is refused. TLS is not layered over a Unix socket. |
+| `quic` | any | `NOT_IMPLEMENTED` fail-closed skeleton. |
+
+`--tls` is accepted as an alias that upgrades `tcp://` to `tls://` and `ws://` to
+`wss://`; applying it to a pipe or Unix endpoint is refused (`E_UNSUPPORTED`) rather than
+pretending TLS exists there.
 
 `transport-serve` prints exactly one `MF_TRANSPORT_READY {json}` line with `impl`, `binding`,
-the actual `endpoint`, `pid`, the trusted realm names and the journal recovery summary, then
-serves until SIGINT/SIGTERM.
+the actual `endpoint`, `pid`, the TLS facts (`tls.active`, certificate fingerprint/subject/
+issuer/SAN/validity), the trusted realm names and the journal recovery summary, then serves
+until SIGINT/SIGTERM.
 
 ## 3. State matrix (L3 slice, current host)
 
-| Capability | loopback-ipc | named-pipe | unix-socket | QUIC | WSS | TLS |
-|---|---|---|---|---|---|---|
-| Node listen/connect | IMPLEMENTED | IMPLEMENTED (win32) | NOT_IMPLEMENTED (win32) | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED |
-| Go listen/connect | IMPLEMENTED | IMPLEMENTED (win32) | IMPLEMENTED (AF_UNIX) | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED |
-| Rust listen/connect | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED |
-| L3 interop on this host | Node↔Go, both directions | Node↔Go, both directions | Node↔Go both directions (WSL/Linux, 2026-12-11); Go↔Go (Windows) | — | — | — |
-| Cert/SAK chain + replay | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Go) | — | — | — |
-| Ack outbox / crash recovery | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Go) | — | — | — |
-| Receipt state machine | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Go) | — | — | — |
-| Bench on this host | 1/100/1000 connections | 1/100 connections; 1000 NOT_IMPLEMENTED (255-instance cap) | NOT_MEASURED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED |
-| Client authentication | envelope Ed25519 + cert/SAK chain | same | same | — | — | — |
+| Capability | loopback-ipc | loopback-tls | ws | wss | named-pipe | unix-socket | QUIC |
+|---|---|---|---|---|---|---|---|
+| Node listen/connect | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED (win32) | NOT_IMPLEMENTED (win32) | NOT_IMPLEMENTED |
+| Go listen/connect | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED (win32) | IMPLEMENTED (AF_UNIX) | NOT_IMPLEMENTED |
+| Rust listen/connect | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED |
+| L3 interop on this host | Node↔Go, both directions | Node↔Go, both directions | Node↔Go, both directions | Node↔Go, both directions | Node↔Go, both directions | Node↔Go both directions (WSL/Linux); Go↔Go (Windows) | — |
+| Cert/SAK chain + replay | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Go) | — |
+| Ack outbox / crash recovery | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Go) | — |
+| Receipt state machine | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Go) | — |
+| Bench on this host | 1/100/1000 connections | 1/100/1000 connections | 1/100/1000 connections | 1/100/1000 connections | 1/100 connections; 1000 NOT_IMPLEMENTED (255-instance cap) | NOT_MEASURED | NOT_IMPLEMENTED |
+| Client authentication | envelope Ed25519 + cert/SAK chain | same + pinned server cert | same | same + pinned server cert | same | same | — |
 
-The matrix in `transport-status` carries the platform and a `skeleton` flag for the
-QUIC/WSS/TLS rows. Numbers exist only where the bench actually ran; see
-`bench/reports/20261211-transport-round2.md`.
+The matrix in `transport-status` carries the platform and a `skeleton` flag for the QUIC
+row. Numbers exist only where the bench actually ran; see
+`bench/reports/20261211-transport-round3.md`. The round 3 bench measured 1 KB and 64 KB at
+1/100/1000 and a 1 MB-lab body (largest frame that fits the frozen 1 MiB bound); Rust
+transport rows are explicit `NOT_IMPLEMENTED`.
 
 ## 4. Frames and strict JSON
 
@@ -267,11 +278,15 @@ stored per message under `<state-dir>/receipts/<msg_id>.json`.
 Node and Go expose the same commands:
 
 ```text
-transport-serve --listen tcp://127.0.0.1:<port>|pipe://<name>|unix://<path>
+transport-serve --listen tcp://127.0.0.1:<port>|tls://127.0.0.1:<port>|
+                        ws://127.0.0.1:<port>/mf|wss://127.0.0.1:<port>/mf|
+                        pipe://<name>|unix://<path>
                 --trust <file> --state-dir <dir> [--realm <realm>] [--tls]
-transport-send  --endpoint tcp://127.0.0.1:<port>|pipe://<name>|unix://<path>
-                --envelope-file <file> [--handshake-only] [--tls]
+                [--tls-cert <pem> --tls-key <pem>]
+transport-send  --endpoint <endpoint> --envelope-file <file> [--handshake-only]
+                [--tls] [--tls-ca <pem>] [--tls-server-name <name>]
 transport-deliver --endpoint <endpoint> --envelope-file <file> --state-dir <dir>
+                  [--tls] [--tls-ca <pem>] [--tls-server-name <name>]
                   [--max-attempts N] [--retry-window-ms N] [--backoff-ms 1,2,5]
 transport-outbox --state-dir <dir> [--id <envelope-id>]
 transport-receipt-apply --state-dir <dir> --trust <file> --receipt-file <file>
@@ -282,13 +297,14 @@ transport-spool --state-dir <dir>
 
 `--public-key` is intentionally removed: a raw pinned SAK without a chain would defeat the
 self-signed/key-substitution checks. `--trust` is required for serve/receipt operations.
-`--tls` is accepted only to fail closed with `NOT_IMPLEMENTED`. Control-channel additions
-(test-only, `spec/control-v0.md` channel):
+`--tls` upgrades `tcp://`→`tls://` and `ws://`→`wss://`; a secure endpoint requires the
+server certificate/key (`--tls-cert`/`--tls-key`) and the client CA pin (`--tls-ca`).
+Control-channel additions (test-only, `spec/control-v0.md` channel):
 
-- `l3.transport.status` → the binding matrix;
-- `l2.transport.info` → the legacy probe shape; Node/Go report `local_ipc=IMPLEMENTED`,
-  the platform-local socket/pipe as available, Rust `NOT_IMPLEMENTED`; QUIC/WSS/TLS are
-  `NOT_IMPLEMENTED` everywhere.
+- `l3.transport.status` → the binding matrix and the `tls` capability block;
+- `l2.transport.info` → the legacy probe shape; Node/Go report `local_ipc`, `tls`, `ws` and
+  `wss` as `IMPLEMENTED`, the platform-local socket/pipe as available; QUIC remains
+  `NOT_IMPLEMENTED` everywhere and Rust reports every transport row `NOT_IMPLEMENTED`.
 
 Rust is a status-only skeleton: `transport-status` works; serve/send/spool print
 `NOT_IMPLEMENTED` and exit 3.
@@ -304,12 +320,57 @@ Rust is a status-only skeleton: `transport-status` works; serve/send/spool print
   socket, a non-socket path is refused.
 - The Unix-socket bench is still **NOT_MEASURED**; the 2026-12-11 WSL run is an interop test,
   not a bench (`docs/wsl-unix-interop-20261211.md`).
-- No TLS, QUIC, WSS, client certificate or transport authentication in this slice.
+- TLS is **server-authenticated only**: there is no client certificate/mTLS. The envelope
+  Ed25519 certificate/SAK chain remains the client identity proof; TLS is channel
+  protection, not authorization.
+- QUIC is **NOT_IMPLEMENTED**; `quic://` fails closed.
+- The Rust transport is a status-only skeleton: every binding is `NOT_IMPLEMENTED`, so the
+  WSS/TLS matrix has no Rust performance/resource row.
 - Peer/topic/principal/role policy is not implemented; a valid chain is authentication, not
   authorization.
 - Revocation is a static trust-file list; there is no online revocation distribution.
 - No mailbox, `owner.json`, `roleOwners`, `.credentials.yaml`, DPAPI or key-store access.
 - No production deployment and no push from the implementation worktree.
-- L3 evidence is synthetic (ephemeral test RIK/SAK keys, synthetic envelopes) and lives
-  outside the repo; `docs/l3-close-20261211.md` records the commands, counts and raw-data
-  path.
+- L3/round 3 evidence is synthetic (ephemeral test RIK/SAK and X.509 CA/leaf keys, synthetic
+  envelopes) and lives outside the repo; `docs/wss-tls-round3-20261211.md` records the
+  commands, counts and raw-data path.
+
+## 13. TLS and WebSocket slice (round 3)
+
+**Scope**: Node and Go implement `tls://`, `ws://` and `wss://` over the same frozen frame,
+hello, envelope/ack, certificate/SAK chain, replay and journal path as the plaintext
+bindings. `spec/` is untouched; this is a transport profile addition, not a protocol
+version.
+
+**Certificate and trust semantics (identical in Node and Go):**
+
+| Concern | Rule |
+|---|---|
+| Server material | `--tls-cert` leaf PEM + `--tls-key` private-key PEM. The key is checked against the certificate public key at startup; a mismatched pair is `E_TLS_CONFIG`. |
+| Client trust | `--tls-ca` PEM CA bundle replaces (never augments) the system trust store. No CA file → `E_TLS_CONFIG`; a file with no certificate → `E_TLS_CONFIG`. |
+| Identity | The server certificate must chain to the pinned CA, be currently valid, and match `127.0.0.1` (IP SAN) or an explicit `--tls-server-name`. Wrong CA, expired certificate and hostname mismatch fail with `E_TLS`. |
+| Protocol floor | TLS 1.2; the negotiated version/cipher and peer certificate SHA256 are reported in `hello.transport.tls` and the ready line, not assumed. |
+| Client authentication | None at the TLS layer (no mTLS). The envelope chain is the client identity proof. |
+| Scope | Same-host, loopback-only; no public/wildcard bind. |
+
+**WebSocket mapping**: one RFC 6455 binary message carries bytes of the mf/0 frame stream;
+the mf frame codec (4-byte length + strict JSON) is unchanged. Client-to-server frames must
+be masked, server-to-client frames must not be; text frames, reserved bits and unsupported
+opcodes are protocol errors; ping/pong/close and fragmentation are handled. The upgrade path
+is `/mf`; a bad HTTP handshake is rejected with an HTTP error and never reaches the mf hello
+stage.
+
+**CLI examples**:
+
+```powershell
+# server (WSS); a self-signed test CA/leaf lives outside the repo
+transport-serve --listen wss://127.0.0.1:0/mf --trust trust.json --state-dir state `
+  --tls-cert server.pem --tls-key server.key.pem
+# client
+transport-send --endpoint wss://127.0.0.1:<port>/mf --envelope-file env.json --tls-ca ca.pem
+# raw TLS and plaintext WebSocket use tls:// and ws:// with the same rules
+```
+
+**QUIC** is still `NOT_IMPLEMENTED` (no QUIC stack wired); it is never measured or assigned
+a number. The round 3 results are in `bench/reports/20261211-transport-round3.md` and the
+slice record is `docs/wss-tls-round3-20261211.md`.

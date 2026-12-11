@@ -83,9 +83,6 @@ function readHttpHead(socket, timeoutMs) {
       else resolve(value);
     };
     const onData = (chunk) => {
-      if (process.env.MF_TRANSPORT_DEBUG === "1") {
-        process.stderr.write(`ws: http head chunk ${chunk.length} bytes\n`);
-      }
       buffer = Buffer.concat([buffer, chunk]);
       if (buffer.length > MAX_HTTP_HEADER_BYTES) {
         finish(new WebSocketError("websocket HTTP head exceeds limit", "E_TOO_LARGE"));
@@ -159,9 +156,6 @@ export class WebSocketStream extends Duplex {
     this.onData = (chunk) => this.#pushBytes(chunk);
     this.onError = (err) => this.destroy(new WebSocketError(`websocket socket error: ${err.message}`));
     this.onClose = () => {
-      if (process.env.MF_TRANSPORT_DEBUG === "1") {
-        process.stderr.write(`ws: underlying close (destroyed=${this.destroyed})\n`);
-      }
       if (!this.destroyed) this.destroy(new WebSocketError("websocket connection closed"));
     };
     socket.on("data", this.onData);
@@ -198,9 +192,6 @@ export class WebSocketStream extends Duplex {
   }
 
   _destroy(err, callback) {
-    if (process.env.MF_TRANSPORT_DEBUG === "1") {
-      process.stderr.write(`ws: _destroy err=${err?.message ?? "none"}\n${new Error("stack").stack}\n`);
-    }
     this.socket.removeListener("data", this.onData);
     this.socket.removeListener("error", this.onError);
     this.socket.removeListener("close", this.onClose);

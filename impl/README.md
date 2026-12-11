@@ -2,27 +2,29 @@
 
 | Impl | Status | Run | Build | Toolchain (current) |
 |---|---|---|---|---|
-| Node | runnable skeleton + local transports | `node src/main.mjs conformance` | none | Node 24.14.0 (available) |
-| Go | built skeleton + local transports | `bin/mf-broker.exe conformance` | `go build -trimpath -o bin/mf-broker.exe ./cmd/mf-broker` | Go 1.27.5 (available) |
+| Node | runnable skeleton + local transports (TCP/TLS/ws/wss/pipe/unix) | `node src/main.mjs conformance` | none | Node 24.14.0 (available) |
+| Go | built skeleton + local transports (TCP/TLS/ws/wss/pipe/unix) | `bin/mf-broker.exe conformance` | `go build -trimpath -o bin/mf-broker.exe ./cmd/mf-broker` | Go 1.27.5 (available) |
 | Rust | built skeleton, transport status-only | `target/release/mf-broker.exe conformance` | `cargo build --release` | Rust 1.99.1 + serde (available) |
 
 All three implement the same test-only control channel (`spec/control-v0.md`), the pure
 boundary guard (`docs/realm-boundary-v0.md`), and the P2 L2 slice
 (`l2.envelope.verify`, `l2.dedup.check`, `l2.spool.append/list`, `l2.transport.info`);
-all three pass **33/33** L2 cases. Node and Go additionally implement the **loopback IPC,
-Windows named pipe and (Go) Unix-socket transports** (`docs/transport-v0.md`) and pass
-**52/52** L3 cases; Rust reports every transport binding as `NOT_IMPLEMENTED`. QUIC, WSS,
-TLS and the production local API do not exist yet (fail-closed skeletons only). The frozen
-protocol release is `mf/1.0.0` (wire `mf/0`).
+all three pass **33/33** L2 cases. Node and Go additionally implement **loopback IPC, raw
+TLS, WebSocket (ws/wss), the Windows named pipe and (Go) the Unix socket**
+(`docs/transport-v0.md`) and pass **162/162** L3 cases; Rust reports every transport binding
+as `NOT_IMPLEMENTED`. QUIC and the production local API do not exist yet (fail-closed
+skeleton). The frozen protocol release is `mf/1.0.0` (wire `mf/0`).
 
 ## Common rules
 
 - TCP binds loopback only (`tcp://127.0.0.1:<port>`); wildcard/public binds are refused.
   The Windows named pipe uses `PIPE_REJECT_REMOTE_CLIENTS` (default DACL); Unix sockets are
   local filesystem sockets with a stale-socket check.
-- No TLS/QUIC/WSS, no client certificate authentication, no key generation or key store;
-  `--tls`, `quic://` and `wss://` fail closed with `NOT_IMPLEMENTED`.
-- No mailbox, `owner.json`, `roleOwners`, `.credentials.yaml` or key-store access.
+- TLS is server-authenticated only: server `--tls-cert/--tls-key`, client `--tls-ca` pinned
+  root, hostname/IP verification, TLS 1.2 floor; no client certificate/mTLS. QUIC is
+  `NOT_IMPLEMENTED` (`quic://` fails closed); TLS over a pipe/Unix socket is refused.
+- No mailbox, `owner.json`, `roleOwners`, `.credentials.yaml`, DPAPI or key-store access.
+  Test CA/leaf keys are generated into a temp dir, never committed.
 - No message-body execution.
 - `manifest` / `conformance` / transport CLI commands; unknown control operations return
   `E_UNSUPPORTED`.
@@ -52,8 +54,12 @@ node impl/node/src/main.mjs transport-status
 node impl/node/src/main.mjs transport-serve --listen tcp://127.0.0.1:0 `
   --trust <trust.json> --state-dir <dir> --realm wsl-b
 # Windows: --listen pipe://<name>   POSIX: --listen unix:///tmp/mf.sock
+# TLS: --listen tls://127.0.0.1:0 --tls-cert <pem> --tls-key <pem>
+# WSS: --listen wss://127.0.0.1:0/mf --tls-cert <pem> --tls-key <pem>
+node impl/node/src/main.mjs transport-send --endpoint wss://127.0.0.1:<port>/mf `
+  --envelope-file <file> --tls-ca <ca.pem>
 node impl/node/src/main.mjs transport-deliver --endpoint <endpoint> `
-  --envelope-file <file> --state-dir <dir>
+  --envelope-file <file> --state-dir <dir> [--tls-ca <ca.pem>]
 node impl/node/src/main.mjs transport-outbox --state-dir <dir>
 node impl/node/src/main.mjs transport-receipt-apply --state-dir <dir> `
   --trust <trust.json> --receipt-file <file>
@@ -79,4 +85,5 @@ node conformance/bin/mf-conformance.mjs run --impl all --allow-unavailable
 node conformance/l2/run-l2.mjs --impl all
 node conformance/l3/run-l3.mjs
 node bench/transport-harness.mjs --impl all
+node bench/transport-matrix.mjs --impl all
 ```

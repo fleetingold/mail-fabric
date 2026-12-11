@@ -20,6 +20,7 @@
     "bench:control": "node bench/harness.mjs --report bench/reports/20261211-round1.md",
     "bench:l2": "node bench/l2-harness.mjs --report bench/reports/20261211-l2-round1.md",
     "bench:transport": "node bench/transport-harness.mjs --impl all --report bench/reports/20261211-transport-round2.md",
+    "bench:matrix": "node bench/transport-matrix.mjs --impl all --report bench/reports/20261211-transport-round3.md",
     "check": "npm run verify:freeze && npm run lint:spec && npm test && npm run conformance:node"
   }
 }

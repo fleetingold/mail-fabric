@@ -452,8 +452,11 @@ function mib(value) {
 
 function recommendation(result) {
   const measured = result.rows.filter((row) => row.status === "MEASURED");
+  // The recommendation and the cap use the 1 KB / 64 KB rows; the 1 MB lab
+  // rows are deliberately extreme and reported separately.
+  const scored = measured.filter((row) => row.size !== "1mb-lab");
   const byImpl = new Map();
-  for (const row of measured) {
+  for (const row of scored) {
     if (!byImpl.has(row.impl)) byImpl.set(row.impl, []);
     byImpl.get(row.impl).push(row);
   }
@@ -471,8 +474,13 @@ function recommendation(result) {
   }
   stats.sort((a, b) => (b.throughput ?? 0) - (a.throughput ?? 0));
   const winner = stats[0]?.impl ?? null;
-  const maxRss = Math.max(...measured.filter((row) => row.connections === 1000).map((row) => row.summary.server_rss_bytes ?? 0), 0);
-  const maxPeak = Math.max(...measured.map((row) => row.summary.server_peak_bytes ?? 0), 0);
+  // Resource caps are derived from the 1 KB / 64 KB rows only. The 1 MB lab
+  // rows deliberately saturate the journal/spool and are reported separately.
+  const capRows = measured.filter((row) => row.size !== "1mb-lab");
+  const labRows = measured.filter((row) => row.size === "1mb-lab");
+  const maxRss = Math.max(...capRows.filter((row) => row.connections === 1000).map((row) => row.summary.server_rss_bytes ?? 0), 0);
+  const maxPeak = Math.max(...capRows.map((row) => row.summary.server_peak_bytes ?? 0), 0);
+  const labMaxPeak = Math.max(...labRows.map((row) => row.summary.server_peak_bytes ?? 0), 0);
   const rssCapMb = maxPeak > 0 ? Math.ceil((maxPeak * 2.5) / 1024 / 1024 / 256) * 256 : null;
   return {
     stats,
@@ -480,6 +488,7 @@ function recommendation(result) {
     resource_caps: {
       measured_max_rss_mib: Number((maxRss / 1024 / 1024).toFixed(1)),
       measured_max_peak_mib: Number((maxPeak / 1024 / 1024).toFixed(1)),
+      lab_max_peak_mib: Number((labMaxPeak / 1024 / 1024).toFixed(1)),
       suggested_server_rss_cap_mib: rssCapMb,
       suggested_max_connections_soft: 1000,
       suggested_max_connections_hard: 2000,
@@ -538,7 +547,7 @@ function markdown(result) {
   lines.push("");
   lines.push("## Resource caps (suggested, not enforced by this slice)");
   lines.push("");
-  lines.push(`- Server RSS cap: **${rec.resource_caps.suggested_server_rss_cap_mib ?? "n/a"} MiB** (2.5× the measured peak working set, rounded up to 256 MiB). Measured max peak: ${rec.resource_caps.measured_max_peak_mib} MiB; max RSS at 1000 connections: ${rec.resource_caps.measured_max_rss_mib} MiB.`);
+  lines.push(`- Server RSS cap: **${rec.resource_caps.suggested_server_rss_cap_mib ?? "n/a"} MiB** (2.5× the non-lab measured peak working set, rounded up to 256 MiB). Non-lab max peak: ${rec.resource_caps.measured_max_peak_mib} MiB; max RSS at 1000 connections: ${rec.resource_caps.measured_max_rss_mib} MiB. The 1 MB-lab rows alone reached ${rec.resource_caps.lab_max_peak_mib} MiB, so the cap is explicitly not sized from the lab extreme.`);
   lines.push(`- Connections: **${rec.resource_caps.suggested_max_connections_soft} soft / ${rec.resource_caps.suggested_max_connections_hard} hard** per broker; 1000 was measured, not a capacity claim beyond it.`);
   lines.push(`- Frame: **${rec.resource_caps.max_frame_bytes} B** (frozen). One in-flight frame per connection (the hello/ack protocol is sequential); enforce a per-connection read buffer bound of one frame plus 4-byte header.`);
   lines.push(`- TLS handshake timeout: **${rec.resource_caps.tls_handshake_timeout_s} s**; cap concurrent handshakes separately from established connections.`);

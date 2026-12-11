@@ -164,9 +164,6 @@ export async function startServer({
   const sockets = new Set();
 
   const handleConnection = (socket, tlsInfo) => {
-    if (process.env.MF_TRANSPORT_DEBUG === "1") {
-      process.stderr.write(`transport: connection accepted (${parsed.binding})\n`);
-    }
     sockets.add(socket);
     if (parsed.kind === "tcp" && typeof socket.setNoDelay === "function") socket.setNoDelay(true);
     const cid = connectionId(socket, parsed.binding);
@@ -292,9 +289,6 @@ export async function startServer({
       sockets.delete(socket);
     });
     socket.on("close", () => {
-      if (process.env.MF_TRANSPORT_DEBUG === "1") {
-        process.stderr.write(`transport: connection closed (${parsed.binding})\n`);
-      }
       closed = true;
       sockets.delete(socket);
     });
@@ -308,10 +302,7 @@ export async function startServer({
       stream.remoteAddress = socket.remoteAddress;
       stream.remotePort = socket.remotePort;
       handleConnection(stream, tlsInfo);
-    } catch (err) {
-      if (process.env.MF_TRANSPORT_DEBUG === "1") {
-        process.stderr.write(`transport: websocket upgrade failed: ${err.stack ?? err.message}\n`);
-      }
+    } catch {
       if (!socket.destroyed) socket.destroy();
     }
   };

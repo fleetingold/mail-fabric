@@ -80,9 +80,10 @@ not a waiver; the Node implementation must not define the protocol.
 - L1 per implementation: Node/Go/Rust **161 pass / 0 fail / 9 pending** each after a real
   build; strict all **213 pass / 0 fail / 9 pending**.
 - L2 scoped slice: **33/33** Node/Go/Rust.
-- L3 local transport: **52/52** (loopback + named pipe Node↔Go, Go↔Go unix socket on
-  Windows, fail-closed QUIC/WSS/TLS skeletons). QUIC/WSS/TLS remain NOT_IMPLEMENTED; see
-  `docs/transport-l3-round2-20261211.md`.
+- L3 local transport: **162/162** (loopback + TLS + ws/wss + named pipe Node↔Go, Go↔Go
+  unix socket on Windows, cert/SAK/replay, ack/receipt, crash recovery, QUIC fail-closed).
+  Round 3 TLS/WSS record: `docs/wss-tls-round3-20261211.md`; QUIC remains NOT_IMPLEMENTED and
+  the Rust transport is status-only. See also `bench/reports/20261211-transport-round3.md`.
 - Node/Go/Rust L1 green (currently 161/0/9/0 each); Node L2 green (P2).
 - No spec edits from an implementation branch; no merge that changes the freeze manifest.
 - No push. The main coordinator controls the milestone push after owner GO.

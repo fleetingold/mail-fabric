@@ -1,14 +1,14 @@
 # P1 status — frozen Protocol v0, three implementations buildable, scoped L2 green
 
-> **P2 transport update (2026-12-11, round 2 at commit `6b8bf81`)**: loopback IPC, Windows
-> named pipe and Go Unix socket (AF_UNIX) are implemented over the frozen `mf/0` path; L3 is
-> **52/52** and the bench covers loopback **1/100/1000** plus named pipe **1/100**. See
-> `docs/transport-l3-round2-20261211.md`. QUIC/WSS/TLS remain explicit NOT_IMPLEMENTED
-> skeletons; Node↔Go Unix interop on Linux/WSL was run on 2026-12-11 (67/67,
-> `docs/wsl-unix-interop-20261211.md`); 1000 named-pipe connections are
-> NOT_IMPLEMENTED (255-instance Windows cap); cert/SAK chain, ack/receipt state machines and
-> the full matrix are still pending. The P1/P2 statements below predate that slice and are
-> retained as the historical record.
+> **P2 transport update (2026-12-11, round 3 at commit `84d75de`)**: loopback IPC, raw TLS,
+> WebSocket (ws/wss), Windows named pipe and Go Unix socket (AF_UNIX) are implemented over
+> the frozen `mf/0` path; L3 is **162/162** and the round 3 matrix covers TLS off/on,
+> loopback/ws/wss/pipe at 1/100/1000 connections and 1 KB/64 KB/1 MB-lab. See
+> `docs/wss-tls-round3-20261211.md` and `bench/reports/20261211-transport-round3.md`. QUIC
+> and the Rust transport remain explicit NOT_IMPLEMENTED; Node↔Go Unix interop on Linux/WSL
+> was run on 2026-12-11 (67/67, `docs/wsl-unix-interop-20261211.md`); 1000 named-pipe
+> connections are NOT_IMPLEMENTED (255-instance Windows cap). The P1/P2 statements below
+> predate that slice and are retained as the historical record.
 
 - **Status**: **Protocol v0 frozen as `mf/1.0.0`** (wire `mf/0`, `v=0`). The implementation
   remains a **P1/P2 skeleton**: a scoped L2 slice is green, but transport/local IPC, L3,
@@ -97,9 +97,10 @@ No `--allow-unavailable` is used in the current run.
   binary size, report `bench/reports/20261211-round1.md`.
 - **L2 local verify** (`bench/l2-path.v0.json`): Ed25519 verification at 1 KB/64 KB/1 MB-lab,
   plus a 100-pipelined-control-request proxy; report `bench/reports/20261211-l2-round1.md`.
-- **NOT_IMPLEMENTED**: 1/100 network connections, QUIC/WSS/TLS, local IPC. No transport
-  numbers are invented. No default implementation is selected; these are not capacity
-  results (D2/D18-A).
+- **NOT_IMPLEMENTED**: QUIC, Rust transport, 1000 named-pipe connections, Unix-socket bench.
+  The round 3 matrix in `bench/reports/20261211-transport-round3.md` carries transport
+  numbers; no QUIC/Rust number is invented. Go is the recommended local transport server;
+  this is not a Broker capacity result (D2/D18-A review still applies).
 
 ## Not done / limits (not hidden as PASS)
 
@@ -107,7 +108,7 @@ No `--allow-unavailable` is used in the current run.
 |---|---|---|
 | Full P1 exit | **not done** | requires transport/L3, local realm, full bench report, Windows client |
 | L2 Ed25519/dedup/spool | **scoped slice green** | 33/33; no cert/SAK chain, no ack/receipt |
-| Local IPC/transport (loopback, named pipe, unix socket) | **scoped slice green** | L3 120/120; Node↔Go Unix on WSL/Linux PASS (67/67, 2026-12-11, `docs/wsl-unix-interop-20261211.md`); QUIC/WSS/TLS NOT_IMPLEMENTED; production binding/ACL not decided |
+| Local IPC/transport (loopback, TLS, ws/wss, pipe, unix socket) | **scoped slice green** | L3 162/162; Node↔Go Unix on WSL/Linux PASS (67/67, 2026-12-11, `docs/wsl-unix-interop-20261211.md`); QUIC/Rust transport NOT_IMPLEMENTED; production binding/ACL not decided |
 | L2 ack/receipt state machine, crash recovery | **pending** | Larger L2 backlog beyond verify/dedup/spool |
 | Independent D3-A harness | **pending (P2)** | current Node harness is a bootstrap; D3-A requires Go/Python |
 | WSL live isolation | **blocked** | DSH runs as SYSTEM; WSL transport was reached via a USER task, but live statfs/ACL boundary validation is P3 |
