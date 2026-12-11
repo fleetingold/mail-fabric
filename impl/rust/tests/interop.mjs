@@ -62,7 +62,7 @@ async function check(name, fn) {
   }
 }
 
-function startServer({ impl, listen, trustFile, stateDir, tlsMaterial = null, env = {} }) {
+function startServer({ impl, listen, trustFile, stateDir, tlsMaterial = null, env = {}, extraArgs = [] }) {
   const args = ["transport-serve", "--listen", listen, "--trust", trustFile, "--state-dir", stateDir, "--realm", "wsl-b"];
   let command;
   let cwd;
@@ -77,6 +77,7 @@ function startServer({ impl, listen, trustFile, stateDir, tlsMaterial = null, en
     throw new Error(`unknown server impl ${impl}`);
   }
   if (tlsMaterial) args.push("--tls-cert", tlsMaterial.certFile, "--tls-key", tlsMaterial.keyFile);
+  args.push(...extraArgs);
   const proc = spawn(command, args, {
     cwd,
     env: { ...process.env, ...env },
@@ -320,6 +321,54 @@ async function main() {
         const result = await sendRustClient(ready.endpoint, envelope, dir);
         assertAck(result.ack, envelope.id, "accepted");
         return "accepted";
+      } finally {
+        await stopServer(server);
+        cleanup(dir);
+      }
+    });
+
+    await check("rust-client.handshake-only", async () => {
+      const dir = tempDir("handshake-only");
+      const server = startServer({ impl: "rust", listen: "tcp://127.0.0.1:0", trustFile, stateDir: path.join(dir, "state") });
+      try {
+        const ready = await server.ready;
+        const result = await runRust(["transport-send", "--endpoint", ready.endpoint, "--handshake-only"]);
+        assert.equal(result.code, 0);
+        assert.equal(result.json.ok, true);
+        assert.equal(result.json.hello.impl, "rust");
+        assert.equal(result.json.binding, "loopback-ipc");
+        return "hello only, no envelope";
+      } finally {
+        await stopServer(server);
+        cleanup(dir);
+      }
+    });
+
+    await check("rust-server.tls-flag-upgrade", async () => {
+      const dir = tempDir("tls-flag");
+      // The server is started with tcp:// plus --tls; the CLI must upgrade it to
+      // tls:// and report loopback-tls in the ready line.
+      const server = startServer({
+        impl: "rust",
+        listen: "tcp://127.0.0.1:0",
+        trustFile,
+        stateDir: path.join(dir, "state"),
+        tlsMaterial: tls,
+        extraArgs: ["--tls"],
+      });
+      try {
+        const ready = await server.ready;
+        assert.equal(ready.binding, "loopback-tls");
+        assert.equal(ready.tls.active, true);
+        const result = await runRust([
+          "transport-send", "--endpoint", ready.endpoint.replace("tls://", "tcp://"),
+          "--handshake-only", "--tls", "--tls-ca", tls.caFile,
+        ]);
+        assert.equal(result.code, 0);
+        assert.equal(result.json.binding, "loopback-tls");
+        assert.equal(result.json.tls.active, true);
+        assert.match(result.json.tls.protocol, /^TLSv1\.[23]$/);
+        return "--tls upgraded tcp:// to tls://";
       } finally {
         await stopServer(server);
         cleanup(dir);

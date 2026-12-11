@@ -50,15 +50,16 @@ no mTLS. Wrong CA, hostname mismatch and missing CA fail closed.
 ## Interop (Node↔Rust and Go↔Rust)
 
 Harness: `impl/rust/tests/interop.mjs` (real servers/clients, ephemeral test RIK/SAK and
-X.509 material generated outside the repo). Final run: **18/18 cases passed**, raw JSON at
-`C:\Users\USER\.dsh\obs-local\evidence\mf-rust-transport-20261211\interop-final.json`.
+X.509 material generated outside the repo). Final run: **20/20 cases passed**, raw JSON at
+`C:\Users\USER\.dsh\obs-local\evidence\mf-rust-transport-20261211\interop-head2.json`.
 
 Covered both directions where applicable:
 
 - Rust server ← Node client and ← Go client over loopback IPC, TLS, `ws` and `wss`;
   accepted + duplicate; `hello.transport.binding`/TLS facts checked;
 - Rust client → Node server over loopback IPC, TLS, `ws` and `wss`;
-- Rust client → Rust server (handshake, accepted, duplicate);
+- Rust client → Rust server (handshake, accepted, duplicate, `--handshake-only`);
+- CLI `--tls` alias upgrades `tcp://`→`tls://` on both server and client;
 - TLS: pinned CA accepted; wrong CA, hostname mismatch and missing CA rejected
   (`E_TLS`/`E_TLS_CONFIG`); ready line cert fingerprint/issuer checked;
 - Security: tampered signature, self-signed SAK, expired certificate, missing `send`
@@ -132,3 +133,4 @@ node conformance/l3/run-l3.mjs
 
 Rollback is the branch/worktree itself: `fe28c0c` is local and unpushed; deleting the
 worktree/branch restores `main@725f6bb` unchanged.
+
