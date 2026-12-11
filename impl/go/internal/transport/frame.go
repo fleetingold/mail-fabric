@@ -78,6 +78,9 @@ func ReadFrame(r io.Reader) (json.RawMessage, error) {
 	if !json.Valid(body) {
 		return nil, protoError("frame body is not valid UTF-8 JSON")
 	}
+	if err := ValidateStrictJSON(body, MaxJSONDepth); err != nil {
+		return nil, err
+	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(body, &fields); err != nil || fields == nil {
 		return nil, protoError("frame body must be one JSON object")

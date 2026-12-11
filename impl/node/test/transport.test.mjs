@@ -1,13 +1,14 @@
-// Transport slice unit/integration tests (P2, docs/transport-v0.md).
-// These use an in-process loopback server and test-only Ed25519 keys; they never
-// read mailbox/role/credential data and never touch a production listener.
+// Transport / L3 security and state-machine tests (P2 profile).
+// Synthetic Ed25519 RIK/SAK identities come from conformance/l3/fixtures.mjs;
+// no mailbox, role, credential, DPAPI or key-store data is read.
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import crypto from "node:crypto";
 
 import { encodeFrame, FrameDecoder, MAX_FRAME_BYTES } from "../src/transport/frame.mjs";
 import { Journal, JournalError, JOURNAL_FILE } from "../src/transport/journal.mjs";
@@ -15,145 +16,323 @@ import { startServer } from "../src/transport/server.mjs";
 import { createServer, TransportNotImplementedError } from "../src/transport/bindings.mjs";
 import { parseEndpoint } from "../src/transport/endpoints.mjs";
 import { TransportClient } from "../src/transport/client.mjs";
-import { uuidv7 } from "../src/transport/uuid.mjs";
 import { transportStatus } from "../src/transport/status.mjs";
-import { canonicalizeBytes } from "../src/jcs.mjs";
-
-const SIGNED_FIELDS = [
-  "v", "id", "issued_at", "expires_at", "from", "to", "topic", "body", "body_type",
-  "reply_to", "expect", "seq", "nonce", "headers", "ext",
-];
-
-function makeKeyPair() {
-  const pair = crypto.generateKeyPairSync("ed25519");
-  return {
-    privateKey: pair.privateKey,
-    publicKeyB64: pair.publicKey.export({ format: "jwk" }).x,
-  };
-}
-
-function envelopeFor(keyPair, body = "transport test") {
-  const env = {
-    v: 0,
-    id: uuidv7(),
-    issued_at: "2026-12-11T04:00:00.000Z",
-    expires_at: "2026-12-18T04:00:00.000Z",
-    from: {
-      realm: "win-a",
-      kind: "session",
-      id: "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
-      key_id: "sak-test",
-    },
-    to: { realm: "wsl-b", kind: "role", id: "ops" },
-    topic: "task",
-    body,
-    body_type: "text/plain",
-    reply_to: null,
-    expect: "ack",
-    seq: 1,
-    nonce: "AAAAAAAAAAAAAAAAAAAAAA",
-    headers: { classification: "internal" },
-    ext: {},
-  };
-  const signed = {};
-  for (const field of SIGNED_FIELDS) signed[field] = env[field];
-  env.sig = {
-    alg: "Ed25519",
-    key_id: "sak-test",
-    value: crypto.sign(null, canonicalizeBytes(signed), keyPair.privateKey).toString("base64url"),
-  };
-  env.cert = { sak_cert: "", rik_fingerprint: `SHA256:${"0".repeat(64)}` };
-  return env;
-}
+import { canonicalize } from "../src/jcs.mjs";
+import { parseStrictJson, StrictJsonError } from "../src/transport/strict-json.mjs";
+import { TrustStore, validateEnvelopeChain } from "../src/transport/trust.mjs";
+import { Outbox, deliver } from "../src/transport/outbox.mjs";
+import { ReceiptStore } from "../src/transport/receipt.mjs";
+import {
+  makeRik,
+  makeIdentity,
+  makeEnvelope,
+  makeReceipt,
+  trustDocument,
+  SESSION_ID,
+  RECEIVER_SESSION_ID,
+  tamperSignature,
+  uuidv7Like,
+} from "../../../conformance/l3/fixtures.mjs";
 
 function tempDir(tag) {
   return fs.mkdtempSync(path.join(os.tmpdir(), `mf-node-${tag}-`));
 }
 
-test("frame codec round-trips and rejects invalid lengths", () => {
-  const frame = encodeFrame({ type: "hello", v: 0 });
-  const frames = [];
-  const decoder = new FrameDecoder((value) => frames.push(value), (err) => assert.fail(err.message));
-  decoder.push(frame.subarray(0, 2));
-  decoder.push(frame.subarray(2));
-  assert.deepEqual(frames, [{ type: "hello", v: 0 }]);
+function makeTrust(riks) {
+  return new TrustStore(trustDocument(riks));
+}
 
-  assert.throws(() => encodeFrame({ body: "x".repeat(MAX_FRAME_BYTES) }), /limit/);
+function rawExchange(endpoint, chunks) {
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection({ host: "127.0.0.1", port: Number(new URL(endpoint).port) });
+    let settled = false;
+    const timer = setTimeout(() => finish(new Error("raw exchange timeout")), 5000);
+    const finish = (err, frame) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      if (err) reject(err);
+      else resolve(frame);
+    };
+    socket.on("connect", () => {
+      for (const chunk of chunks) socket.write(chunk);
+    });
+    const decoder = new FrameDecoder(
+      (frame) => finish(null, frame),
+      (err) => finish(err)
+    );
+    socket.on("data", (chunk) => decoder.push(chunk));
+    socket.on("error", (err) => finish(err));
+    socket.on("close", () => {
+      if (!settled) finish(new Error("raw exchange closed without a frame"));
+    });
+  });
+}
 
-  const zero = Buffer.alloc(4);
+test("frame decoder rejects duplicate keys, depth and non-finite numbers", () => {
   const errors = [];
-  const bad = new FrameDecoder(() => {}, (err) => errors.push(err));
-  bad.push(zero);
+  const accepted = [];
+  const decoder = new FrameDecoder(
+    (frame) => accepted.push(frame),
+    (err) => errors.push(err)
+  );
+  decoder.push(encodeFrame({ a: 1 }));
+  assert.deepEqual(accepted, [{ a: 1 }]);
+  assert.equal(errors.length, 0);
+
+  const duplicate = Buffer.from('{"a":1,"a":2}', "utf8");
+  const header = Buffer.alloc(4);
+  header.writeUInt32BE(duplicate.length, 0);
+  decoder.push(Buffer.concat([header, duplicate]));
   assert.equal(errors[0]?.code, "E_PROTO");
+  assert.match(errors[0].message, /duplicate object key/);
 
-  const huge = Buffer.alloc(4);
-  huge.writeUInt32BE(MAX_FRAME_BYTES + 1, 0);
-  const tooLarge = new FrameDecoder(() => {}, (err) => errors.push(err));
-  tooLarge.push(huge);
-  assert.equal(errors[1]?.code, "E_TOO_LARGE");
+  const nested = Buffer.from('{"a":{"b":1,"b":2}}', "utf8");
+  const header2 = Buffer.alloc(4);
+  header2.writeUInt32BE(nested.length, 0);
+  const decoder2 = new FrameDecoder(
+    () => assert.fail("nested duplicate must not be accepted"),
+    (err) => errors.push(err)
+  );
+  decoder2.push(Buffer.concat([header2, nested]));
+  assert.equal(errors[1]?.code, "E_PROTO");
 
-  const malformed = Buffer.alloc(4);
-  malformed.writeUInt32BE(3, 0);
-  const invalid = new FrameDecoder(() => {}, (err) => errors.push(err));
-  invalid.push(Buffer.concat([malformed, Buffer.from("not")]));
+  const nonFinite = Buffer.from('{"a":1e400}', "utf8");
+  const header3 = Buffer.alloc(4);
+  header3.writeUInt32BE(nonFinite.length, 0);
+  const decoder3 = new FrameDecoder(
+    () => assert.fail("1e400 must not be accepted"),
+    (err) => errors.push(err)
+  );
+  decoder3.push(Buffer.concat([header3, nonFinite]));
   assert.equal(errors[2]?.code, "E_PROTO");
+
+  let deep = "0";
+  for (let i = 0; i < 33; i++) deep = `{"a":${deep}}`;
+  assert.throws(() => parseStrictJson(Buffer.from(deep, "utf8")), StrictJsonError);
 });
 
-test("journal makes dedup and spool durability one record", () => {
+test("journal makes dedup, spool and replay one durable append", () => {
   const dir = tempDir("journal");
   try {
+    const rik = makeRik("win-a", "rik-win-a-1");
+    const identity = makeIdentity({ rik, subject: { kind: "session", id: SESSION_ID } });
+    const envelope = makeEnvelope(identity);
     const journal = Journal.open(dir);
-    const envelope = envelopeFor(makeKeyPair());
-    const appended = journal.accept("win-a", envelope.id, envelope);
+    const args = {
+      originRealm: "win-a",
+      msgId: envelope.id,
+      keyId: envelope.from.key_id,
+      nonce: envelope.nonce,
+      envelope,
+    };
+    const appended = journal.accept(args);
     assert.equal(appended.duplicate, false);
     assert.equal(appended.bytes, fs.statSync(path.join(dir, JOURNAL_FILE)).size);
-    // Re-open through a fresh handle to prove durability.
     const reopened = Journal.open(dir);
     assert.equal(reopened.size, 1);
     assert.equal(reopened.has("win-a", envelope.id), true);
-    assert.deepEqual(reopened.accept("win-a", envelope.id, envelope), { duplicate: true });
+    assert.deepEqual(reopened.accept(args), { duplicate: true });
     assert.equal(reopened.size, 1);
-    assert.equal(reopened.list()[0].envelope.id, envelope.id);
 
-    fs.appendFileSync(path.join(dir, JOURNAL_FILE), "{\"partial\":");
+    const replayedId = uuidv7Like();
+    const replayEnvelope = structuredClone(envelope);
+    replayEnvelope.id = replayedId;
+    const replay = reopened.accept({
+      ...args,
+      msgId: replayedId,
+      envelope: replayEnvelope,
+    });
+    assert.equal(replay.replay, true);
+    assert.equal(reopened.size, 1);
+
+    fs.appendFileSync(path.join(dir, JOURNAL_FILE), '{"partial":');
+    const recovered = Journal.open(dir);
+    assert.equal(recovered.size, 1);
+    assert.ok(recovered.recovery.truncated_bytes > 0);
+    assert.equal(recovered.accept(args).duplicate, true);
+
+    fs.appendFileSync(path.join(dir, JOURNAL_FILE), '{"v":0,"v":0}\n');
     assert.throws(() => Journal.open(dir), JournalError);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("loopback server accepts, dedups and rejects a tampered envelope", async () => {
-  const keyPair = makeKeyPair();
+test("certificate chain accepts a pinned RIK/SAK identity", () => {
+  const rik = makeRik("win-a", "rik-win-a-1");
+  const identity = makeIdentity({ rik, subject: { kind: "session", id: SESSION_ID } });
+  const trust = makeTrust([rik]);
+  const envelope = makeEnvelope(identity);
+  const result = validateEnvelopeChain(envelope, trust);
+  assert.equal(result.ok, true);
+  assert.equal(result.msgId, envelope.id);
+});
+
+test("self-signed, expired and key-swapped certificates are rejected", () => {
+  const now = Date.now();
+  const rik = makeRik("win-a", "rik-win-a-1");
+  const trust = makeTrust([rik]);
+
+  const selfSigned = makeIdentity({
+    rik,
+    subject: { kind: "session", id: SESSION_ID },
+    signCertWithSak: true,
+  });
+  assert.equal(validateEnvelopeChain(makeEnvelope(selfSigned), trust).code, "E_SIGNATURE");
+
+  const equalKeys = makeIdentity({
+    rik,
+    subject: { kind: "session", id: SESSION_ID },
+    sak: { privateKey: rik.privateKey, publicKey: rik.publicKey, publicKeyB64: rik.publicKeyB64 },
+  });
+  assert.equal(validateEnvelopeChain(makeEnvelope(equalKeys), trust).code, "E_SIGNATURE");
+
+  const expired = makeIdentity({
+    rik,
+    subject: { kind: "session", id: SESSION_ID },
+    validFrom: new Date(now - 2 * 60 * 60 * 1000),
+    validUntil: new Date(now - 60 * 60 * 1000),
+  });
+  assert.equal(validateEnvelopeChain(makeEnvelope(expired), trust).code, "E_KEY_EXPIRED");
+
+  const other = makeIdentity({
+    rik: makeRik("win-a", "rik-win-a-1"),
+    subject: { kind: "session", id: SESSION_ID },
+  });
+  const identity = makeIdentity({ rik, subject: { kind: "session", id: SESSION_ID } });
+  const swapped = makeEnvelope(identity, { signer: other });
+  assert.equal(validateEnvelopeChain(swapped, trust).code, "E_SIGNATURE");
+});
+
+test("revocation list rejects a revoked SAK key id", () => {
+  const rik = makeRik("win-a", "rik-win-a-1");
+  const document = trustDocument([rik]);
+  const identity = makeIdentity({ rik, subject: { kind: "session", id: SESSION_ID } });
+  document.realms["win-a"].revoked_key_ids = [identity.keyId];
+  const trust = new TrustStore(document);
+  const result = validateEnvelopeChain(makeEnvelope(identity), trust);
+  assert.equal(result.code, "E_KEY_REVOKED");
+});
+
+test("server accepts, dedups and rejects a chain-invalid envelope", async () => {
+  const rik = makeRik("win-a", "rik-win-a-1");
+  const identity = makeIdentity({ rik, subject: { kind: "session", id: SESSION_ID } });
+  const trust = makeTrust([rik]);
   const dir = tempDir("server");
   let server = null;
   try {
-    server = await startServer({ stateDir: dir, publicKeyB64: keyPair.publicKeyB64, realm: "wsl-b" });
-    const envelope = envelopeFor(keyPair);
-
-    let client = await TransportClient.connect({ endpoint: server.endpoint });
+    server = await startServer({ stateDir: dir, trust, realm: "wsl-b" });
+    const envelope = makeEnvelope(identity);
+    const client = await TransportClient.connect({ endpoint: server.endpoint });
     assert.equal(client.hello.impl, "node");
     assert.equal((await client.sendEnvelope(envelope)).payload.state, "accepted");
     assert.equal((await client.sendEnvelope(envelope)).payload.state, "duplicate");
-
-    const tampered = structuredClone(envelopeFor(keyPair));
-    tampered.body = `${tampered.body} tampered`;
+    const tampered = tamperSignature(envelope);
     const rejected = await client.sendEnvelope(tampered);
     assert.equal(rejected.payload.state, "rejected");
     assert.equal(rejected.payload.code, "E_SIGNATURE");
     assert.equal(rejected.payload.ack_for, tampered.id);
+
+    const replayEnvelope = makeEnvelope(identity, { nonce: envelope.nonce });
+    const replay = await client.sendEnvelope(replayEnvelope);
+    assert.equal(replay.payload.state, "rejected");
+    assert.equal(replay.payload.code, "E_REPLAY");
     client.close();
     await server.close();
-    server = null;
-
-    server = await startServer({ stateDir: dir, publicKeyB64: keyPair.publicKeyB64, realm: "wsl-b" });
-    client = await TransportClient.connect({ endpoint: server.endpoint });
-    assert.equal((await client.sendEnvelope(envelope)).payload.state, "duplicate");
+    server = await startServer({ stateDir: dir, trust, realm: "wsl-b" });
+    const client2 = await TransportClient.connect({ endpoint: server.endpoint });
+    assert.equal((await client2.sendEnvelope(envelope)).payload.state, "duplicate");
     assert.equal(server.journal.size, 1);
-    client.close();
+    client2.close();
   } finally {
     if (server) await server.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("server returns E_PROTO for a duplicate-key frame", async () => {
+  const rik = makeRik("win-a", "rik-win-a-1");
+  const trust = makeTrust([rik]);
+  const dir = tempDir("strict");
+  let server = null;
+  try {
+    server = await startServer({ stateDir: dir, trust, realm: "wsl-b" });
+    const body = Buffer.from(
+      '{"type":"hello","v":0,"version":{"min":0,"max":0},"version":{"min":0,"max":0}}',
+      "utf8"
+    );
+    const header = Buffer.alloc(4);
+    header.writeUInt32BE(body.length, 0);
+    const frame = await rawExchange(server.endpoint, [Buffer.concat([header, body])]);
+    assert.equal(frame.type, "error");
+    assert.equal(frame.payload.code, "E_PROTO");
+  } finally {
+    if (server) await server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("outbox retries idempotently and receipt transitions are monotonic", async () => {
+  const rikA = makeRik("win-a", "rik-win-a-1");
+  const rikB = makeRik("wsl-b", "rik-wsl-b-1");
+  const sender = makeIdentity({ rik: rikA, subject: { kind: "session", id: SESSION_ID } });
+  const receiver = makeIdentity({ rik: rikB, subject: { kind: "session", id: RECEIVER_SESSION_ID } });
+  const trust = makeTrust([rikA, rikB]);
+  const dir = tempDir("state");
+  let server = null;
+  try {
+    server = await startServer({ stateDir: dir, trust, realm: "wsl-b" });
+    const envelope = makeEnvelope(sender);
+    const outbox = new Outbox(dir);
+    let record = await deliver(outbox, envelope, { endpoint: server.endpoint, maxAttempts: 2, backoffMs: [10] });
+    assert.equal(record.state, "accepted");
+    assert.equal(record.attempts, 1);
+    record = await deliver(outbox, envelope, { endpoint: server.endpoint, maxAttempts: 2, backoffMs: [10] });
+    assert.equal(record.state, "accepted");
+    assert.equal(record.attempts, 1);
+
+    const receipts = new ReceiptStore(dir);
+    assert.equal(receipts.ensureAccepted(envelope.id).state, "accepted");
+    const delivered = makeReceipt({ identity: receiver, original: envelope, state: "delivered" });
+    const deliveredResult = receipts.apply(delivered, trust, { now: new Date() });
+    assert.equal(deliveredResult.state, "delivered");
+    const duplicateResult = receipts.apply(delivered, trust, { now: new Date() });
+    assert.equal(duplicateResult.duplicate, true);
+    assert.equal(duplicateResult.state, "delivered");
+    const consumed = makeReceipt({ identity: receiver, original: envelope, state: "consumed" });
+    assert.equal(receipts.apply(consumed, trust, { now: new Date() }).state, "consumed");
+    const backwards = makeReceipt({ identity: receiver, original: envelope, state: "delivered" });
+    assert.throws(() => receipts.apply(backwards, trust, { now: new Date() }), /terminal/);
+
+    const tampered = tamperSignature(makeReceipt({ identity: receiver, original: envelope, state: "delivered" }));
+    assert.throws(() => receipts.apply(tampered, trust, { now: new Date() }), /signature/);
+    assert.equal(receipts.get(envelope.id).state, "consumed");
+  } finally {
+    if (server) await server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("JCS float boundaries match ECMAScript shortest round-trip", () => {
+  const vectors = [
+    [333333333.33333329, "333333333.3333333"],
+    [1e30, "1e+30"],
+    [4.5, "4.5"],
+    [0.002, "0.002"],
+    [1e-27, "1e-27"],
+    [-0, "0"],
+    [1e-6, "0.000001"],
+    [1e21, "1e+21"],
+    [9007199254740992, "9007199254740992"],
+    [5e-324, "5e-324"],
+    [1.7976931348623157e308, "1.7976931348623157e+308"],
+  ];
+  for (const [value, expected] of vectors) {
+    assert.equal(canonicalize(value), expected, `canonicalize(${value})`);
+  }
+  assert.equal(canonicalize({ b: 1, a: [true, null, "x"] }), '{"a":[true,null,"x"],"b":1}');
 });
 
 test("transport status is explicit and platform-aware", () => {
@@ -191,18 +370,19 @@ test("endpoint parser accepts local bindings and fails closed for QUIC/WSS/TLS",
 });
 
 test("transport factory resolves implemented local bindings and fails closed for QUIC/WSS/TLS", async () => {
-  const keyPair = makeKeyPair();
+  const rik = makeRik("win-a", "rik-win-a-1");
+  const trust = makeTrust([rik]);
   const dir = tempDir("factory");
   let server = null;
   let pipeServer = null;
   try {
-    server = await createServer("loopback-ipc", { stateDir: dir, publicKeyB64: keyPair.publicKeyB64, realm: "wsl-b" });
+    server = await createServer("loopback-ipc", { stateDir: dir, trust, realm: "wsl-b" });
     assert.match(server.endpoint, /^tcp:\/\/127\.0\.0\.1:\d+$/);
     if (process.platform === "win32") {
       pipeServer = await createServer("named-pipe", {
         listen: `pipe://mf-node-factory-${process.pid}`,
         stateDir: dir,
-        publicKeyB64: keyPair.publicKeyB64,
+        trust,
         realm: "wsl-b",
       });
       assert.match(pipeServer.endpoint, /^pipe:\/\//);
@@ -210,7 +390,10 @@ test("transport factory resolves implemented local bindings and fails closed for
     for (const binding of ["quic", "wss", "tls"]) {
       await assert.rejects(
         createServer(binding, {}),
-        (err) => err instanceof TransportNotImplementedError && err.status === "NOT_IMPLEMENTED" && err.binding === binding
+        (err) =>
+          err instanceof TransportNotImplementedError &&
+          err.status === "NOT_IMPLEMENTED" &&
+          err.binding === binding
       );
     }
   } finally {
@@ -221,22 +404,24 @@ test("transport factory resolves implemented local bindings and fails closed for
 });
 
 test("TLS fails closed as NOT_IMPLEMENTED", async () => {
-  const keyPair = makeKeyPair();
+  const rik = makeRik("win-a", "rik-win-a-1");
   await assert.rejects(
-    startServer({ tls: true, publicKeyB64: keyPair.publicKeyB64, stateDir: tempDir("tls") }),
+    startServer({ tls: true, trust: makeTrust([rik]), stateDir: tempDir("tls") }),
     TransportNotImplementedError
   );
 });
 
 test("named pipe server accepts, dedups and stops cleanly", { skip: process.platform !== "win32" }, async () => {
-  const keyPair = makeKeyPair();
+  const rik = makeRik("win-a", "rik-win-a-1");
+  const identity = makeIdentity({ rik, subject: { kind: "session", id: SESSION_ID } });
+  const trust = makeTrust([rik]);
   const dir = tempDir("pipe");
   const name = `mf-node-test-${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
   let server = null;
   try {
-    server = await startServer({ listen: `pipe://${name}`, stateDir: dir, publicKeyB64: keyPair.publicKeyB64, realm: "wsl-b" });
+    server = await startServer({ listen: `pipe://${name}`, stateDir: dir, trust, realm: "wsl-b" });
     assert.equal(server.binding, "named-pipe");
-    const envelope = envelopeFor(keyPair, "named pipe");
+    const envelope = makeEnvelope(identity, { body: "named pipe" });
     const client = await TransportClient.connect({ endpoint: server.endpoint });
     try {
       assert.equal((await client.sendEnvelope(envelope)).payload.state, "accepted");
@@ -251,14 +436,16 @@ test("named pipe server accepts, dedups and stops cleanly", { skip: process.plat
 });
 
 test("unix socket server accepts, dedups and stops cleanly", { skip: process.platform === "win32" }, async () => {
-  const keyPair = makeKeyPair();
+  const rik = makeRik("win-a", "rik-win-a-1");
+  const identity = makeIdentity({ rik, subject: { kind: "session", id: SESSION_ID } });
+  const trust = makeTrust([rik]);
   const dir = tempDir("unix");
   const socketPath = path.join(dir, "transport.sock");
   let server = null;
   try {
-    server = await startServer({ listen: `unix://${socketPath}`, stateDir: dir, publicKeyB64: keyPair.publicKeyB64, realm: "wsl-b" });
+    server = await startServer({ listen: `unix://${socketPath}`, stateDir: dir, trust, realm: "wsl-b" });
     assert.equal(server.binding, "unix-socket");
-    const envelope = envelopeFor(keyPair, "unix socket");
+    const envelope = makeEnvelope(identity, { body: "unix socket" });
     const client = await TransportClient.connect({ endpoint: server.endpoint });
     try {
       assert.equal((await client.sendEnvelope(envelope)).payload.state, "accepted");

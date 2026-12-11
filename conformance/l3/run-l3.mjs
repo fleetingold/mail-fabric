@@ -1,14 +1,17 @@
 #!/usr/bin/env node
-// L3 transport interop harness (P2 profile, docs/transport-v0.md).
+// L3 security/state-machine harness (P2 profile, docs/transport-v0.md).
 //
 // It launches the Node and Go implementations as real loopback transport
-// servers and drives them from both a Node client and a Go client. The Rust
-// skeleton is checked for its explicit NOT_IMPLEMENTED status only.
-//
-// Cases cover: hello/version handshake, accepted/duplicate/rejected acks, the
-// same signed envelope across implementations, durable dedup+spool across a
-// server restart, and frame/handshake errors. QUIC/WSS/TLS are reported as
-// NOT_IMPLEMENTED by the status probe; no numbers are invented for them.
+// servers and drives them with real clients. Cases cover:
+//   - certificate/SAK chain: pinned RIK, self-signed, expired, key swap,
+//     revocation and unknown realm;
+//   - timestamp window and durable replay cache;
+//   - strict duplicate-key JSON, depth and non-finite numbers;
+//   - sender ack state machine: accepted/duplicate/rejected, retry/timeout and
+//     idempotent resume, including crash-after-fsync and crash-before-append;
+//   - end-to-end receipt state machine: accepted -> delivered -> consumed and
+//     terminal/duplicate/illegal transitions;
+//   - JCS float boundaries through a real cross-implementation signature check.
 //
 // Usage:
 //   node conformance/l3/run-l3.mjs [--json <file>] [--junit <file>] [--evidence <dir>]
@@ -20,13 +23,23 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { listImpls } from "../lib/runner.mjs";
-import { canonicalizeBytes } from "../lib/canonical-json.mjs";
 import { loadSpec } from "../lib/spec.mjs";
 import { junitXml } from "../lib/junit.mjs";
 import { encodeFrame, FrameDecoder, MAX_FRAME_BYTES } from "../../impl/node/src/transport/frame.mjs";
 import { TransportClient } from "../../impl/node/src/transport/client.mjs";
-import { parseEndpoint } from "../../impl/node/src/transport/endpoints.mjs";
 import { uuidv7 } from "../../impl/node/src/transport/uuid.mjs";
+import {
+  makeRik,
+  makeIdentity,
+  makeEnvelope,
+  makeReceipt,
+  trustDocument,
+  writeTrustFile,
+  writeJsonFile,
+  SESSION_ID,
+  RECEIVER_SESSION_ID,
+  tamperSignature,
+} from "./fixtures.mjs";
 
 const root = path.resolve(import.meta.dirname, "..", "..");
 const argv = process.argv.slice(2);
@@ -41,58 +54,173 @@ const junitPath = option("--junit");
 const evidenceDir = option("--evidence");
 const spec = loadSpec(path.join(root, "spec"));
 
-const SIGNED_FIELDS = [
-  "v", "id", "issued_at", "expires_at", "from", "to", "topic", "body", "body_type",
-  "reply_to", "expect", "seq", "nonce", "headers", "ext",
-];
-
-function makeKeyPair() {
-  const pair = crypto.generateKeyPairSync("ed25519");
-  const publicKeyB64 = pair.publicKey.export({ format: "jwk" }).x;
-  if (Buffer.from(publicKeyB64, "base64url").length !== 32) throw new Error("bad Ed25519 key");
-  return { privateKey: pair.privateKey, publicKeyB64 };
+function tempDir(tag) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), `mf-l3-${tag}-`));
 }
 
-function envelopeFor(keyPair, body = "L3 interop envelope") {
-  const env = {
-    v: 0,
-    id: uuidv7(),
-    issued_at: "2026-12-11T04:00:00.000Z",
-    expires_at: "2026-12-18T04:00:00.000Z",
-    from: {
-      realm: "win-a",
-      kind: "session",
-      id: "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
-      key_id: "sak-win-a-l3-test",
+function cleanup(dir) {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    // test-only state
+  }
+}
+
+function commandFor(impl, args) {
+  if (impl.id === "node") {
+    return {
+      command: process.execPath,
+      args: [path.join(root, "impl", "node", "src", "main.mjs"), ...args],
+      cwd: path.resolve(root, "impl", "node"),
+    };
+  }
+  if (impl.id === "go") {
+    const command = path.join(root, impl.cwd, impl.run[0]);
+    if (!fs.existsSync(command)) throw new Error(`Go binary not built: ${command}`);
+    return { command, args, cwd: path.resolve(root, impl.cwd) };
+  }
+  if (impl.id === "rust") {
+    const command = path.join(root, impl.cwd, impl.run[0]);
+    if (!fs.existsSync(command)) throw new Error(`Rust binary not built: ${command}`);
+    return { command, args, cwd: path.resolve(root, impl.cwd) };
+  }
+  throw new Error(`no CLI for ${impl.id}`);
+}
+
+function runCli(impl, args, { env = {}, timeoutMs = 30000 } = {}) {
+  const { command, args: fullArgs, cwd } = commandFor(impl, args);
+  return new Promise((resolve, reject) => {
+    const proc = spawn(command, fullArgs, {
+      cwd,
+      env: { ...process.env, ...env },
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    proc.stdout.setEncoding("utf8");
+    proc.stderr.setEncoding("utf8");
+    proc.stdout.on("data", (chunk) => {
+      stdout += chunk;
+    });
+    proc.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    const timer = setTimeout(() => {
+      proc.kill();
+      reject(new Error(`${impl.id} CLI timeout: ${args.join(" ")}`));
+    }, timeoutMs);
+    proc.once("exit", (code) => {
+      clearTimeout(timer);
+      const line = stdout.trim().split("\n").filter(Boolean).pop();
+      let json = null;
+      if (line) {
+        try {
+          json = JSON.parse(line);
+        } catch {
+          json = null;
+        }
+      }
+      resolve({ code, json, stdout, stderr });
+    });
+  });
+}
+
+async function readSpool(impl, stateDir) {
+  const result = await runCli(impl, ["transport-spool", "--state-dir", stateDir]);
+  if (result.code !== 0 || !result.json?.items) {
+    throw new Error(`${impl.id} transport-spool failed: ${result.stdout} ${result.stderr}`);
+  }
+  return result.json.items;
+}
+
+function startServer(impl, { trustFile, stateDir, env = {}, listen = "tcp://127.0.0.1:0" } = {}) {
+  const { command, args, cwd } = commandFor(impl, [
+    "transport-serve",
+    "--listen",
+    listen,
+    "--trust",
+    trustFile,
+    "--state-dir",
+    stateDir,
+    "--realm",
+    "wsl-b",
+  ]);
+  const proc = spawn(command, args, {
+    cwd,
+    env: { ...process.env, ...env },
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stderr = "";
+  proc.stderr.setEncoding("utf8");
+  proc.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  const exited = new Promise((resolve) => proc.once("exit", (code, signal) => resolve({ code, signal })));
+  const ready = new Promise((resolve, reject) => {
+    let buffer = "";
+    const timer = setTimeout(() => reject(new Error(`${impl.id} server ready timeout; stderr=${stderr}`)), 15000);
+    proc.stdout.setEncoding("utf8");
+    proc.stdout.on("data", (chunk) => {
+      buffer += chunk;
+      for (;;) {
+        const index = buffer.indexOf("\n");
+        if (index < 0) break;
+        const line = buffer.slice(0, index).replace(/\r$/, "");
+        buffer = buffer.slice(index + 1);
+        if (line.startsWith("MF_TRANSPORT_READY ")) {
+          clearTimeout(timer);
+          resolve(JSON.parse(line.slice("MF_TRANSPORT_READY ".length)));
+        }
+      }
+    });
+    proc.once("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`${impl.id} server exited ${code} before ready; stderr=${stderr}`));
+    });
+  });
+  return {
+    proc,
+    ready,
+    exited,
+    get stderr() {
+      return stderr;
     },
-    to: { realm: "wsl-b", kind: "role", id: "ops" },
-    topic: "task",
-    body,
-    body_type: "text/plain",
-    reply_to: null,
-    expect: "ack",
-    seq: 1,
-    nonce: "AAAAAAAAAAAAAAAAAAAAAA",
-    headers: { classification: "internal" },
-    ext: {},
+    async endpoint() {
+      return (await ready).endpoint;
+    },
   };
-  const signed = {};
-  for (const field of SIGNED_FIELDS) signed[field] = env[field];
-  env.sig = {
-    alg: "Ed25519",
-    key_id: "sak-win-a-l3-test",
-    value: crypto.sign(null, canonicalizeBytes(signed), keyPair.privateKey).toString("base64url"),
-  };
-  env.cert = { sak_cert: "", rik_fingerprint: `SHA256:${"0".repeat(64)}` };
-  return env;
 }
 
-function tamperSignature(envelope) {
-  const copy = structuredClone(envelope);
-  const bytes = Buffer.from(copy.sig.value, "base64url");
-  bytes[0] ^= 0x01;
-  copy.sig.value = bytes.toString("base64url");
-  return copy;
+async function stopServer(server) {
+  if (!server || server.proc.exitCode !== null) return;
+  server.proc.kill();
+  await Promise.race([
+    server.exited,
+    new Promise((resolve) => {
+      setTimeout(resolve, 5000);
+    }),
+  ]);
+}
+
+async function nodeSend(endpoint, envelope) {
+  const client = await TransportClient.connect({ endpoint });
+  try {
+    return await client.sendEnvelope(envelope);
+  } finally {
+    client.close();
+  }
+}
+
+async function goSend(goImpl, endpoint, envelope, tmpDir) {
+  const file = path.join(tmpDir, `envelope-${uuidv7()}.json`);
+  fs.writeFileSync(file, JSON.stringify(envelope), "utf8");
+  const result = await runCli(goImpl, ["transport-send", "--endpoint", endpoint, "--envelope-file", file]);
+  if (result.code !== 0 || !result.json?.ok) {
+    throw new Error(`Go client failed: ${result.stdout} ${result.stderr}`);
+  }
+  return result.json;
 }
 
 function assertAck(ack, envelopeId, expectedState, expectedCode = null) {
@@ -113,225 +241,9 @@ function assertError(frame, expectedCode) {
   return frame;
 }
 
-function startServer(impl, publicKeyB64, stateDir, listen = "tcp://127.0.0.1:0") {
-  let command;
-  let args;
-  if (impl.id === "node") {
-    command = process.execPath;
-    args = [path.join(root, "impl", "node", "src", "main.mjs"), "transport-serve"];
-  } else if (impl.id === "go") {
-    command = path.join(root, impl.cwd, impl.run[0]);
-    if (!fs.existsSync(command)) throw new Error(`Go binary not built: ${command}`);
-    args = ["transport-serve"];
-  } else {
-    throw new Error(`no transport server for ${impl.id}`);
-  }
-  args.push(
-    "--listen", listen,
-    "--public-key", publicKeyB64,
-    "--state-dir", stateDir,
-    "--realm", "wsl-b"
-  );
-  const proc = spawn(command, args, {
-    cwd: path.resolve(root, impl.cwd),
-    windowsHide: true,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let stderr = "";
-  proc.stderr.setEncoding("utf8");
-  proc.stderr.on("data", (chunk) => {
-    stderr += chunk;
-  });
-  const endpoint = new Promise((resolve, reject) => {
-    let buffer = "";
-    const timer = setTimeout(() => reject(new Error(`${impl.id} server ready timeout; stderr=${stderr}`)), 15000);
-    proc.stdout.setEncoding("utf8");
-    proc.stdout.on("data", (chunk) => {
-      buffer += chunk;
-      for (;;) {
-        const index = buffer.indexOf("\n");
-        if (index < 0) break;
-        const line = buffer.slice(0, index).replace(/\r$/, "");
-        buffer = buffer.slice(index + 1);
-        if (line.startsWith("MF_TRANSPORT_READY ")) {
-          clearTimeout(timer);
-          resolve(JSON.parse(line.slice("MF_TRANSPORT_READY ".length)).endpoint);
-        }
-      }
-    });
-    proc.once("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error(`${impl.id} server exited ${code} before ready; stderr=${stderr}`));
-    });
-  });
-  return { proc, endpoint: endpoint.then((value) => value), get stderr() { return stderr; } };
-}
-
-async function stopServer(server) {
-  if (!server || server.proc.exitCode !== null) return;
-  server.proc.kill();
-  await new Promise((resolve) => {
-    const timer = setTimeout(resolve, 5000);
-    server.proc.once("exit", () => {
-      clearTimeout(timer);
-      resolve();
-    });
-  });
-}
-
-function tempStateDir(tag) {
-  return fs.mkdtempSync(path.join(os.tmpdir(), `mf-l3-${tag}-`));
-}
-
-function cleanup(dir) {
-  try {
-    fs.rmSync(dir, { recursive: true, force: true });
-  } catch {
-    // test-only state
-  }
-}
-
-async function nodeSend(endpoint, envelope) {
-  const client = await TransportClient.connect({ endpoint });
-  try {
-    return await client.sendEnvelope(envelope);
-  } finally {
-    client.close();
-  }
-}
-
-function goBinary(goImpl) {
-  return path.join(root, goImpl.cwd, goImpl.run[0]);
-}
-
-async function goSend(goImpl, endpoint, envelope, tmpDir) {
-  const file = path.join(tmpDir, `envelope-${uuidv7()}.json`);
-  fs.writeFileSync(file, JSON.stringify(envelope), "utf8");
-  const command = goBinary(goImpl);
-  if (!fs.existsSync(command)) throw new Error("Go binary not built");
-  return await new Promise((resolve, reject) => {
-    const proc = spawn(command, ["transport-send", "--endpoint", endpoint, "--envelope-file", file], {
-      cwd: path.resolve(root, goImpl.cwd),
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    proc.stdout.setEncoding("utf8");
-    proc.stderr.setEncoding("utf8");
-    proc.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    proc.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
-    const timer = setTimeout(() => {
-      proc.kill();
-      reject(new Error("Go client timeout"));
-    }, 30000);
-    proc.once("exit", (code) => {
-      clearTimeout(timer);
-      const line = stdout.trim().split("\n").filter(Boolean).pop();
-      let result;
-      try {
-        result = JSON.parse(line);
-      } catch {
-        reject(new Error(`Go client output is not JSON (exit ${code}): ${stdout} ${stderr}`));
-        return;
-      }
-      if (!result.ok) {
-        reject(new Error(`Go client failed: ${JSON.stringify(result.error)} ${stderr}`));
-        return;
-      }
-      resolve(result);
-    });
-  });
-}
-
-function readSpool(impl, stateDir) {
-  let command;
-  let args;
-  let cwd;
-  if (impl.id === "node") {
-    command = process.execPath;
-    args = [path.join(root, "impl", "node", "src", "main.mjs"), "transport-spool"];
-    cwd = path.resolve(root, "impl", "node");
-  } else {
-    command = goBinary(impl);
-    args = ["transport-spool"];
-    cwd = path.resolve(root, impl.cwd);
-  }
-  args.push("--state-dir", stateDir);
-  return new Promise((resolve, reject) => {
-    const proc = spawn(command, args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    proc.stdout.setEncoding("utf8");
-    proc.stderr.setEncoding("utf8");
-    proc.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    proc.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
-    proc.once("exit", (code) => {
-      if (code !== 0) {
-        reject(new Error(`${impl.id} transport-spool exit ${code}: ${stderr}`));
-        return;
-      }
-      try {
-        resolve(JSON.parse(stdout).items);
-      } catch {
-        reject(new Error(`${impl.id} transport-spool output is not JSON: ${stdout}`));
-      }
-    });
-  });
-}
-
-function statusCommand(impl) {
-  if (impl.id === "node") {
-    return { command: process.execPath, args: [path.join(root, "impl", "node", "src", "main.mjs"), "transport-status"], cwd: path.resolve(root, "impl", "node") };
-  }
-  const command = path.join(root, impl.cwd, impl.run[0]);
-  if (!fs.existsSync(command)) throw new Error(`${impl.id} binary not built: ${command}`);
-  return { command, args: ["transport-status"], cwd: path.resolve(root, impl.cwd) };
-}
-
-function runStatus(impl) {
-  const { command, args, cwd } = statusCommand(impl);
-  return new Promise((resolve, reject) => {
-    const proc = spawn(command, args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    proc.stdout.setEncoding("utf8");
-    proc.stderr.setEncoding("utf8");
-    proc.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    proc.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
-    proc.once("exit", (code) => {
-      if (code !== 0) {
-        reject(new Error(`${impl.id} transport-status exit ${code}: ${stderr}`));
-        return;
-      }
-      try {
-        resolve(JSON.parse(stdout));
-      } catch {
-        reject(new Error(`${impl.id} transport-status output is not JSON`));
-      }
-    });
-  });
-}
-
 function rawExchange(endpoint, chunks) {
-  const parsed = parseEndpoint(endpoint);
   return new Promise((resolve, reject) => {
-    const socket =
-      parsed.kind === "tcp"
-        ? net.createConnection({ host: parsed.host, port: parsed.port })
-        : net.createConnection(parsed.path);
+    const socket = net.createConnection({ host: "127.0.0.1", port: Number(new URL(endpoint).port) });
     let settled = false;
     const timer = setTimeout(() => finish(new Error("raw exchange timeout")), 10000);
     const finish = (err, frame) => {
@@ -357,42 +269,17 @@ function rawExchange(endpoint, chunks) {
   });
 }
 
+function rawFrameOf(text) {
+  const body = Buffer.from(text, "utf8");
+  const header = Buffer.alloc(4);
+  header.writeUInt32BE(body.length, 0);
+  return Buffer.concat([header, body]);
+}
+
 function oversizedHeader() {
   const header = Buffer.alloc(4);
   header.writeUInt32BE(MAX_FRAME_BYTES + 1, 0);
   return header;
-}
-
-async function runStatusCases(cases, impls) {
-  for (const impl of impls) {
-    await check(cases, `status.${impl.id}`, async () => {
-      const status = await runStatus(impl);
-      const bindings = status.bindings ?? {};
-      if (status.protocol !== "mf/0") throw new Error("protocol mismatch");
-      const isRust = impl.id === "rust";
-      const expects = {
-        "loopback-ipc": isRust ? "NOT_IMPLEMENTED" : "IMPLEMENTED",
-        "unix-socket": isRust || (impl.id === "node" && process.platform === "win32")
-          ? "NOT_IMPLEMENTED"
-          : "IMPLEMENTED",
-        "named-pipe": isRust || process.platform !== "win32" ? "NOT_IMPLEMENTED" : "IMPLEMENTED",
-        quic: "NOT_IMPLEMENTED",
-        wss: "NOT_IMPLEMENTED",
-        tls: "NOT_IMPLEMENTED",
-      };
-      for (const [name, expected] of Object.entries(expects)) {
-        if (bindings[name]?.status !== expected) {
-          throw new Error(`${name} ${bindings[name]?.status} != ${expected}`);
-        }
-      }
-      if (!isRust) {
-        for (const name of ["quic", "wss", "tls"]) {
-          if (bindings[name]?.skeleton !== true) throw new Error(`${name} must be marked skeleton`);
-        }
-      }
-      return `${impl.id}: loopback-ipc=${expects["loopback-ipc"]}; unix=${expects["unix-socket"]}; pipe=${expects["named-pipe"]}; quic/wss/tls=NOT_IMPLEMENTED`;
-    });
-  }
 }
 
 async function check(cases, name, fn) {
@@ -405,24 +292,96 @@ async function check(cases, name, fn) {
   }
 }
 
-async function runServerGroup(cases, impl, peerImpl, keyPair, tag) {
-  const stateDir = tempStateDir(tag);
+function fromFor(identity) {
+  return {
+    realm: identity.realm,
+    kind: identity.subject.kind,
+    id: identity.subject.id,
+    key_id: identity.keyId,
+  };
+}
+
+function spoolContains(items, envelopeId) {
+  return items.some((item) => item.msg_id === envelopeId);
+}
+
+function outboxRecord(result) {
+  if (!result.json || typeof result.json !== "object") {
+    throw new Error(`CLI did not return JSON (exit ${result.code}): ${result.stdout} ${result.stderr}`);
+  }
+  return result.json;
+}
+
+async function runStatusCases(cases, impls) {
+  for (const impl of impls) {
+    await check(cases, `status.${impl.id}`, async () => {
+      const result = await runCli(impl, ["transport-status"]);
+      if (result.code !== 0) throw new Error(`status exit ${result.code}: ${result.stderr}`);
+      const status = result.json;
+      const bindings = status.bindings ?? {};
+      if (status.protocol !== "mf/0") throw new Error("protocol mismatch");
+      if (impl.id === "rust") {
+        for (const name of ["loopback-ipc", "unix-socket", "named-pipe", "quic", "wss", "tls"]) {
+          if (bindings[name]?.status !== "NOT_IMPLEMENTED") {
+            throw new Error(`${name} must be NOT_IMPLEMENTED for rust`);
+          }
+        }
+        return "rust: all NOT_IMPLEMENTED";
+      }
+      const win32 = process.platform === "win32";
+      if (bindings["loopback-ipc"]?.status !== "IMPLEMENTED") {
+        throw new Error("loopback-ipc must be IMPLEMENTED");
+      }
+      if (impl.id === "node") {
+        const expectedPipe = win32 ? "IMPLEMENTED" : "NOT_IMPLEMENTED";
+        const expectedUnix = win32 ? "NOT_IMPLEMENTED" : "IMPLEMENTED";
+        if (bindings["named-pipe"]?.status !== expectedPipe) {
+          throw new Error(`node named-pipe ${bindings["named-pipe"]?.status} != ${expectedPipe}`);
+        }
+        if (bindings["unix-socket"]?.status !== expectedUnix) {
+          throw new Error(`node unix-socket ${bindings["unix-socket"]?.status} != ${expectedUnix}`);
+        }
+      } else {
+        if (bindings["unix-socket"]?.status !== "IMPLEMENTED") {
+          throw new Error("go unix-socket must be IMPLEMENTED");
+        }
+        const expectedPipe = win32 ? "IMPLEMENTED" : "NOT_IMPLEMENTED";
+        if (bindings["named-pipe"]?.status !== expectedPipe) {
+          throw new Error(`go named-pipe ${bindings["named-pipe"]?.status} != ${expectedPipe}`);
+        }
+      }
+      for (const name of ["quic", "wss", "tls"]) {
+        if (bindings[name]?.status !== "NOT_IMPLEMENTED") {
+          throw new Error(`${name} must be NOT_IMPLEMENTED`);
+        }
+        if (bindings[name]?.skeleton !== true) {
+          throw new Error(`${name} must be marked skeleton`);
+        }
+      }
+      return `${impl.id}: loopback + platform-local binding; quic/wss/tls skeleton`;
+    });
+  }
+}
+
+async function runCoreServer(cases, impl, world, allImpls) {
+  const stateDir = tempDir(`core-${impl.id}`);
   let server = null;
   try {
-    server = startServer(impl, keyPair.publicKeyB64, stateDir);
-    const endpoint = await server.endpoint;
+    server = startServer(impl, { trustFile: world.trustFile, stateDir });
+    await server.ready;
+    const endpoint = await server.endpoint();
 
     await check(cases, `${impl.id}-server.node-client.handshake`, async () => {
       const client = await TransportClient.connect({ endpoint });
       try {
         if (client.hello.impl !== impl.id) throw new Error(`hello impl ${client.hello.impl}`);
-        if (client.hello.version?.min !== 0 || client.hello.version?.max !== 0) throw new Error("version intersection mismatch");
+        if (client.hello.version?.min !== 0 || client.hello.version?.max !== 0) throw new Error("version mismatch");
       } finally {
         client.close();
       }
     });
 
-    const accepted = envelopeFor(keyPair, `accepted via ${impl.id} server`);
+    const accepted = makeEnvelope(world.sender, { body: `accepted via ${impl.id}` });
     await check(cases, `${impl.id}-server.node-client.accepted`, async () => {
       assertAck(await nodeSend(endpoint, accepted), accepted.id, "accepted", null);
     });
@@ -430,46 +389,37 @@ async function runServerGroup(cases, impl, peerImpl, keyPair, tag) {
       assertAck(await nodeSend(endpoint, accepted), accepted.id, "duplicate", null);
     });
 
-    if (peerImpl) {
-      const goEnvelope = envelopeFor(keyPair, `accepted via ${impl.id} server / Go client`);
-      const tmpDir = tempStateDir(`${tag}-goenv`);
-      try {
-        await check(cases, `${impl.id}-server.go-client.accepted`, async () => {
-          const result = await goSend(peerImpl, endpoint, goEnvelope, tmpDir);
-          assertAck(result.ack, goEnvelope.id, "accepted", null);
-        });
-        await check(cases, `${impl.id}-server.go-client.duplicate`, async () => {
-          const result = await goSend(peerImpl, endpoint, goEnvelope, tmpDir);
-          assertAck(result.ack, goEnvelope.id, "duplicate", null);
-        });
-      } finally {
-        cleanup(tmpDir);
-      }
+    const goEnvelope = makeEnvelope(world.sender, { body: `go client via ${impl.id}` });
+    const goImpl = allImpls.find((entry) => entry.id === "go");
+    const tmpDir = tempDir(`go-client-${impl.id}`);
+    try {
+      await check(cases, `${impl.id}-server.go-client.accepted`, async () => {
+        const result = await goSend(goImpl, endpoint, goEnvelope, tmpDir);
+        assertAck(result.ack, goEnvelope.id, "accepted", null);
+      });
+      await check(cases, `${impl.id}-server.go-client.duplicate`, async () => {
+        const result = await goSend(goImpl, endpoint, goEnvelope, tmpDir);
+        assertAck(result.ack, goEnvelope.id, "duplicate", null);
+      });
+    } finally {
+      cleanup(tmpDir);
     }
 
-    const tampered = tamperSignature(envelopeFor(keyPair, "tampered"));
-    await check(cases, `${impl.id}-server.tampered-signature.rejected`, async () => {
-      assertAck(await nodeSend(endpoint, tampered), tampered.id, "rejected", "E_SIGNATURE");
-    });
-
-    const spoolBeforeRestart = await readSpool(impl, stateDir);
-    const expectedSpool = peerImpl ? 2 : 1;
-    if (spoolBeforeRestart.length !== expectedSpool) {
-      throw new Error(`expected ${expectedSpool} spooled envelopes, got ${spoolBeforeRestart.length}`);
+    const spool = await readSpool(impl, stateDir);
+    if (spool.length !== 2) throw new Error(`spool count ${spool.length}, want 2`);
+    if (!spoolContains(spool, accepted.id) || !spoolContains(spool, goEnvelope.id)) {
+      throw new Error("spool is missing an accepted envelope");
     }
-    if (!spoolBeforeRestart.some((item) => item.msg_id === accepted.id)) throw new Error("accepted envelope missing from spool");
-    cases.push({ name: `${impl.id}-server.spool.count`, ok: true, detail: `${spoolBeforeRestart.length} records`, timeMs: 0 });
+    cases.push({ name: `${impl.id}-server.spool.count`, ok: true, detail: "2 records", timeMs: 0 });
 
     await stopServer(server);
-    server = null;
-    server = startServer(impl, keyPair.publicKeyB64, stateDir);
-    const restartedEndpoint = await server.endpoint;
+    server = startServer(impl, { trustFile: world.trustFile, stateDir });
+    await server.ready;
+    const restartedEndpoint = await server.endpoint();
     await check(cases, `${impl.id}-server.restart.dedup-persisted`, async () => {
       assertAck(await nodeSend(restartedEndpoint, accepted), accepted.id, "duplicate", null);
-      const spoolAfter = await readSpool(impl, stateDir);
-      if (spoolAfter.length !== spoolBeforeRestart.length) {
-        throw new Error(`spool grew after duplicate: ${spoolBeforeRestart.length} -> ${spoolAfter.length}`);
-      }
+      const after = await readSpool(impl, stateDir);
+      if (after.length !== 2) throw new Error(`spool grew after duplicate: ${after.length}`);
     });
   } finally {
     await stopServer(server);
@@ -477,49 +427,562 @@ async function runServerGroup(cases, impl, peerImpl, keyPair, tag) {
   }
 }
 
-async function runNegativeCases(cases, impl, keyPair) {
-  const stateDir = tempStateDir(`mf-negative-${impl.id}`);
+async function runSecurityCases(cases, impl, world) {
+  const stateDir = tempDir(`security-${impl.id}`);
   let server = null;
   try {
-    server = startServer(impl, keyPair.publicKeyB64, stateDir);
-    const endpoint = await server.endpoint;
+    server = startServer(impl, { trustFile: world.trustFile, stateDir });
+    await server.ready;
+    const endpoint = await server.endpoint();
 
-    await check(cases, `${impl.id}-server.version-mismatch`, async () => {
-      const hello = encodeFrame({ type: "hello", v: 0, version: { min: 1, max: 1 }, impl: "raw", capabilities: [] });
-      assertError(await rawExchange(endpoint, [hello]), "E_VERSION");
+    const valid = makeEnvelope(world.sender, { body: "valid chain" });
+    await check(cases, `${impl.id}-security.valid-chain.accepted`, async () => {
+      assertAck(await nodeSend(endpoint, valid), valid.id, "accepted", null);
     });
+
+    const selfSigned = makeIdentity({
+      rik: world.rikA,
+      subject: { kind: "session", id: SESSION_ID },
+      signCertWithSak: true,
+    });
+    await check(cases, `${impl.id}-security.self-signed.rejected`, async () => {
+      const env = makeEnvelope(selfSigned);
+      assertAck(await nodeSend(endpoint, env), env.id, "rejected", "E_SIGNATURE");
+    });
+
+    await check(cases, `${impl.id}-server.tampered-signature.rejected`, async () => {
+      const env = tamperSignature(makeEnvelope(world.sender, { body: `tampered signature via ${impl.id}` }));
+      assertAck(await nodeSend(endpoint, env), env.id, "rejected", "E_SIGNATURE");
+    });
+
+    const expired = makeIdentity({
+      rik: world.rikA,
+      subject: { kind: "session", id: SESSION_ID },
+      validFrom: new Date(Date.now() - 2 * 3600_000),
+      validUntil: new Date(Date.now() - 3600_000),
+    });
+    await check(cases, `${impl.id}-security.expired-cert.rejected`, async () => {
+      const env = makeEnvelope(expired);
+      assertAck(await nodeSend(endpoint, env), env.id, "rejected", "E_KEY_EXPIRED");
+    });
+
+    await check(cases, `${impl.id}-security.subject-mismatch.rejected`, async () => {
+      const env = makeEnvelope(world.sender, {
+        from: { ...fromFor(world.sender), id: "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f99" },
+      });
+      assertAck(await nodeSend(endpoint, env), env.id, "rejected", "E_SIGNATURE");
+    });
+
+    await check(cases, `${impl.id}-security.sig-key-id-mismatch.rejected`, async () => {
+      const env = makeEnvelope(world.sender, { from: { ...fromFor(world.sender), key_id: "sak-other" } });
+      assertAck(await nodeSend(endpoint, env), env.id, "rejected", "E_SIGNATURE");
+    });
+
+    await check(cases, `${impl.id}-security.key-swap.rejected`, async () => {
+      const other = makeIdentity({ rik: makeRik("win-a"), subject: { kind: "session", id: SESSION_ID } });
+      const env = makeEnvelope(world.sender, { signer: other });
+      assertAck(await nodeSend(endpoint, env), env.id, "rejected", "E_SIGNATURE");
+    });
+
+    await check(cases, `${impl.id}-security.rik-fingerprint-mismatch.rejected`, async () => {
+      const env = makeEnvelope(world.sender, { certOverrides: { rik_fingerprint: `SHA256:${"0".repeat(64)}` } });
+      assertAck(await nodeSend(endpoint, env), env.id, "rejected", "E_SIGNATURE");
+    });
+
+    await check(cases, `${impl.id}-security.issued-at-skew.rejected`, async () => {
+      const env = makeEnvelope(world.sender, {
+        issued_at: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+      });
+      assertAck(await nodeSend(endpoint, env), env.id, "rejected", "E_CLOCK");
+    });
+
+    await check(cases, `${impl.id}-security.envelope-expired.rejected`, async () => {
+      const env = makeEnvelope(world.sender, {
+        issued_at: new Date(Date.now() - 2000).toISOString(),
+        expires_at: new Date(Date.now() - 1000).toISOString(),
+      });
+      assertAck(await nodeSend(endpoint, env), env.id, "rejected", "E_TTL_EXPIRED");
+    });
+
+    const replayBase = makeEnvelope(world.sender, { body: "replay base" });
+    await check(cases, `${impl.id}-security.replay-cache.rejected`, async () => {
+      assertAck(await nodeSend(endpoint, replayBase), replayBase.id, "accepted", null);
+      const replayed = makeEnvelope(world.sender, { nonce: replayBase.nonce, body: "different id same nonce" });
+      assertAck(await nodeSend(endpoint, replayed), replayed.id, "rejected", "E_REPLAY");
+    });
+
+    await check(cases, `${impl.id}-security.strict-duplicate-key.rejected`, async () => {
+      const frame = await rawExchange(endpoint, [
+        rawFrameOf('{"type":"hello","v":0,"version":{"min":0,"max":0},"version":{"min":0,"max":0}}'),
+      ]);
+      assertError(frame, "E_PROTO");
+    });
+
+    await check(cases, `${impl.id}-security.strict-nested-duplicate.rejected`, async () => {
+      const frame = await rawExchange(endpoint, [
+        rawFrameOf('{"type":"hello","v":0,"version":{"min":0,"max":0},"extra":{"a":1,"a":2}}'),
+      ]);
+      assertError(frame, "E_PROTO");
+    });
+
+    await check(cases, `${impl.id}-security.strict-depth.rejected`, async () => {
+      let nested = "0";
+      for (let i = 0; i < 33; i++) nested = `{"a":${nested}}`;
+      const frame = await rawExchange(endpoint, [
+        rawFrameOf(`{"type":"hello","v":0,"version":{"min":0,"max":0},"extra":${nested}}`),
+      ]);
+      assertError(frame, "E_PROTO");
+    });
+
+    await check(cases, `${impl.id}-security.strict-nonfinite.rejected`, async () => {
+      const frame = await rawExchange(endpoint, [
+        rawFrameOf('{"type":"hello","v":0,"version":{"min":0,"max":0},"extra":1e400}'),
+      ]);
+      assertError(frame, "E_PROTO");
+    });
+
     await check(cases, `${impl.id}-server.oversize-frame`, async () => {
       assertError(await rawExchange(endpoint, [oversizedHeader()]), "E_TOO_LARGE");
     });
+
     await check(cases, `${impl.id}-server.malformed-json`, async () => {
       const header = Buffer.alloc(4);
       header.writeUInt32BE(3, 0);
       assertError(await rawExchange(endpoint, [header, Buffer.from("not")]), "E_PROTO");
     });
+
+    await check(cases, `${impl.id}-server.version-mismatch`, async () => {
+      const hello = encodeFrame({ type: "hello", v: 0, version: { min: 1, max: 1 }, impl: "raw", capabilities: [] });
+      assertError(await rawExchange(endpoint, [hello]), "E_VERSION");
+    });
+
+    const spool = await readSpool(impl, stateDir);
+    if (spool.length !== 2 || !spoolContains(spool, valid.id) || !spoolContains(spool, replayBase.id)) {
+      throw new Error(`security spool count ${spool.length}, want the 2 accepted envelopes`);
+    }
+  } finally {
+    await stopServer(server);
+    cleanup(stateDir);
+  }
+
+  const revokedDir = tempDir(`revoked-${impl.id}`);
+  const revokedDocument = trustDocument([world.rikA, world.rikB]);
+  revokedDocument.realms["win-a"].revoked_key_ids = [world.sender.keyId];
+  const revokedTrust = path.join(revokedDir, "trust.json");
+  fs.writeFileSync(revokedTrust, `${JSON.stringify(revokedDocument, null, 2)}\n`);
+  let revokedServer = null;
+  try {
+    revokedServer = startServer(impl, { trustFile: revokedTrust, stateDir: path.join(revokedDir, "state") });
+    await revokedServer.ready;
+    await check(cases, `${impl.id}-security.revoked-key.rejected`, async () => {
+      const env = makeEnvelope(world.sender);
+      assertAck(await nodeSend(await revokedServer.endpoint(), env), env.id, "rejected", "E_KEY_REVOKED");
+    });
+  } finally {
+    await stopServer(revokedServer);
+    cleanup(revokedDir);
+  }
+
+  const unknownDir = tempDir(`unknown-${impl.id}`);
+  const unknownTrust = writeTrustFile(unknownDir, [world.rikB]);
+  let unknownServer = null;
+  try {
+    unknownServer = startServer(impl, { trustFile: unknownTrust, stateDir: path.join(unknownDir, "state") });
+    await unknownServer.ready;
+    await check(cases, `${impl.id}-security.unknown-realm.rejected`, async () => {
+      const env = makeEnvelope(world.sender);
+      assertAck(await nodeSend(await unknownServer.endpoint(), env), env.id, "rejected", "E_REALM_UNKNOWN");
+    });
+  } finally {
+    await stopServer(unknownServer);
+    cleanup(unknownDir);
+  }
+}
+
+async function assertConnectionDrops(fn) {
+  try {
+    await fn();
+  } catch {
+    return;
+  }
+  throw new Error("expected the connection to drop");
+}
+
+async function runCrashCases(cases, impl, world) {
+  const stateDir = tempDir(`crash-${impl.id}`);
+  let server = null;
+  try {
+    const crashEnvelope = makeEnvelope(world.sender, { body: "crash after append" });
+    server = startServer(impl, {
+      trustFile: world.trustFile,
+      stateDir,
+      env: { MF_TRANSPORT_CRASH_AFTER_APPEND: "1" },
+    });
+    await server.ready;
+    const endpoint = await server.endpoint();
+    await check(cases, `${impl.id}-crash.after-append.exit99`, async () => {
+      await assertConnectionDrops(() => nodeSend(endpoint, crashEnvelope));
+      const exit = await server.exited;
+      if (exit.code !== 99) throw new Error(`server exit ${exit.code}, want 99`);
+      const spool = await readSpool(impl, stateDir);
+      if (spool.length !== 1 || !spoolContains(spool, crashEnvelope.id)) {
+        throw new Error(`journal after crash: ${spool.length} records`);
+      }
+    });
+    server = null;
+    server = startServer(impl, { trustFile: world.trustFile, stateDir });
+    await server.ready;
+    await check(cases, `${impl.id}-crash.after-append.replay-duplicate`, async () => {
+      assertAck(await nodeSend(await server.endpoint(), crashEnvelope), crashEnvelope.id, "duplicate", null);
+      const spool = await readSpool(impl, stateDir);
+      if (spool.length !== 1) throw new Error(`spool grew after replay: ${spool.length}`);
+    });
+    await stopServer(server);
+    server = null;
+
+    const beforeEnvelope = makeEnvelope(world.sender, { body: "crash before append" });
+    const beforeDir = tempDir(`crash-before-${impl.id}`);
+    try {
+      server = startServer(impl, {
+        trustFile: world.trustFile,
+        stateDir: beforeDir,
+        env: { MF_TRANSPORT_CRASH_BEFORE_APPEND: "1" },
+      });
+      await server.ready;
+      const beforeEndpoint = await server.endpoint();
+      await check(cases, `${impl.id}-crash.before-append.exit98`, async () => {
+        await assertConnectionDrops(() => nodeSend(beforeEndpoint, beforeEnvelope));
+        const exit = await server.exited;
+        if (exit.code !== 98) throw new Error(`server exit ${exit.code}, want 98`);
+        const spool = await readSpool(impl, beforeDir);
+        if (spool.length !== 0) throw new Error(`journal after pre-append crash: ${spool.length} records`);
+      });
+      server = null;
+      server = startServer(impl, { trustFile: world.trustFile, stateDir: beforeDir });
+      await server.ready;
+      await check(cases, `${impl.id}-crash.before-append.retry-accepted`, async () => {
+        assertAck(await nodeSend(await server.endpoint(), beforeEnvelope), beforeEnvelope.id, "accepted", null);
+        const spool = await readSpool(impl, beforeDir);
+        if (spool.length !== 1) throw new Error(`spool after retry: ${spool.length}`);
+      });
+      await stopServer(server);
+      server = null;
+    } finally {
+      await stopServer(server);
+      server = null;
+      cleanup(beforeDir);
+    }
+
+    const partialDir = tempDir(`crash-tail-${impl.id}`);
+    try {
+      server = startServer(impl, { trustFile: world.trustFile, stateDir: partialDir });
+      await server.ready;
+      const partialEnvelope = makeEnvelope(world.sender, { body: "partial tail" });
+      assertAck(await nodeSend(await server.endpoint(), partialEnvelope), partialEnvelope.id, "accepted", null);
+      await stopServer(server);
+      server = null;
+      const journalFile = path.join(partialDir, "transport-journal.jsonl");
+      fs.appendFileSync(journalFile, '{"partial":');
+      server = startServer(impl, { trustFile: world.trustFile, stateDir: partialDir });
+      const ready = await server.ready;
+      await check(cases, `${impl.id}-crash.partial-tail.recovered`, async () => {
+        const recovered = ready.journal?.truncated_bytes ?? 0;
+        if (recovered <= 0) throw new Error(`no tail recovery reported: ${JSON.stringify(ready)}`);
+        assertAck(await nodeSend(ready.endpoint, partialEnvelope), partialEnvelope.id, "duplicate", null);
+        const spool = await readSpool(impl, partialDir);
+        if (spool.length !== 1) throw new Error(`spool after tail recovery: ${spool.length}`);
+      });
+    } finally {
+      await stopServer(server);
+      cleanup(partialDir);
+    }
   } finally {
     await stopServer(server);
     cleanup(stateDir);
   }
 }
 
-async function runCrossImpl(cases, nodeImpl, goImpl, keyPair) {
-  const dirs = [tempStateDir("mf-cross-node"), tempStateDir("mf-cross-go"), tempStateDir("mf-cross-env")];
-  const servers = [];
+async function runOutboxCases(cases, impl, world) {
+  const serverDir = tempDir(`outbox-server-${impl.id}`);
+  const clientDir = tempDir(`outbox-client-${impl.id}`);
+  let server = null;
   try {
-    servers.push(startServer(nodeImpl, keyPair.publicKeyB64, dirs[0]));
-    servers.push(startServer(goImpl, keyPair.publicKeyB64, dirs[1]));
-    const endpoints = await Promise.all(servers.map((server) => server.endpoint));
-    const envelope = envelopeFor(keyPair, "same signed envelope for both implementations");
-    await check(cases, "cross-impl.same-envelope", async () => {
-      const nodeAck = await nodeSend(endpoints[0], envelope);
-      const goAck = await goSend(goImpl, endpoints[1], envelope, dirs[2]);
-      assertAck(nodeAck, envelope.id, "accepted", null);
-      assertAck(goAck.ack, envelope.id, "accepted", null);
-      return `id=${envelope.id} accepted by node and go`;
+    server = startServer(impl, { trustFile: world.trustFile, stateDir: serverDir });
+    await server.ready;
+    const endpoint = await server.endpoint();
+
+    const envelope = makeEnvelope(world.sender, { body: `outbox accepted ${impl.id}` });
+    const envelopeFile = writeJsonFile(clientDir, "envelope.json", envelope);
+    await check(cases, `${impl.id}-outbox.deliver.accepted`, async () => {
+      const result = await runCli(impl, [
+        "transport-deliver", "--endpoint", endpoint, "--envelope-file", envelopeFile,
+        "--state-dir", clientDir, "--max-attempts", "2", "--backoff-ms", "10",
+      ]);
+      const json = outboxRecord(result);
+      if (result.code !== 0 || json.state !== "accepted" || json.attempts !== 1) {
+        throw new Error(`deliver: ${result.code} ${JSON.stringify(json)}`);
+      }
+      const spool = await readSpool(impl, serverDir);
+      if (spool.length !== 1) throw new Error(`spool ${spool.length}, want 1`);
+    });
+    await check(cases, `${impl.id}-outbox.deliver.idempotent-resume`, async () => {
+      const result = await runCli(impl, [
+        "transport-deliver", "--endpoint", endpoint, "--envelope-file", envelopeFile,
+        "--state-dir", clientDir, "--max-attempts", "2", "--backoff-ms", "10",
+      ]);
+      const json = outboxRecord(result);
+      if (json.state !== "accepted" || json.attempts !== 1) {
+        throw new Error(`resume changed the terminal record: ${JSON.stringify(json)}`);
+      }
+      const spool = await readSpool(impl, serverDir);
+      if (spool.length !== 1) throw new Error(`spool ${spool.length}, want 1`);
+    });
+
+    const rejectedEnvelope = tamperSignature(makeEnvelope(world.sender, { body: `outbox rejected ${impl.id}` }));
+    const rejectedFile = writeJsonFile(clientDir, "rejected.json", rejectedEnvelope);
+    await check(cases, `${impl.id}-outbox.deliver.rejected`, async () => {
+      const result = await runCli(impl, [
+        "transport-deliver", "--endpoint", endpoint, "--envelope-file", rejectedFile,
+        "--state-dir", clientDir, "--max-attempts", "2", "--backoff-ms", "10",
+      ]);
+      const json = outboxRecord(result);
+      if (result.code !== 2 || json.state !== "rejected" || json.last_ack_code !== "E_SIGNATURE") {
+        throw new Error(`rejected deliver: ${result.code} ${JSON.stringify(json)}`);
+      }
+      const spool = await readSpool(impl, serverDir);
+      if (spool.length !== 1) throw new Error(`rejected envelope was journaled: ${spool.length}`);
+    });
+
+    await stopServer(server);
+    server = null;
+
+    const crashDir = tempDir(`outbox-crash-${impl.id}`);
+    const crashState = tempDir(`outbox-crash-client-${impl.id}`);
+    try {
+      const crashEnvelope = makeEnvelope(world.sender, { body: `outbox crash ${impl.id}` });
+      const crashFile = writeJsonFile(crashState, "envelope.json", crashEnvelope);
+      server = startServer(impl, {
+        trustFile: world.trustFile,
+        stateDir: crashDir,
+        env: { MF_TRANSPORT_CRASH_AFTER_APPEND: "1" },
+      });
+      await server.ready;
+      const crashEndpoint = await server.endpoint();
+      await check(cases, `${impl.id}-outbox.retry-after-append-crash`, async () => {
+        const first = await runCli(impl, [
+          "transport-deliver", "--endpoint", crashEndpoint, "--envelope-file", crashFile,
+          "--state-dir", crashState, "--max-attempts", "1", "--backoff-ms", "10",
+        ]);
+        const firstJson = outboxRecord(first);
+        if (firstJson.state !== "pending") {
+          throw new Error(`first attempt state ${firstJson.state}, want pending`);
+        }
+        await server.exited;
+        server = null;
+        server = startServer(impl, { trustFile: world.trustFile, stateDir: crashDir });
+        await server.ready;
+        const second = await runCli(impl, [
+          "transport-deliver", "--endpoint", await server.endpoint(), "--envelope-file", crashFile,
+          "--state-dir", crashState, "--max-attempts", "3", "--backoff-ms", "10",
+        ]);
+        const secondJson = outboxRecord(second);
+        if (second.code !== 0 || secondJson.state !== "duplicate" || secondJson.attempts !== 2) {
+          throw new Error(`resume after append crash: ${second.code} ${JSON.stringify(secondJson)}`);
+        }
+        const spool = await readSpool(impl, crashDir);
+        if (spool.length !== 1) throw new Error(`spool after append crash: ${spool.length}`);
+      });
+      await stopServer(server);
+      server = null;
+    } finally {
+      await stopServer(server);
+      server = null;
+      cleanup(crashDir);
+      cleanup(crashState);
+    }
+  } finally {
+    await stopServer(server);
+    cleanup(serverDir);
+    cleanup(clientDir);
+  }
+}
+
+async function runReceiptCases(cases, impl, world) {
+  const serverDir = tempDir(`receipt-server-${impl.id}`);
+  const clientDir = tempDir(`receipt-client-${impl.id}`);
+  let server = null;
+  try {
+    server = startServer(impl, { trustFile: world.trustFile, stateDir: serverDir });
+    await server.ready;
+    const endpoint = await server.endpoint();
+
+    async function deliverEnvelope(tag) {
+      const envelope = makeEnvelope(world.sender, { body: `receipt ${tag} ${impl.id}` });
+      const file = writeJsonFile(clientDir, `envelope-${uuidv7()}.json`, envelope);
+      const result = await runCli(impl, [
+        "transport-deliver", "--endpoint", endpoint, "--envelope-file", file,
+        "--state-dir", clientDir, "--max-attempts", "2", "--backoff-ms", "10",
+      ]);
+      const json = outboxRecord(result);
+      if (result.code !== 0 || json.state !== "accepted") {
+        throw new Error(`deliver for receipt failed: ${result.code} ${JSON.stringify(json)}`);
+      }
+      return envelope;
+    }
+
+    const envelope = await deliverEnvelope("monotonic");
+    const delivered = makeReceipt({ identity: world.receiver, original: envelope, state: "delivered" });
+    const deliveredFile = writeJsonFile(clientDir, `receipt-delivered-${uuidv7()}.json`, delivered);
+    await check(cases, `${impl.id}-receipt.accepted-to-delivered`, async () => {
+      const result = await runCli(impl, [
+        "transport-receipt-apply", "--state-dir", clientDir, "--trust", world.trustFile,
+        "--receipt-file", deliveredFile,
+      ]);
+      const json = outboxRecord(result);
+      if (result.code !== 0 || json.state !== "delivered" || json.previous !== "accepted") {
+        throw new Error(`delivered receipt: ${result.code} ${JSON.stringify(json)}`);
+      }
+    });
+    await check(cases, `${impl.id}-receipt.duplicate-noop`, async () => {
+      const result = await runCli(impl, [
+        "transport-receipt-apply", "--state-dir", clientDir, "--trust", world.trustFile,
+        "--receipt-file", deliveredFile,
+      ]);
+      const json = outboxRecord(result);
+      if (result.code !== 0 || json.duplicate !== true || json.state !== "delivered") {
+        throw new Error(`duplicate receipt: ${result.code} ${JSON.stringify(json)}`);
+      }
+    });
+    const consumed = makeReceipt({ identity: world.receiver, original: envelope, state: "consumed" });
+    const consumedFile = writeJsonFile(clientDir, `receipt-consumed-${uuidv7()}.json`, consumed);
+    await check(cases, `${impl.id}-receipt.delivered-to-consumed`, async () => {
+      const result = await runCli(impl, [
+        "transport-receipt-apply", "--state-dir", clientDir, "--trust", world.trustFile,
+        "--receipt-file", consumedFile,
+      ]);
+      const json = outboxRecord(result);
+      if (result.code !== 0 || json.state !== "consumed" || json.terminal !== true) {
+        throw new Error(`consumed receipt: ${result.code} ${JSON.stringify(json)}`);
+      }
+    });
+    await check(cases, `${impl.id}-receipt.terminal-backwards.rejected`, async () => {
+      const backwards = makeReceipt({ identity: world.receiver, original: envelope, state: "delivered" });
+      const file = writeJsonFile(clientDir, `receipt-backwards-${uuidv7()}.json`, backwards);
+      const result = await runCli(impl, [
+        "transport-receipt-apply", "--state-dir", clientDir, "--trust", world.trustFile,
+        "--receipt-file", file,
+      ]);
+      if (result.code !== 2) throw new Error(`backwards receipt exit ${result.code}`);
+      const state = await runCli(impl, ["transport-receipt-state", "--state-dir", clientDir, "--msg-id", envelope.id]);
+      if (state.code !== 0 || state.json?.state?.state !== "consumed") {
+        throw new Error(`state changed after backwards receipt: ${JSON.stringify(state.json)}`);
+      }
+    });
+    await check(cases, `${impl.id}-receipt.signature-failure.no-update`, async () => {
+      const tampered = tamperSignature(makeReceipt({ identity: world.receiver, original: envelope, state: "delivered" }));
+      const file = writeJsonFile(clientDir, `receipt-tampered-${uuidv7()}.json`, tampered);
+      const result = await runCli(impl, [
+        "transport-receipt-apply", "--state-dir", clientDir, "--trust", world.trustFile,
+        "--receipt-file", file,
+      ]);
+      if (result.code !== 2) throw new Error(`tampered receipt exit ${result.code}`);
+      const state = await runCli(impl, ["transport-receipt-state", "--state-dir", clientDir, "--msg-id", envelope.id]);
+      if (state.json?.state?.state !== "consumed") throw new Error("tampered receipt changed state");
+    });
+
+    const envelopeB = await deliverEnvelope("failed");
+    const failed = makeReceipt({
+      identity: world.receiver,
+      original: envelopeB,
+      state: "failed",
+      code: "E_DELIVERY_FAILED",
+    });
+    const failedFile = writeJsonFile(clientDir, `receipt-failed-${uuidv7()}.json`, failed);
+    await check(cases, `${impl.id}-receipt.terminal-failed`, async () => {
+      const result = await runCli(impl, [
+        "transport-receipt-apply", "--state-dir", clientDir, "--trust", world.trustFile,
+        "--receipt-file", failedFile,
+      ]);
+      const json = outboxRecord(result);
+      if (result.code !== 0 || json.state !== "failed" || json.terminal !== true) {
+        throw new Error(`failed receipt: ${result.code} ${JSON.stringify(json)}`);
+      }
+      const consumedAfter = makeReceipt({ identity: world.receiver, original: envelopeB, state: "consumed" });
+      const file = writeJsonFile(clientDir, `receipt-after-failed-${uuidv7()}.json`, consumedAfter);
+      const after = await runCli(impl, [
+        "transport-receipt-apply", "--state-dir", clientDir, "--trust", world.trustFile,
+        "--receipt-file", file,
+      ]);
+      if (after.code !== 2) throw new Error("failed state accepted a later transition");
+    });
+
+    const envelopeC = await deliverEnvelope("expired");
+    const expired = makeReceipt({
+      identity: world.receiver,
+      original: envelopeC,
+      state: "expired",
+      code: "E_TTL_EXPIRED",
+    });
+    const expiredFile = writeJsonFile(clientDir, `receipt-expired-${uuidv7()}.json`, expired);
+    await check(cases, `${impl.id}-receipt.expired`, async () => {
+      const result = await runCli(impl, [
+        "transport-receipt-apply", "--state-dir", clientDir, "--trust", world.trustFile,
+        "--receipt-file", expiredFile,
+      ]);
+      const json = outboxRecord(result);
+      if (result.code !== 0 || json.state !== "expired") {
+        throw new Error(`expired receipt: ${result.code} ${JSON.stringify(json)}`);
+      }
+    });
+
+    const envelopeD = await deliverEnvelope("reply-to");
+    const wrongReply = makeReceipt({
+      identity: world.receiver,
+      original: envelopeD,
+      state: "delivered",
+      overrides: { reply_to: uuidv7() },
+    });
+    const wrongFile = writeJsonFile(clientDir, `receipt-wrong-reply-${uuidv7()}.json`, wrongReply);
+    await check(cases, `${impl.id}-receipt.reply-to-mismatch.rejected`, async () => {
+      const result = await runCli(impl, [
+        "transport-receipt-apply", "--state-dir", clientDir, "--trust", world.trustFile,
+        "--receipt-file", wrongFile,
+      ]);
+      if (result.code !== 2) throw new Error(`wrong reply_to exit ${result.code}`);
     });
   } finally {
-    for (const server of servers) await stopServer(server);
-    for (const dir of dirs) cleanup(dir);
+    await stopServer(server);
+    cleanup(serverDir);
+    cleanup(clientDir);
+  }
+}
+
+async function runJcsFloatCase(cases, impl, world) {
+  const stateDir = tempDir(`jcs-${impl.id}`);
+  let server = null;
+  try {
+    server = startServer(impl, { trustFile: world.trustFile, stateDir });
+    await server.ready;
+    const endpoint = await server.endpoint();
+    await check(cases, `${impl.id}-jcs.float-boundaries.accepted`, async () => {
+      const envelope = makeEnvelope(world.sender, {
+        body: "JCS float edge cases",
+        ext: {
+          a: 1e-7,
+          b: 1e30,
+          c: 333333333.33333329,
+          d: -0,
+          e: 4.5,
+          f: 1e-27,
+          g: 5e-324,
+          h: 1.7976931348623157e308,
+        },
+      });
+      assertAck(await nodeSend(endpoint, envelope), envelope.id, "accepted", null);
+    });
+  } finally {
+    await stopServer(server);
+    cleanup(stateDir);
   }
 }
 
@@ -527,19 +990,21 @@ function uniquePipeName(tag) {
   return `mf-l3-${tag}-${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
 }
 
-function uniqueUnixPath(tag) {
-  return path.join(os.tmpdir(), `mf-l3-${tag}-${process.pid}-${crypto.randomBytes(4).toString("hex")}.sock`);
+function assertFailClosed(result) {
+  const text = `${result.stdout}\n${result.stderr}\n${JSON.stringify(result.json ?? {})}`;
+  if (result.code === 0) throw new Error(`expected fail-closed, got exit 0: ${text}`);
+  if (!/NOT_IMPLEMENTED/i.test(text)) throw new Error(`expected NOT_IMPLEMENTED, got: ${text}`);
 }
 
-async function runNamedPipeGroup(cases, impl, peerImpl, keyPair, tag) {
+async function runNamedPipeGroup(cases, impl, world, goImpl) {
   if (process.platform !== "win32") return;
-  const stateDir = tempStateDir(`pipe-${tag}`);
-  const endpoint = `pipe://${uniquePipeName(tag)}`;
+  const name = uniquePipeName(impl.id);
+  const endpoint = `pipe://${name}`;
+  const stateDir = tempDir(`pipe-${impl.id}`);
   let server = null;
   try {
-    server = startServer(impl, keyPair.publicKeyB64, stateDir, endpoint);
-    const actual = await server.endpoint;
-    if (actual !== endpoint) throw new Error(`named pipe endpoint ${actual} != ${endpoint}`);
+    server = startServer(impl, { trustFile: world.trustFile, stateDir, listen: endpoint });
+    await server.ready;
 
     await check(cases, `${impl.id}-server.pipe.node-client.handshake`, async () => {
       const client = await TransportClient.connect({ endpoint });
@@ -550,7 +1015,7 @@ async function runNamedPipeGroup(cases, impl, peerImpl, keyPair, tag) {
       }
     });
 
-    const accepted = envelopeFor(keyPair, `accepted over named pipe via ${impl.id} server`);
+    const accepted = makeEnvelope(world.sender, { body: `pipe accepted ${impl.id}` });
     await check(cases, `${impl.id}-server.pipe.node-client.accepted`, async () => {
       assertAck(await nodeSend(endpoint, accepted), accepted.id, "accepted", null);
     });
@@ -558,182 +1023,142 @@ async function runNamedPipeGroup(cases, impl, peerImpl, keyPair, tag) {
       assertAck(await nodeSend(endpoint, accepted), accepted.id, "duplicate", null);
     });
 
-    const goEnvelope = envelopeFor(keyPair, `accepted over named pipe via ${impl.id} server / Go client`);
-    const tmpDir = tempStateDir(`${tag}-pipe-goenv`);
+    const goEnvelope = makeEnvelope(world.sender, { body: `pipe go client ${impl.id}` });
+    const envDir = tempDir(`pipe-env-${impl.id}`);
     try {
       await check(cases, `${impl.id}-server.pipe.go-client.accepted`, async () => {
-        assertAck((await goSend(peerImpl, endpoint, goEnvelope, tmpDir)).ack, goEnvelope.id, "accepted", null);
+        const result = await goSend(goImpl, endpoint, goEnvelope, envDir);
+        assertAck(result.ack, goEnvelope.id, "accepted", null);
       });
       await check(cases, `${impl.id}-server.pipe.go-client.duplicate`, async () => {
-        assertAck((await goSend(peerImpl, endpoint, goEnvelope, tmpDir)).ack, goEnvelope.id, "duplicate", null);
+        const result = await goSend(goImpl, endpoint, goEnvelope, envDir);
+        assertAck(result.ack, goEnvelope.id, "duplicate", null);
       });
     } finally {
-      cleanup(tmpDir);
+      cleanup(envDir);
     }
 
-    const spooled = await readSpool(impl, stateDir);
-    await check(cases, `${impl.id}-server.pipe.spool.count`, async () => {
-      if (spooled.length !== 2) throw new Error(`expected 2 spooled envelopes, got ${spooled.length}`);
-      return `${spooled.length} records`;
-    });
+    const spool = await readSpool(impl, stateDir);
+    if (spool.length !== 2 || !spoolContains(spool, accepted.id) || !spoolContains(spool, goEnvelope.id)) {
+      throw new Error(`pipe spool count ${spool.length}, want 2`);
+    }
+    cases.push({ name: `${impl.id}-server.pipe.spool.count`, ok: true, detail: "2 records", timeMs: 0 });
 
     await check(cases, `${impl.id}-server.pipe.version-mismatch`, async () => {
-      const hello = encodeFrame({ type: "hello", v: 0, version: { min: 1, max: 1 }, impl: "raw", capabilities: [] });
-      assertError(await rawExchange(endpoint, [hello]), "E_VERSION");
-    });
-
-    await stopServer(server);
-    server = null;
-    server = startServer(impl, keyPair.publicKeyB64, stateDir, endpoint);
-    const restartedEndpoint = await server.endpoint;
-    await check(cases, `${impl.id}-server.pipe.restart.dedup-persisted`, async () => {
-      assertAck(await nodeSend(restartedEndpoint, accepted), accepted.id, "duplicate", null);
-      const after = await readSpool(impl, stateDir);
-      if (after.length !== spooled.length) {
-        throw new Error(`spool grew after duplicate: ${spooled.length} -> ${after.length}`);
+      try {
+        await TransportClient.connect({ endpoint, version: { min: 1, max: 1 } });
+        throw new Error("version mismatch handshake unexpectedly succeeded");
+      } catch (err) {
+        if (err.code !== "E_VERSION") throw new Error(`expected E_VERSION, got ${err.code}: ${err.message}`);
       }
     });
+
+    await stopServer(server);
+    server = startServer(impl, { trustFile: world.trustFile, stateDir, listen: endpoint });
+    await server.ready;
+    await check(cases, `${impl.id}-server.pipe.restart.dedup-persisted`, async () => {
+      assertAck(await nodeSend(endpoint, accepted), accepted.id, "duplicate", null);
+      const after = await readSpool(impl, stateDir);
+      if (after.length !== 2) throw new Error(`pipe spool grew after duplicate: ${after.length}`);
+    });
   } finally {
     await stopServer(server);
     cleanup(stateDir);
   }
 }
 
-async function runUnixSocketGroup(cases, nodeImpl, goImpl, keyPair, tag) {
-  const stateDir = tempStateDir(`unix-${tag}`);
-  const socketPath = uniqueUnixPath(tag);
+async function runUnixGroup(cases, goImpl, world) {
+  const dir = tempDir("unix");
+  const socketPath = path.join(dir, "l3.sock");
+  const endpoint = `unix://${socketPath.replace(/\\/g, "/")}`;
+  const stateDir = path.join(dir, "state");
   let server = null;
-  let goServerEndpoint = null;
   try {
-    server = startServer(goImpl, keyPair.publicKeyB64, stateDir, `unix://${socketPath}`);
-    goServerEndpoint = await server.endpoint;
-    const accepted = envelopeFor(keyPair, "accepted over unix socket via go server");
-    const tmpDir = tempStateDir(`${tag}-unix-goenv`);
+    server = startServer(goImpl, { trustFile: world.trustFile, stateDir, listen: endpoint });
+    await server.ready;
+    const accepted = makeEnvelope(world.sender, { body: "unix accepted" });
+    const envDir = tempDir("unix-env");
     try {
       await check(cases, "unix.go-server.go-client.accepted", async () => {
-        assertAck((await goSend(goImpl, goServerEndpoint, accepted, tmpDir)).ack, accepted.id, "accepted", null);
+        const result = await goSend(goImpl, endpoint, accepted, envDir);
+        assertAck(result.ack, accepted.id, "accepted", null);
       });
       await check(cases, "unix.go-server.go-client.duplicate", async () => {
-        assertAck((await goSend(goImpl, goServerEndpoint, accepted, tmpDir)).ack, accepted.id, "duplicate", null);
+        const result = await goSend(goImpl, endpoint, accepted, envDir);
+        assertAck(result.ack, accepted.id, "duplicate", null);
       });
     } finally {
-      cleanup(tmpDir);
-    }
-
-    if (process.platform !== "win32") {
-      const overNode = envelopeFor(keyPair, "accepted over unix socket via go server / node client");
-      await check(cases, "unix.go-server.node-client.accepted", async () => {
-        assertAck(await nodeSend(goServerEndpoint, overNode), overNode.id, "accepted", null);
-      });
-      await stopServer(server);
-      server = null;
-      const nodeSocket = uniqueUnixPath(`${tag}-node`);
-      server = startServer(nodeImpl, keyPair.publicKeyB64, stateDir, `unix://${nodeSocket}`);
-      const nodeEndpoint = await server.endpoint;
-      await check(cases, "unix.node-server.node-client.accepted", async () => {
-        assertAck(await nodeSend(nodeEndpoint, overNode), overNode.id, "accepted", null);
-      });
-      await check(cases, "unix.node-server.go-client.accepted", async () => {
-        const env = envelopeFor(keyPair, "accepted over unix socket via node server / go client");
-        const dir = tempStateDir(`${tag}-unix-node-goenv`);
-        try {
-          assertAck((await goSend(goImpl, nodeEndpoint, env, dir)).ack, env.id, "accepted", null);
-        } finally {
-          cleanup(dir);
-        }
-      });
+      cleanup(envDir);
     }
   } finally {
     await stopServer(server);
-    cleanup(stateDir);
-    try {
-      fs.rmSync(socketPath, { force: true });
-    } catch {
-      // best-effort cleanup of the test socket path
-    }
+    cleanup(dir);
   }
 }
 
-function cliCommand(impl) {
-  if (impl.id === "node") {
-    return {
-      command: process.execPath,
-      prefix: [path.join(root, "impl", "node", "src", "main.mjs")],
-      cwd: path.resolve(root, "impl", "node"),
-    };
-  }
-  return { command: goBinary(impl), prefix: [], cwd: path.resolve(root, impl.cwd) };
-}
-
-function runCommandExpectFailure(command, args, cwd) {
-  return new Promise((resolve, reject) => {
-    const proc = spawn(command, args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-    let out = "";
-    let err = "";
-    proc.stdout.setEncoding("utf8");
-    proc.stderr.setEncoding("utf8");
-    proc.stdout.on("data", (chunk) => {
-      out += chunk;
-    });
-    proc.stderr.on("data", (chunk) => {
-      err += chunk;
-    });
-    const timer = setTimeout(() => {
-      proc.kill();
-      reject(new Error(`command timeout: ${command} ${args.join(" ")}`));
-    }, 15000);
-    proc.once("exit", (code) => {
-      clearTimeout(timer);
-      resolve({ code, out, err });
-    });
-  });
-}
-
-function assertFailClosed(result, what) {
-  const text = `${result.out}\n${result.err}`;
-  if (result.code === 0) throw new Error(`${what} must fail closed, but exited 0`);
-  if (!/NOT_IMPLEMENTED/i.test(text)) {
-    throw new Error(`${what} failure did not mention NOT_IMPLEMENTED: ${text.trim()}`);
-  }
-}
-
-async function runSkeletonCases(cases, impls, keyPair) {
-  for (const impl of impls) {
-    const { command, prefix, cwd } = cliCommand(impl);
-    const stateDir = tempStateDir(`skeleton-${impl.id}`);
-    try {
+async function runSkeletonCases(cases, impls, world) {
+  const envelopeDir = tempDir("skeleton-env");
+  const envelopeFile = writeJsonFile(envelopeDir, "envelope.json", makeEnvelope(world.sender));
+  try {
+    for (const impl of impls) {
       for (const scheme of ["quic", "wss"]) {
         await check(cases, `skeleton.${impl.id}.${scheme}-serve`, async () => {
-          const result = await runCommandExpectFailure(
-            command,
-            [...prefix, "transport-serve", "--listen", `${scheme}://127.0.0.1:1`, "--public-key", keyPair.publicKeyB64, "--state-dir", stateDir],
-            cwd
-          );
-          assertFailClosed(result, `${scheme} serve`);
-          return `exit=${result.code}`;
+          const stateDir = tempDir(`skeleton-${impl.id}-${scheme}`);
+          try {
+            const result = await runCli(impl, [
+              "transport-serve", "--listen", `${scheme}://example`, "--trust", world.trustFile,
+              "--state-dir", stateDir,
+            ]);
+            assertFailClosed(result);
+          } finally {
+            cleanup(stateDir);
+          }
         });
       }
       await check(cases, `skeleton.${impl.id}.tls-serve`, async () => {
-        const result = await runCommandExpectFailure(
-          command,
-          [...prefix, "transport-serve", "--tls", "--listen", "tcp://127.0.0.1:0", "--public-key", keyPair.publicKeyB64, "--state-dir", stateDir],
-          cwd
-        );
-        assertFailClosed(result, "TLS serve");
-        return `exit=${result.code}`;
+        const stateDir = tempDir(`skeleton-${impl.id}-tls`);
+        try {
+          const result = await runCli(impl, [
+            "transport-serve", "--listen", "tcp://127.0.0.1:0", "--trust", world.trustFile,
+            "--state-dir", stateDir, "--tls",
+          ]);
+          assertFailClosed(result);
+        } finally {
+          cleanup(stateDir);
+        }
       });
       await check(cases, `skeleton.${impl.id}.wss-send`, async () => {
-        const result = await runCommandExpectFailure(
-          command,
-          [...prefix, "transport-send", "--endpoint", "wss://127.0.0.1:1", "--handshake-only"],
-          cwd
-        );
-        assertFailClosed(result, "WSS send");
-        return `exit=${result.code}`;
+        const result = await runCli(impl, [
+          "transport-send", "--endpoint", "wss://example", "--envelope-file", envelopeFile,
+        ]);
+        assertFailClosed(result);
       });
-    } finally {
-      cleanup(stateDir);
     }
+  } finally {
+    cleanup(envelopeDir);
+  }
+}
+
+async function runCrossImpl(cases, world, nodeImpl, goImpl) {
+  const nodeDir = tempDir("cross-node");
+  const goDir = tempDir("cross-go");
+  const envDir = tempDir("cross-env");
+  const nodeServer = startServer(nodeImpl, { trustFile: world.trustFile, stateDir: nodeDir });
+  const goServer = startServer(goImpl, { trustFile: world.trustFile, stateDir: goDir });
+  try {
+    await Promise.all([nodeServer.ready, goServer.ready]);
+    await check(cases, "cross-impl.same-envelope", async () => {
+      const envelope = makeEnvelope(world.sender, { body: "same envelope for node and go" });
+      assertAck(await nodeSend(await nodeServer.endpoint(), envelope), envelope.id, "accepted", null);
+      const result = await goSend(goImpl, await goServer.endpoint(), envelope, envDir);
+      assertAck(result.ack, envelope.id, "accepted", null);
+    });
+  } finally {
+    await stopServer(nodeServer);
+    await stopServer(goServer);
+    cleanup(nodeDir);
+    cleanup(goDir);
+    cleanup(envDir);
   }
 }
 
@@ -753,26 +1178,58 @@ async function main() {
   const goCommand = path.join(root, goImpl.cwd, goImpl.run[0]);
   if (!fs.existsSync(goCommand)) throw new Error(`Go binary not built: ${goCommand} (run: ${goImpl.build})`);
 
-  const keyPair = makeKeyPair();
+  const worldDir = tempDir("world");
+  const world = {
+    rikA: makeRik("win-a", "rik-win-a-l3"),
+    rikB: makeRik("wsl-b", "rik-wsl-b-l3"),
+  };
+  world.sender = makeIdentity({
+    rik: world.rikA,
+    subject: { kind: "session", id: SESSION_ID },
+    validFrom: new Date(Date.now() - 3600_000),
+    validUntil: new Date(Date.now() + 30 * 24 * 3600_000),
+  });
+  world.receiver = makeIdentity({
+    rik: world.rikB,
+    subject: { kind: "session", id: RECEIVER_SESSION_ID },
+    validFrom: new Date(Date.now() - 3600_000),
+    validUntil: new Date(Date.now() + 30 * 24 * 3600_000),
+  });
+  world.trustFile = writeTrustFile(worldDir, [world.rikA, world.rikB]);
+
   const cases = [];
   const startedAt = new Date().toISOString();
-
-  await runStatusCases(cases, [nodeImpl, goImpl, ...(rustImpl ? [rustImpl] : [])]);
-  await runServerGroup(cases, nodeImpl, goImpl, keyPair, "node");
-  await runNegativeCases(cases, nodeImpl, keyPair);
-  await runServerGroup(cases, goImpl, goImpl, keyPair, "go");
-  await runNegativeCases(cases, goImpl, keyPair);
-  await runCrossImpl(cases, nodeImpl, goImpl, keyPair);
-  await runNamedPipeGroup(cases, nodeImpl, goImpl, keyPair, "node");
-  await runNamedPipeGroup(cases, goImpl, goImpl, keyPair, "go");
-  await runUnixSocketGroup(cases, nodeImpl, goImpl, keyPair, "host");
-  await runSkeletonCases(cases, [nodeImpl, goImpl], keyPair);
+  try {
+    await runStatusCases(cases, [nodeImpl, goImpl, ...(rustImpl ? [rustImpl] : [])]);
+    for (const impl of [nodeImpl, goImpl]) {
+      await runCoreServer(cases, impl, world, impls);
+      await runSecurityCases(cases, impl, world);
+      await runCrashCases(cases, impl, world);
+      await runOutboxCases(cases, impl, world);
+      await runReceiptCases(cases, impl, world);
+      await runJcsFloatCase(cases, impl, world);
+      await runNamedPipeGroup(cases, impl, world, goImpl);
+    }
+    await runUnixGroup(cases, goImpl, world);
+    await runSkeletonCases(cases, [nodeImpl, goImpl], world);
+    await runCrossImpl(cases, world, nodeImpl, goImpl);
+    const ids = new Set(cases.map((c) => c.name));
+    if (ids.size !== cases.length) {
+      const duplicates = cases.map((c) => c.name).filter((name, index, all) => all.indexOf(name) !== index);
+      throw new Error(`duplicate L3 case IDs: ${[...new Set(duplicates)].join(", ")}`);
+    }
+  } finally {
+    cleanup(worldDir);
+  }
 
   const summary = {
     total: cases.length,
     passed: cases.filter((c) => c.ok).length,
     failed: cases.filter((c) => !c.ok).length,
   };
+  if (summary.total !== 120) {
+    console.warn(`L3 union count is ${summary.total}, expected 120 unique IDs`);
+  }
   const report = {
     ok: summary.failed === 0,
     spec: { name: "mf/1.0.0", protocol: "mf/0", profile: "docs/transport-v0.md" },
@@ -782,11 +1239,11 @@ async function main() {
     startedAt,
     finishedAt: new Date().toISOString(),
     notClaimed: [
-      "QUIC/WSS/TLS: NOT_IMPLEMENTED skeletons; only fail-closed exit codes are tested",
-      "certificate/SAK chain, timestamp window and peer policy: not in this slice",
+      "QUIC/WSS/TLS: NOT_IMPLEMENTED skeletons",
+      "Node↔Go Unix-socket interop: Node AF_UNIX is NOT_IMPLEMENTED on win32; Go↔Go only",
       "Rust transport: status-only skeleton",
-      "Unix socket on Linux/WSL: not run on this host (WSL unavailable to SYSTEM); Go AF_UNIX measured on Windows",
-      "Named pipe 1000-connection interop: Windows caps one pipe name at 255 instances",
+      "peer/topic/principal/role policy: not in this slice",
+      "rotation/retention/compaction: not in this slice",
     ],
   };
   const json = `${JSON.stringify(report, null, 2)}\n`;

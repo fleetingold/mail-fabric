@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// P2 Node skeleton. The transport slice adds a loopback IPC listener (test/P2
+// P2 Node skeleton. The transport slice adds local endpoint bindings (test/P2
 // only) plus an explicit NOT_IMPLEMENTED status for QUIC/WSS/TLS. It never reads
 // mailbox, role or credential files and holds no production key material.
 import fs from "node:fs";
@@ -13,8 +13,12 @@ function usage() {
   manifest
   conformance                 test-only JSON-lines control channel
   boundary-check --config <file>
-  transport-serve --listen tcp://127.0.0.1:<port>|pipe://<name>|unix://<path> --public-key <b64url> --state-dir <dir> [--realm <realm>]
-  transport-send --endpoint tcp://127.0.0.1:<port>|pipe://<name>|unix://<path> --envelope-file <file> [--handshake-only]
+  transport-serve --listen tcp://127.0.0.1:<port>|pipe://<name>|unix://<path> --trust <file> --state-dir <dir> [--realm <realm>] [--tls]
+  transport-send --endpoint tcp://127.0.0.1:<port>|pipe://<name>|unix://<path> --envelope-file <file> [--handshake-only] [--tls]
+  transport-deliver --endpoint tcp://127.0.0.1:<port>|pipe://<name>|unix://<path> --envelope-file <file> --state-dir <dir>
+  transport-outbox --state-dir <dir> [--id <envelope-id>]
+  transport-receipt-apply --state-dir <dir> --trust <file> --receipt-file <file>
+  transport-receipt-state --state-dir <dir> --msg-id <uuidv7>
   transport-status
   transport-spool --state-dir <dir>
   --version`);

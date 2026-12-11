@@ -10,14 +10,15 @@ import (
 )
 
 func TestNamedPipeServerClient(t *testing.T) {
-	_, privateKey, publicKeyB64 := testKey(t)
+	rik := newTestRik(t, "win-a", "rik-win-a-1")
+	identity := newTestIdentity(t, rik, "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72", testIdentityOptions{})
 	name := fmt.Sprintf("mf-transport-test-%d", os.Getpid())
 	endpoint := "pipe://" + name
 	server, actualEndpoint, err := StartServer(ServerOptions{
-		Listen:       endpoint,
-		PublicKeyB64: publicKeyB64,
-		StateDir:     t.TempDir(),
-		Realm:        "wsl-b",
+		Listen:   endpoint,
+		Trust:    testTrust(t, rik),
+		StateDir: t.TempDir(),
+		Realm:    "wsl-b",
 	})
 	if err != nil {
 		t.Fatalf("start named pipe server: %v", err)
@@ -32,7 +33,7 @@ func TestNamedPipeServerClient(t *testing.T) {
 		t.Fatalf("connect named pipe: %v", err)
 	}
 	defer client.Close()
-	envelope := testEnvelope(t, privateKey, "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72")
+	envelope := newTestEnvelope(t, identity, map[string]any{"nonce": "DDDDDDDDDDDDDDDDDDDDDD"}, nil)
 	ack, err := client.SendEnvelope(envelope)
 	if err != nil {
 		t.Fatalf("pipe accepted: %v", err)
@@ -50,11 +51,12 @@ func TestNamedPipeServerClient(t *testing.T) {
 }
 
 func TestNamedPipeFactoryChecksBinding(t *testing.T) {
-	_, _, publicKeyB64 := testKey(t)
+	rik := newTestRik(t, "win-a", "rik-win-a-1")
+	trust := testTrust(t, rik)
 	server, _, err := NewServer("named-pipe", ServerOptions{
-		Listen:       fmt.Sprintf("pipe://mf-factory-test-%d", os.Getpid()),
-		PublicKeyB64: publicKeyB64,
-		StateDir:     t.TempDir(),
+		Listen:   fmt.Sprintf("pipe://mf-factory-test-%d", os.Getpid()),
+		Trust:    trust,
+		StateDir: t.TempDir(),
 	})
 	if err != nil {
 		t.Fatalf("factory did not resolve named-pipe: %v", err)
@@ -62,9 +64,9 @@ func TestNamedPipeFactoryChecksBinding(t *testing.T) {
 	_ = server.Close()
 
 	if _, _, err := NewServer("named-pipe", ServerOptions{
-		Listen:       "tcp://127.0.0.1:0",
-		PublicKeyB64: publicKeyB64,
-		StateDir:     t.TempDir(),
+		Listen:   "tcp://127.0.0.1:0",
+		Trust:    trust,
+		StateDir: t.TempDir(),
 	}); err == nil {
 		t.Fatal("factory must reject a tcp endpoint for the named-pipe binding")
 	}

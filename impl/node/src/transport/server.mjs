@@ -1,13 +1,19 @@
 // Minimal local transport server (P2 transport profile, docs/transport-v0.md).
-// The frame codec, hello/version handshake, envelope admission, ack frames and
-// the one-fsync dedup+spool journal are shared by every binding:
+// The frame codec, hello/version handshake, certificate/SAK chain admission,
+// timestamp/replay checks, ack frames and the one-fsync dedup+spool journal are
+// shared by every binding:
 //   loopback-ipc (tcp://127.0.0.1:<port>), named-pipe (pipe://<name>, Windows)
 //   and unix-socket (unix://<path>, POSIX).
 //
 // Scope limits, stated so they are not mistaken for conformance:
 //   - no TLS/QUIC/WSS, no client authentication beyond the envelope signature;
-//   - no timestamp window, certificate/SAK chain or policy validation;
-//   - no strict duplicate-JSON-key rejection (same known gap as the L2 slice).
+//   - no peer/topic/principal policy or role checks;
+//   - no revocation distribution beyond the caller-supplied trust file.
+//
+// Test-only crash injection: MF_TRANSPORT_CRASH_BEFORE_APPEND=1 exits 98 just
+// before the journal append; MF_TRANSPORT_CRASH_AFTER_APPEND=1 exits 99 after
+// the fsynced append and before the ack. They exist to prove crash recovery and
+// are never enabled by production/default code.
 
 import net from "node:net";
 import fs from "node:fs";
@@ -15,10 +21,11 @@ import crypto from "node:crypto";
 import { FrameDecoder, encodeFrame } from "./frame.mjs";
 import { ackFrame, errorFrame, timestamp } from "./errors.mjs";
 import { Journal } from "./journal.mjs";
-import { admitEnvelope, isValidRealm } from "./envelope.mjs";
+import { admitEnvelope, isRealm } from "./envelope.mjs";
 import { BROKER_ID } from "./status.mjs";
 import { parseEndpoint } from "./endpoints.mjs";
 import { BINDINGS, TransportNotImplementedError } from "./bindings.mjs";
+import { TrustStore, loadTrustFile } from "./trust.mjs";
 
 const HANDSHAKE_VERSION = { min: 0, max: 0 };
 
@@ -63,15 +70,25 @@ function prepareUnixSocketPath(socketPath) {
   }
 }
 
+function crashAfterAppendEnabled() {
+  return process.env.MF_TRANSPORT_CRASH_AFTER_APPEND === "1";
+}
+
+function crashBeforeAppendEnabled() {
+  return process.env.MF_TRANSPORT_CRASH_BEFORE_APPEND === "1";
+}
+
 export async function startServer({
   listen = null,
   binding = null,
-  publicKeyB64,
+  trust = null,
+  trustFile = null,
   stateDir,
   realm = "local",
   broker = BROKER_ID,
-  capabilities = ["ack", "dedup", "spool"],
+  capabilities = ["ack", "dedup", "spool", "cert-chain", "replay-cache"],
   tls = false,
+  now = () => new Date(),
 } = {}) {
   if (tls) {
     throw new TransportNotImplementedError("tls", "transport-serve --tls is not implemented in this slice");
@@ -81,13 +98,19 @@ export async function startServer({
     if (!entry) throw new TransportNotImplementedError(String(binding), "unknown binding");
     if (entry.status !== "IMPLEMENTED") throw new TransportNotImplementedError(binding, entry.note);
   }
-  if (typeof publicKeyB64 !== "string" || publicKeyB64.length === 0) {
-    throw new Error("--public-key is required (base64url Ed25519 public key)");
+  if (!trust) {
+    if (!trustFile) throw new Error("--trust <file> is required (certificate/SAK chain trust store)");
+    trust = loadTrustFile(trustFile);
   }
-  const keyBytes = Buffer.from(publicKeyB64, "base64url");
-  if (keyBytes.length !== 32) throw new Error("--public-key must decode to 32 bytes");
-  if (!isValidRealm(realm)) throw new Error("--realm must match ^[a-z][a-z0-9-]{2,31}$");
-  const journal = Journal.open(stateDir);
+  if (!(trust instanceof TrustStore)) throw new Error("trust must be a TrustStore");
+  if (typeof stateDir !== "string" || stateDir.length === 0) throw new Error("--state-dir is required");
+  if (!isRealm(realm)) throw new Error("--realm must match ^[a-z][a-z0-9-]{2,31}$");
+
+  const journal = Journal.open(stateDir, {
+    replayTtlMs: trust.defaults.replay_ttl_seconds * 1000,
+    replayCapacity: trust.defaults.replay_capacity,
+    now: now(),
+  });
 
   let endpoint = listen;
   if (endpoint === null) {
@@ -160,30 +183,56 @@ export async function startServer({
           return;
         }
 
-        const admitted = admitEnvelope(frame.envelope, publicKeyB64);
+        const at = now();
+        const admitted = admitEnvelope(frame.envelope, trust, { now: at });
         if (!admitted.ok && admitted.kind === "frame") {
           send(errorFrame(admitted.code, admitted.message, { connectionId: cid }));
           close();
           return;
         }
         if (!admitted.ok) {
-          send(ackFrame(frame.envelope.id, "rejected", admitted.code, { realm, broker, streamId: frame.stream_id }));
+          send(ackFrame(frame.envelope.id, "rejected", admitted.code, { realm, broker, streamId: frame.stream_id, now: at }));
           return;
+        }
+
+        if (crashBeforeAppendEnabled()) {
+          // Simulated crash after admission, before the journal append.
+          process.exit(98);
         }
 
         let appended;
         try {
-          appended = journal.accept(admitted.originRealm, admitted.msgId, frame.envelope, timestamp());
+          const options = trust.optionsFor(admitted.originRealm);
+          appended = journal.accept({
+            originRealm: admitted.originRealm,
+            msgId: admitted.msgId,
+            keyId: admitted.keyId,
+            nonce: admitted.nonce,
+            envelope: frame.envelope,
+            receivedAt: timestamp(at),
+            now: at,
+            replayTtlMs: options.replay_ttl_seconds * 1000,
+            replayCapacity: options.replay_capacity,
+          });
         } catch (err) {
           send(errorFrame("E_INTERNAL", `journal append failed: ${err.message}`, { connectionId: cid }));
           close();
           return;
+        }
+        if (appended.replay) {
+          send(ackFrame(admitted.msgId, "rejected", "E_REPLAY", { realm, broker, streamId: frame.stream_id, now: at }));
+          return;
+        }
+        if (crashAfterAppendEnabled() && !appended.duplicate) {
+          // Simulated crash after the fsynced append, before the ack.
+          process.exit(99);
         }
         send(
           ackFrame(admitted.msgId, appended.duplicate ? "duplicate" : "accepted", null, {
             realm,
             broker,
             streamId: frame.stream_id,
+            now: at,
           })
         );
       } catch (err) {
@@ -217,13 +266,13 @@ export async function startServer({
     }
   });
   const actual = server.address();
-  const actualEndpoint =
-    parsed.kind === "tcp" ? `tcp://127.0.0.1:${actual.port}` : parsed.endpoint;
+  const actualEndpoint = parsed.kind === "tcp" ? `tcp://127.0.0.1:${actual.port}` : parsed.endpoint;
 
   return {
     endpoint: actualEndpoint,
     binding: parsed.binding,
     journal,
+    trust,
     server,
     async close() {
       for (const socket of sockets) socket.destroy();

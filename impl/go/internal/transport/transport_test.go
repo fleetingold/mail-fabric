@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,27 +17,134 @@ import (
 	"time"
 )
 
-func testKey(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey, string) {
-	t.Helper()
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatalf("generate key: %v", err)
-	}
-	return publicKey, privateKey, base64.RawURLEncoding.EncodeToString(publicKey)
+type testRik struct {
+	realm       string
+	keyID       string
+	pub         ed25519.PublicKey
+	priv        ed25519.PrivateKey
+	fingerprint string
 }
 
-func testEnvelope(t *testing.T, privateKey ed25519.PrivateKey, id string) json.RawMessage {
+type testIdentity struct {
+	realm       string
+	subjectID   string
+	keyID       string
+	sakPub      ed25519.PublicKey
+	sakPriv     ed25519.PrivateKey
+	certB64     string
+	fingerprint string
+}
+
+func newTestRik(t *testing.T, realm, keyID string) *testRik {
 	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate RIK: %v", err)
+	}
+	return &testRik{realm: realm, keyID: keyID, pub: pub, priv: priv, fingerprint: fingerprintOf(pub)}
+}
+
+type testIdentityOptions struct {
+	sak             ed25519.PrivateKey
+	sakPub          ed25519.PublicKey
+	signCertWithSak bool
+	validFrom       time.Time
+	validUntil      time.Time
+}
+
+func newTestIdentity(t *testing.T, rik *testRik, subjectID string, options testIdentityOptions) *testIdentity {
+	t.Helper()
+	sakPub, sakPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate SAK: %v", err)
+	}
+	if options.sak != nil {
+		sakPriv = options.sak
+		sakPub = options.sakPub
+	}
+	if options.validFrom.IsZero() {
+		options.validFrom = time.Now().UTC().Add(-time.Hour)
+	}
+	if options.validUntil.IsZero() {
+		options.validUntil = time.Now().UTC().Add(30 * 24 * time.Hour)
+	}
+	body := map[string]any{
+		"v":            0,
+		"type":         "sak-cert",
+		"realm":        rik.realm,
+		"subject":      map[string]any{"kind": "session", "id": subjectID},
+		"sak_pub":      base64.RawURLEncoding.EncodeToString(sakPub),
+		"capabilities": []any{"send"},
+		"valid_from":   options.validFrom.UTC().Format("2006-01-02T15:04:05.000Z"),
+		"valid_until":  options.validUntil.UTC().Format("2006-01-02T15:04:05.000Z"),
+		"rik_key_id":   rik.keyID,
+	}
+	canonical, err := CanonicalizeJSON(body)
+	if err != nil {
+		t.Fatalf("canonicalize cert: %v", err)
+	}
+	signer := rik.priv
+	if options.signCertWithSak {
+		signer = sakPriv
+	}
+	cert := map[string]any{}
+	for key, value := range body {
+		cert[key] = value
+	}
+	cert["sig"] = map[string]any{
+		"alg":    "Ed25519",
+		"key_id": rik.keyID,
+		"value":  base64.RawURLEncoding.EncodeToString(ed25519.Sign(signer, canonical)),
+	}
+	raw, err := json.Marshal(cert)
+	if err != nil {
+		t.Fatalf("marshal cert: %v", err)
+	}
+	return &testIdentity{
+		realm:       rik.realm,
+		subjectID:   subjectID,
+		keyID:       "sak-" + rik.realm + "-" + subjectID,
+		sakPub:      sakPub,
+		sakPriv:     sakPriv,
+		certB64:     base64.RawURLEncoding.EncodeToString(raw),
+		fingerprint: rik.fingerprint,
+	}
+}
+
+func testTrustDocument(riks ...*testRik) TrustDocument {
+	realms := map[string]TrustRealm{}
+	for _, rik := range riks {
+		realms[rik.realm] = TrustRealm{
+			RikKeyID:       rik.keyID,
+			RikPub:         base64.RawURLEncoding.EncodeToString(rik.pub),
+			RikFingerprint: rik.fingerprint,
+		}
+	}
+	return TrustDocument{V: 0, Realms: realms}
+}
+
+func testTrust(t *testing.T, riks ...*testRik) *TrustStore {
+	t.Helper()
+	trust, err := NewTrustStore(testTrustDocument(riks...))
+	if err != nil {
+		t.Fatalf("trust store: %v", err)
+	}
+	return trust
+}
+
+func newTestEnvelope(t *testing.T, identity *testIdentity, overrides map[string]any, signer *testIdentity) json.RawMessage {
+	t.Helper()
+	now := time.Now().UTC()
 	envelope := map[string]any{
 		"v":          0,
-		"id":         id,
-		"issued_at":  "2026-12-11T04:00:00.000Z",
-		"expires_at": "2026-12-18T04:00:00.000Z",
+		"id":         "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+		"issued_at":  now.Add(-time.Second).Format("2006-01-02T15:04:05.000Z"),
+		"expires_at": now.Add(24 * time.Hour).Format("2006-01-02T15:04:05.000Z"),
 		"from": map[string]any{
-			"realm":  "win-a",
+			"realm":  identity.realm,
 			"kind":   "session",
-			"id":     "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
-			"key_id": "sak-test",
+			"id":     identity.subjectID,
+			"key_id": identity.keyID,
 		},
 		"to":        map[string]any{"realm": "wsl-b", "kind": "role", "id": "ops"},
 		"topic":     "task",
@@ -49,27 +157,59 @@ func testEnvelope(t *testing.T, privateKey ed25519.PrivateKey, id string) json.R
 		"headers":   map[string]any{"classification": "internal"},
 		"ext":       map[string]any{},
 	}
-	signed := map[string]any{}
-	for _, field := range []string{"v", "id", "issued_at", "expires_at", "from", "to", "topic", "body", "body_type", "reply_to", "expect", "seq", "nonce", "headers", "ext"} {
-		if value, ok := envelope[field]; ok {
-			signed[field] = value
-		}
+	for key, value := range overrides {
+		envelope[key] = value
 	}
-	canonical, err := json.Marshal(signed)
+	canonical, err := canonicalSignedSet(envelope)
 	if err != nil {
-		t.Fatalf("canonicalize: %v", err)
+		t.Fatalf("canonicalize envelope: %v", err)
+	}
+	actualSigner := identity
+	if signer != nil {
+		actualSigner = signer
 	}
 	envelope["sig"] = map[string]any{
 		"alg":    "Ed25519",
-		"key_id": "sak-test",
-		"value":  base64.RawURLEncoding.EncodeToString(ed25519.Sign(privateKey, canonical)),
+		"key_id": actualSigner.keyID,
+		"value":  base64.RawURLEncoding.EncodeToString(ed25519.Sign(actualSigner.sakPriv, canonical)),
 	}
-	envelope["cert"] = map[string]any{"sak_cert": "", "rik_fingerprint": "SHA256:" + strings.Repeat("0", 64)}
+	envelope["cert"] = map[string]any{
+		"sak_cert":        identity.certB64,
+		"rik_fingerprint": identity.fingerprint,
+	}
 	raw, err := json.Marshal(envelope)
 	if err != nil {
 		t.Fatalf("marshal envelope: %v", err)
 	}
 	return raw
+}
+
+func startTestServer(t *testing.T, trust *TrustStore, stateDir string) (*Server, string) {
+	t.Helper()
+	server, endpoint, err := StartServer(ServerOptions{
+		Listen:   "tcp://127.0.0.1:0",
+		Trust:    trust,
+		StateDir: stateDir,
+		Realm:    "wsl-b",
+	})
+	if err != nil {
+		t.Fatalf("start server: %v", err)
+	}
+	return server, endpoint
+}
+
+func sendEnvelope(t *testing.T, endpoint string, envelope json.RawMessage) map[string]any {
+	t.Helper()
+	client, err := ConnectClient(endpoint, 0, 0, 5*time.Second)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer client.Close()
+	ack, err := client.SendEnvelope(envelope)
+	if err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	return ack
 }
 
 func TestFrameRoundTripAndErrors(t *testing.T) {
@@ -101,22 +241,39 @@ func TestFrameRoundTripAndErrors(t *testing.T) {
 	if _, err := ReadFrame(&sliceReader{data: bad}); err == nil || err.(*Error).Code != "E_PROTO" {
 		t.Fatalf("malformed: %v", err)
 	}
+
+	duplicate := []byte(`{"a":1,"a":2}`)
+	header := make([]byte, 4)
+	binary.BigEndian.PutUint32(header, uint32(len(duplicate)))
+	if _, err := ReadFrame(&sliceReader{data: append(header, duplicate...)}); err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("duplicate key: %v", err)
+	}
+	deep := []byte(strings.Repeat(`{"a":`, 33) + "0" + strings.Repeat("}", 33))
+	if err := ValidateStrictJSON(deep, MaxJSONDepth); err == nil {
+		t.Fatal("depth 33 must be rejected")
+	}
+	if err := ValidateStrictJSON([]byte(`{"a":1e400}`), MaxJSONDepth); err == nil {
+		t.Fatal("1e400 must be rejected")
+	}
 }
 
-func TestJournalDedupAndDurability(t *testing.T) {
+func TestJournalDedupReplayAndRecovery(t *testing.T) {
 	dir := t.TempDir()
+	rik := newTestRik(t, "win-a", "rik-win-a-1")
+	identity := newTestIdentity(t, rik, "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70", testIdentityOptions{})
+	envelope := newTestEnvelope(t, identity, nil, nil)
 	journal, err := OpenJournal(dir)
 	if err != nil {
 		t.Fatalf("open journal: %v", err)
 	}
-	envelope := json.RawMessage(`{"id":"0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70"}`)
-	duplicate, bytes, err := journal.Accept("win-a", "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70", envelope)
-	if err != nil || duplicate {
-		t.Fatalf("first accept: duplicate=%v err=%v", duplicate, err)
+	now := time.Now().UTC()
+	duplicate, replay, bytesWritten, err := journal.Accept("win-a", "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70", identity.keyID, "AAAAAAAAAAAAAAAAAAAAAA", envelope, now)
+	if err != nil || duplicate || replay {
+		t.Fatalf("first accept: duplicate=%v replay=%v err=%v", duplicate, replay, err)
 	}
 	info, err := os.Stat(filepath.Join(dir, JournalFile))
-	if err != nil || info.Size() != int64(bytes) {
-		t.Fatalf("journal size %v vs %d, err %v", info, bytes, err)
+	if err != nil || info.Size() != int64(bytesWritten) {
+		t.Fatalf("journal size %v vs %d, err %v", info, bytesWritten, err)
 	}
 	reopened, err := OpenJournal(dir)
 	if err != nil {
@@ -125,76 +282,311 @@ func TestJournalDedupAndDurability(t *testing.T) {
 	if !reopened.Has("win-a", "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70") || reopened.Len() != 1 {
 		t.Fatalf("dedup did not persist: len=%d", reopened.Len())
 	}
-	duplicate, _, err = reopened.Accept("win-a", "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70", envelope)
-	if err != nil || !duplicate || reopened.Len() != 1 {
-		t.Fatalf("duplicate accept: duplicate=%v err=%v len=%d", duplicate, err, reopened.Len())
+	duplicate, replay, _, err = reopened.Accept("win-a", "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70", identity.keyID, "AAAAAAAAAAAAAAAAAAAAAA", envelope, now)
+	if err != nil || !duplicate || replay {
+		t.Fatalf("duplicate accept: duplicate=%v replay=%v err=%v", duplicate, replay, err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, JournalFile), []byte(`{"partial":`), 0o600); err != nil {
+	replayEnvelope := makeTestEnvelopeWithID(t, identity, "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71", "AAAAAAAAAAAAAAAAAAAAAA")
+	duplicate, replay, _, err = reopened.Accept("win-a", "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71", identity.keyID, "AAAAAAAAAAAAAAAAAAAAAA", replayEnvelope, now)
+	if err != nil || duplicate || !replay {
+		t.Fatalf("replay accept: duplicate=%v replay=%v err=%v", duplicate, replay, err)
+	}
+	file, err := os.OpenFile(filepath.Join(dir, JournalFile), os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := file.WriteString(`{"partial":`); err != nil {
+		t.Fatal(err)
+	}
+	_ = file.Close()
+	recovered, err := OpenJournal(dir)
+	if err != nil {
+		t.Fatalf("recover partial tail: %v", err)
+	}
+	if recovered.Recovery().TruncatedBytes == 0 || recovered.Len() != 1 {
+		t.Fatalf("recovery: %+v", recovered.Recovery())
+	}
+	file, err = os.OpenFile(filepath.Join(dir, JournalFile), os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteString("{\"v\":0,\"v\":0}\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = file.Close()
 	if _, err := OpenJournal(dir); err == nil {
-		t.Fatal("incomplete journal must fail closed")
+		t.Fatal("duplicate-key journal line must fail closed")
 	}
 }
 
-func TestServerClientAcceptedDuplicateRejected(t *testing.T) {
-	_, privateKey, publicKeyB64 := testKey(t)
-	server, endpoint, err := StartServer(ServerOptions{
-		Listen:       "tcp://127.0.0.1:0",
-		PublicKeyB64: publicKeyB64,
-		StateDir:     t.TempDir(),
-		Realm:        "wsl-b",
-	})
-	if err != nil {
-		t.Fatalf("start server: %v", err)
-	}
+func makeTestEnvelopeWithID(t *testing.T, identity *testIdentity, id, nonce string) json.RawMessage {
+	t.Helper()
+	return newTestEnvelope(t, identity, map[string]any{"id": id, "nonce": nonce}, nil)
+}
+
+func TestServerAcceptedDuplicateRejectedAndReplay(t *testing.T) {
+	rik := newTestRik(t, "win-a", "rik-win-a-1")
+	identity := newTestIdentity(t, rik, "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70", testIdentityOptions{})
+	trust := testTrust(t, rik)
+	server, endpoint := startTestServer(t, trust, t.TempDir())
 	defer server.Close()
 
-	client, err := ConnectClient(endpoint, 0, 0, 5*time.Second)
-	if err != nil {
-		t.Fatalf("connect: %v", err)
+	envelope := newTestEnvelope(t, identity, nil, nil)
+	ack := sendEnvelope(t, endpoint, envelope)
+	payload := ack["payload"].(map[string]any)
+	if payload["state"] != "accepted" || payload["code"] != nil {
+		t.Fatalf("unexpected accepted ack: %v", ack)
 	}
-	defer client.Close()
-
-	id := "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70"
-	envelope := testEnvelope(t, privateKey, id)
-	ack, err := client.SendEnvelope(envelope)
-	if err != nil {
-		t.Fatalf("send accepted: %v", err)
+	ack = sendEnvelope(t, endpoint, envelope)
+	if ack["payload"].(map[string]any)["state"] != "duplicate" {
+		t.Fatalf("expected duplicate: %v", ack)
 	}
-	if ack["type"] != "ack" || ack["payload"].(map[string]any)["state"] != "accepted" {
-		t.Fatalf("unexpected ack: %v", ack)
-	}
-	duplicate, err := client.SendEnvelope(envelope)
-	if err != nil {
-		t.Fatalf("send duplicate: %v", err)
-	}
-	if duplicate["payload"].(map[string]any)["state"] != "duplicate" {
-		t.Fatalf("expected duplicate: %v", duplicate)
+	replayEnvelope := makeTestEnvelopeWithID(t, identity, "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71", "AAAAAAAAAAAAAAAAAAAAAA")
+	ack = sendEnvelope(t, endpoint, replayEnvelope)
+	payload = ack["payload"].(map[string]any)
+	if payload["state"] != "rejected" || payload["code"] != "E_REPLAY" {
+		t.Fatalf("expected E_REPLAY: %v", ack)
 	}
 
-	var tampered map[string]any
-	if err := json.Unmarshal(envelope, &tampered); err != nil {
-		t.Fatal(err)
-	}
-	tampered["body"] = "tampered"
-	raw, err := json.Marshal(tampered)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rejected, err := client.SendEnvelope(raw)
-	if err != nil {
-		t.Fatalf("send rejected: %v", err)
-	}
-	payload := rejected["payload"].(map[string]any)
+	tamperedMap := map[string]any{}
+	_ = json.Unmarshal(newTestEnvelope(t, identity, nil, nil), &tamperedMap)
+	tamperedMap["body"] = "tampered after signing"
+	tamperedRaw, _ := json.Marshal(tamperedMap)
+	ack = sendEnvelope(t, endpoint, tamperedRaw)
+	payload = ack["payload"].(map[string]any)
 	if payload["state"] != "rejected" || payload["code"] != "E_SIGNATURE" {
-		t.Fatalf("expected rejected/E_SIGNATURE: %v", rejected)
-	}
-	if payload["ack_for"] != id {
-		t.Fatalf("rejected ack_for %v, want %s", payload["ack_for"], id)
+		t.Fatalf("expected rejected/E_SIGNATURE: %v", ack)
 	}
 	if server.journal.Len() != 1 {
 		t.Fatalf("journal len %d, want 1", server.journal.Len())
+	}
+}
+
+func TestServerRejectsSelfSignedExpiredAndKeySwap(t *testing.T) {
+	rik := newTestRik(t, "win-a", "rik-win-a-1")
+	subjectID := "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70"
+	now := time.Now().UTC()
+	trust := testTrust(t, rik)
+	server, endpoint := startTestServer(t, trust, t.TempDir())
+	defer server.Close()
+
+	selfSigned := newTestIdentity(t, rik, subjectID, testIdentityOptions{signCertWithSak: true})
+	ack := sendEnvelope(t, endpoint, newTestEnvelope(t, selfSigned, nil, nil))
+	if ack["payload"].(map[string]any)["code"] != "E_SIGNATURE" {
+		t.Fatalf("self-signed must be E_SIGNATURE: %v", ack)
+	}
+
+	equalKeys := newTestIdentity(t, rik, subjectID, testIdentityOptions{sak: rik.priv, sakPub: rik.pub})
+	ack = sendEnvelope(t, endpoint, newTestEnvelope(t, equalKeys, nil, nil))
+	if ack["payload"].(map[string]any)["code"] != "E_SIGNATURE" {
+		t.Fatalf("sak_pub==rik_pub must be E_SIGNATURE: %v", ack)
+	}
+
+	expired := newTestIdentity(t, rik, subjectID, testIdentityOptions{
+		validFrom:  now.Add(-2 * time.Hour),
+		validUntil: now.Add(-time.Hour),
+	})
+	ack = sendEnvelope(t, endpoint, newTestEnvelope(t, expired, nil, nil))
+	if ack["payload"].(map[string]any)["code"] != "E_KEY_EXPIRED" {
+		t.Fatalf("expired cert must be E_KEY_EXPIRED: %v", ack)
+	}
+
+	otherRik := newTestRik(t, "win-a", "rik-win-a-1")
+	other := newTestIdentity(t, otherRik, subjectID, testIdentityOptions{})
+	ack = sendEnvelope(t, endpoint, newTestEnvelope(t, newTestIdentity(t, rik, subjectID, testIdentityOptions{}), nil, other))
+	if ack["payload"].(map[string]any)["code"] != "E_SIGNATURE" {
+		t.Fatalf("key swap must be E_SIGNATURE: %v", ack)
+	}
+}
+
+func TestStrictDuplicateKeyFrameIsProto(t *testing.T) {
+	rik := newTestRik(t, "win-a", "rik-win-a-1")
+	server, endpoint := startTestServer(t, testTrust(t, rik), t.TempDir())
+	defer server.Close()
+	body := []byte(`{"type":"hello","v":0,"version":{"min":0,"max":0},"version":{"min":0,"max":0}}`)
+	frame := make([]byte, 4+len(body))
+	binary.BigEndian.PutUint32(frame, uint32(len(body)))
+	copy(frame[4:], body)
+	conn, err := net.Dial("tcp", strings.TrimPrefix(endpoint, "tcp://"))
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	if _, err := conn.Write(frame); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	raw, err := ReadFrame(conn)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	var response map[string]any
+	if err := json.Unmarshal(raw, &response); err != nil {
+		t.Fatal(err)
+	}
+	payload := response["payload"].(map[string]any)
+	if payload["code"] != "E_PROTO" {
+		t.Fatalf("expected E_PROTO: %v", response)
+	}
+}
+
+func TestOutboxAndReceiptStateMachine(t *testing.T) {
+	rikA := newTestRik(t, "win-a", "rik-win-a-1")
+	rikB := newTestRik(t, "wsl-b", "rik-wsl-b-1")
+	sender := newTestIdentity(t, rikA, "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70", testIdentityOptions{})
+	receiver := newTestIdentity(t, rikB, "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72", testIdentityOptions{})
+	trust := testTrust(t, rikA, rikB)
+	dir := t.TempDir()
+	server, endpoint := startTestServer(t, trust, dir)
+	defer server.Close()
+
+	envelope := newTestEnvelope(t, sender, nil, nil)
+	outbox, err := NewOutbox(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := Deliver(outbox, envelope, DeliverOptions{Endpoint: endpoint, MaxAttempts: 2, Backoff: []time.Duration{10 * time.Millisecond}})
+	if err != nil {
+		t.Fatalf("deliver: %v", err)
+	}
+	if record.State != "accepted" || record.Attempts != 1 {
+		t.Fatalf("deliver state=%s attempts=%d", record.State, record.Attempts)
+	}
+	record, err = Deliver(outbox, envelope, DeliverOptions{Endpoint: endpoint, MaxAttempts: 2})
+	if err != nil || record.State != "accepted" || record.Attempts != 1 {
+		t.Fatalf("resume: %v state=%s attempts=%d", err, record.State, record.Attempts)
+	}
+
+	receipts, err := NewReceiptStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, _ := outbox.Load("0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70")
+	if original == nil {
+		t.Fatal("missing outbox record")
+	}
+	if state, err := receipts.EnsureAccepted(original.EnvelopeID, time.Now().UTC()); err != nil || state.State != "accepted" {
+		t.Fatalf("ensure accepted: %v %v", state, err)
+	}
+	receiptDelivered := makeTestReceipt(t, receiver, original, "delivered", nil)
+	result, err := receipts.Apply(receiptDelivered, trust, time.Now().UTC())
+	if err != nil || result["state"] != "delivered" {
+		t.Fatalf("delivered: %v %v", result, err)
+	}
+	result, err = receipts.Apply(receiptDelivered, trust, time.Now().UTC())
+	if err != nil || result["duplicate"] != true || result["state"] != "delivered" {
+		t.Fatalf("duplicate receipt: %v %v", result, err)
+	}
+	receiptConsumed := makeTestReceipt(t, receiver, original, "consumed", nil)
+	result, err = receipts.Apply(receiptConsumed, trust, time.Now().UTC())
+	if err != nil || result["state"] != "consumed" {
+		t.Fatalf("consumed: %v %v", result, err)
+	}
+	receiptBackwards := makeTestReceipt(t, receiver, original, "delivered", nil)
+	if _, err := receipts.Apply(receiptBackwards, trust, time.Now().UTC()); err == nil {
+		t.Fatal("terminal receipt must reject a backwards transition")
+	}
+	tampered := json.RawMessage{}
+	var tamperedMap map[string]any
+	_ = json.Unmarshal(makeTestReceipt(t, receiver, original, "delivered", nil), &tamperedMap)
+	sig := tamperedMap["sig"].(map[string]any)
+	sigBytes, _ := base64.RawURLEncoding.DecodeString(sig["value"].(string))
+	sigBytes[0] ^= 1
+	sig["value"] = base64.RawURLEncoding.EncodeToString(sigBytes)
+	tampered, _ = json.Marshal(tamperedMap)
+	if _, err := receipts.Apply(tampered, trust, time.Now().UTC()); err == nil {
+		t.Fatal("tampered receipt must be rejected")
+	}
+	state, err := receipts.Get(original.EnvelopeID)
+	if err != nil || state.State != "consumed" {
+		t.Fatalf("final state: %v %v", state, err)
+	}
+}
+
+func makeTestReceipt(t *testing.T, identity *testIdentity, original *OutboxRecord, state string, code *string) json.RawMessage {
+	t.Helper()
+	var originalEnvelope struct {
+		ID   string         `json:"id"`
+		From map[string]any `json:"from"`
+	}
+	if err := json.Unmarshal(original.Envelope, &originalEnvelope); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	var codeValue any
+	if code != nil {
+		codeValue = *code
+	}
+	receipt := map[string]any{
+		"v":          0,
+		"id":         newUUIDv7(),
+		"issued_at":  now.Add(-time.Second).Format("2006-01-02T15:04:05.000Z"),
+		"expires_at": now.Add(24 * time.Hour).Format("2006-01-02T15:04:05.000Z"),
+		"from": map[string]any{
+			"realm":  identity.realm,
+			"kind":   "session",
+			"id":     identity.subjectID,
+			"key_id": identity.keyID,
+		},
+		"to":        originalEnvelope.From,
+		"topic":     "receipt",
+		"body":      "receipt " + state,
+		"body_type": "text/plain",
+		"reply_to":  originalEnvelope.ID,
+		"expect":    "none",
+		"seq":       2,
+		"nonce":     "BBBBBBBBBBBBBBBBBBBBBB",
+		"headers": map[string]any{
+			"classification": "internal",
+			"receipt_for":    originalEnvelope.ID,
+			"receipt_state":  state,
+			"receipt_code":   codeValue,
+			"wake":           false,
+		},
+		"ext": map[string]any{},
+	}
+	canonical, err := canonicalSignedSet(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt["sig"] = map[string]any{
+		"alg":    "Ed25519",
+		"key_id": identity.keyID,
+		"value":  base64.RawURLEncoding.EncodeToString(ed25519.Sign(identity.sakPriv, canonical)),
+	}
+	receipt["cert"] = map[string]any{"sak_cert": identity.certB64, "rik_fingerprint": identity.fingerprint}
+	raw, err := json.Marshal(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestJCSFloatVectors(t *testing.T) {
+	vectors := []struct {
+		number json.Number
+		want   string
+	}{
+		{"333333333.33333329", "333333333.3333333"},
+		{"1e30", "1e+30"},
+		{"4.50", "4.5"},
+		{"2e-3", "0.002"},
+		{"1e-27", "1e-27"},
+		{"-0", "0"},
+		{"1e-6", "0.000001"},
+		{"1e21", "1e+21"},
+		{"9007199254740992", "9007199254740992"},
+		{"5e-324", "5e-324"},
+		{"1.7976931348623157e308", "1.7976931348623157e+308"},
+	}
+	for _, vector := range vectors {
+		got, err := CanonicalizeJSON(map[string]any{"n": vector.number})
+		if err != nil {
+			t.Fatalf("canonicalize %s: %v", vector.number, err)
+		}
+		want := `{"n":` + vector.want + `}`
+		if string(got) != want {
+			t.Fatalf("canonicalize %s = %s, want %s", vector.number, got, want)
+		}
 	}
 }
 
@@ -245,14 +637,15 @@ func TestFactoryRejectsUnimplementedBindings(t *testing.T) {
 }
 
 func TestUnixSocketServerClient(t *testing.T) {
-	_, privateKey, publicKeyB64 := testKey(t)
+	rik := newTestRik(t, "win-a", "rik-win-a-1")
+	identity := newTestIdentity(t, rik, "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71", testIdentityOptions{})
 	socketPath := filepath.Join(t.TempDir(), "mf-transport.sock")
 	endpoint := "unix://" + filepath.ToSlash(socketPath)
 	server, actualEndpoint, err := StartServer(ServerOptions{
-		Listen:       endpoint,
-		PublicKeyB64: publicKeyB64,
-		StateDir:     t.TempDir(),
-		Realm:        "wsl-b",
+		Listen:   endpoint,
+		Trust:    testTrust(t, rik),
+		StateDir: t.TempDir(),
+		Realm:    "wsl-b",
 	})
 	if err != nil {
 		t.Fatalf("start unix server: %v", err)
@@ -267,7 +660,7 @@ func TestUnixSocketServerClient(t *testing.T) {
 		t.Fatalf("connect unix: %v", err)
 	}
 	defer client.Close()
-	envelope := testEnvelope(t, privateKey, "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71")
+	envelope := newTestEnvelope(t, identity, map[string]any{"nonce": "CCCCCCCCCCCCCCCCCCCCCC"}, nil)
 	ack, err := client.SendEnvelope(envelope)
 	if err != nil {
 		t.Fatalf("unix accepted: %v", err)

@@ -1,11 +1,10 @@
 package transport
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net"
+	"os"
 	"sync"
 	"time"
 )
@@ -13,38 +12,27 @@ import (
 // ServerOptions configures the local transport server. Listen accepts tcp://,
 // pipe:// (Windows) and unix:// endpoints; TLS is a fail-closed skeleton.
 type ServerOptions struct {
-	Listen       string
-	PublicKeyB64 string
-	StateDir     string
-	Realm        string
-	Broker       string
-	TLS          bool
+	Listen    string
+	TrustFile string
+	Trust     *TrustStore
+	StateDir  string
+	Realm     string
+	Broker    string
+	TLS       bool
+	Now       func() time.Time
 }
 
 // Server is a running local transport listener.
 type Server struct {
-	ln      net.Listener
-	journal *Journal
-	opts    ServerOptions
-	wg      sync.WaitGroup
-	mu      sync.Mutex
-	conns   map[net.Conn]struct{}
-	done    chan struct{}
-	once    sync.Once
-}
-
-func decodePublicKey(text string) error {
-	raw, err := base64.RawURLEncoding.DecodeString(text)
-	if err != nil {
-		raw, err = base64.URLEncoding.DecodeString(text)
-	}
-	if err != nil {
-		return errors.New("--public-key must be base64url")
-	}
-	if len(raw) != 32 {
-		return fmt.Errorf("--public-key must decode to 32 bytes, got %d", len(raw))
-	}
-	return nil
+	ln       net.Listener
+	journal  *Journal
+	opts     ServerOptions
+	wg       sync.WaitGroup
+	mu       sync.Mutex
+	conns    map[net.Conn]struct{}
+	done     chan struct{}
+	once     sync.Once
+	endpoint string
 }
 
 // StartServer opens the journal and starts the local listener. The returned
@@ -56,11 +44,18 @@ func StartServer(opts ServerOptions) (*Server, string, error) {
 	if opts.TLS {
 		return nil, "", notImplemented("tls", "is not implemented in this slice")
 	}
-	if opts.PublicKeyB64 == "" {
-		return nil, "", errors.New("--public-key is required")
+	if opts.Trust == nil {
+		if opts.TrustFile == "" {
+			return nil, "", errors.New("--trust <file> is required (certificate/SAK chain trust store)")
+		}
+		trust, err := LoadTrustFile(opts.TrustFile)
+		if err != nil {
+			return nil, "", err
+		}
+		opts.Trust = trust
 	}
-	if err := decodePublicKey(opts.PublicKeyB64); err != nil {
-		return nil, "", err
+	if opts.StateDir == "" {
+		return nil, "", errors.New("--state-dir is required")
 	}
 	if opts.Realm == "" {
 		opts.Realm = "local"
@@ -71,7 +66,15 @@ func StartServer(opts ServerOptions) (*Server, string, error) {
 	if opts.Broker == "" {
 		opts.Broker = "mf-go"
 	}
-	journal, err := OpenJournal(opts.StateDir)
+	now := time.Now().UTC()
+	if opts.Now != nil {
+		now = opts.Now().UTC()
+	}
+	journal, err := OpenJournal(opts.StateDir, JournalOptions{
+		ReplayTTL:      time.Duration(opts.Trust.Defaults.ReplayTTLSeconds) * time.Second,
+		ReplayCapacity: opts.Trust.Defaults.ReplayCapacity,
+		Now:            now,
+	})
 	if err != nil {
 		return nil, "", err
 	}
@@ -79,7 +82,7 @@ func StartServer(opts ServerOptions) (*Server, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	server := &Server{ln: listener, journal: journal, opts: opts, conns: make(map[net.Conn]struct{}), done: make(chan struct{})}
+	server := &Server{ln: listener, journal: journal, opts: opts, conns: make(map[net.Conn]struct{}), done: make(chan struct{}), endpoint: endpoint}
 	go server.acceptLoop()
 	return server, endpoint, nil
 }
@@ -101,6 +104,13 @@ func (s *Server) acceptLoop() {
 			s.handle(conn)
 		}()
 	}
+}
+
+func (s *Server) now() time.Time {
+	if s.opts.Now != nil {
+		return s.opts.Now().UTC()
+	}
+	return time.Now().UTC()
 }
 
 func (s *Server) handle(conn net.Conn) {
@@ -163,7 +173,7 @@ func (s *Server) handle(conn net.Conn) {
 		"v":            0,
 		"version":      map[string]int{"min": 0, "max": 0},
 		"impl":         "go",
-		"capabilities": []string{"ack", "dedup", "spool"},
+		"capabilities": []string{"ack", "dedup", "spool", "cert-chain", "replay-cache"},
 		"realm":        s.opts.Realm,
 	}) {
 		return
@@ -209,18 +219,42 @@ func (s *Server) handleEnvelope(conn net.Conn, raw json.RawMessage, cid string) 
 		}
 		return false
 	}
-	admission := Admit(envelopeRaw, s.opts.PublicKeyB64)
+	admission := ValidateEnvelopeChain(envelopeRaw, s.opts.Trust, s.now())
 	if !admission.OK {
 		if admission.Kind == "frame" {
 			_ = send(ErrorFrame(admission.Code, admission.Message, cid))
 			return false
 		}
-		return send(AckFrame(admission.MsgID, "rejected", admission.Code, s.opts.Realm, s.opts.Broker, streamID))
+		ackFor := admission.MsgID
+		if ackFor == "" {
+			var meta struct {
+				ID string `json:"id"`
+			}
+			_ = json.Unmarshal(envelopeRaw, &meta)
+			ackFor = meta.ID
+		}
+		return send(AckFrame(ackFor, "rejected", admission.Code, s.opts.Realm, s.opts.Broker, streamID))
 	}
-	duplicate, _, err := s.journal.Accept(admission.OriginRealm, admission.MsgID, envelopeRaw)
+	if os.Getenv("MF_TRANSPORT_CRASH_BEFORE_APPEND") == "1" {
+		os.Exit(98)
+	}
+	duplicate, replay, _, err := s.journal.Accept(
+		admission.OriginRealm,
+		admission.MsgID,
+		admission.KeyID,
+		admission.Nonce,
+		envelopeRaw,
+		s.now(),
+	)
 	if err != nil {
 		_ = send(ErrorFrame("E_INTERNAL", "journal append failed: "+err.Error(), cid))
 		return false
+	}
+	if replay {
+		return send(AckFrame(admission.MsgID, "rejected", "E_REPLAY", s.opts.Realm, s.opts.Broker, streamID))
+	}
+	if os.Getenv("MF_TRANSPORT_CRASH_AFTER_APPEND") == "1" && !duplicate {
+		os.Exit(99)
 	}
 	state := "accepted"
 	if duplicate {
@@ -241,5 +275,20 @@ func (s *Server) Close() error {
 		s.mu.Unlock()
 	})
 	s.wg.Wait()
+	if s.endpoint != "" {
+		if parsed, err := parseEndpoint(s.endpoint); err == nil && parsed.Kind == "unix" {
+			_ = os.Remove(parsed.Path)
+		}
+	}
 	return nil
+}
+
+// Recovery exposes the journal startup repair summary.
+func (s *Server) Recovery() Recovery {
+	return s.journal.Recovery()
+}
+
+// TrustRealms exposes the configured peer realm names for the ready line.
+func (s *Server) TrustRealms() []string {
+	return s.opts.Trust.Realms()
 }

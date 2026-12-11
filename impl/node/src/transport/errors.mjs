@@ -9,11 +9,25 @@ export const ERROR_TABLE = {
   E_VERSION: { num: 1001, retryable: false },
   E_UNSUPPORTED: { num: 1002, retryable: false },
   E_TOO_LARGE: { num: 1003, retryable: false },
+  E_REALM_UNKNOWN: { num: 2001, retryable: false },
   E_SIGNATURE: { num: 2004, retryable: false },
+  E_KEY_EXPIRED: { num: 2005, retryable: false },
+  E_KEY_REVOKED: { num: 2006, retryable: false },
   E_REPLAY: { num: 2007, retryable: false },
+  E_CLOCK: { num: 2008, retryable: false },
+  E_POLICY: { num: 3000, retryable: false },
+  E_TTL_EXPIRED: { num: 3003, retryable: false },
+  E_DELIVERY_FAILED: { num: 4002, retryable: false },
   E_INTERNAL: { num: 5000, retryable: true },
+  E_UNAVAILABLE: { num: 5001, retryable: true },
   E_SHUTDOWN: { num: 5002, retryable: true },
 };
+
+export const RETRYABLE_CODES = new Set(
+  Object.entries(ERROR_TABLE)
+    .filter(([, meta]) => meta.retryable)
+    .map(([code]) => code)
+);
 
 export function timestamp(now = new Date()) {
   return now.toISOString();

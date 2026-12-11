@@ -9,6 +9,10 @@ import { TransportClient, TransportError } from "./client.mjs";
 import { transportStatus } from "./status.mjs";
 import { Journal } from "./journal.mjs";
 import { TransportNotImplementedError } from "./bindings.mjs";
+import { loadTrustFile, TrustError } from "./trust.mjs";
+import { Outbox, OutboxError, deliver, summarize } from "./outbox.mjs";
+import { ReceiptStore, ReceiptError } from "./receipt.mjs";
+import { parseStrictJson } from "./strict-json.mjs";
 
 function option(args, name, fallback = null) {
   const index = args.indexOf(name);
@@ -19,25 +23,61 @@ function hasFlag(args, name) {
   return args.includes(name);
 }
 
+function integerOption(args, name, fallback) {
+  const raw = option(args, name);
+  if (raw === null) return fallback;
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${name} must be a positive integer`);
+  return value;
+}
+
+function backoffOption(args) {
+  const raw = option(args, "--backoff-ms");
+  if (raw === null) return [1000, 2000, 5000, 15000, 60000];
+  const values = raw
+    .split(",")
+    .map((part) => Number(part.trim()))
+    .filter((value) => Number.isFinite(value) && value >= 0);
+  if (values.length === 0) throw new Error("--backoff-ms must be a comma-separated list of milliseconds");
+  return values;
+}
+
 function writeJson(value) {
   process.stdout.write(`${JSON.stringify(value)}\n`);
 }
 
+function readJsonFile(file, label) {
+  let value;
+  try {
+    value = parseStrictJson(fs.readFileSync(file), { requireObject: true });
+  } catch (err) {
+    throw new Error(`${label} is not strict JSON: ${err.message}`);
+  }
+  return value;
+}
+
 async function serve(args) {
   const listen = option(args, "--listen", null);
+  const trustFile = option(args, "--trust");
   const publicKey = option(args, "--public-key");
   const stateDir = option(args, "--state-dir");
   const realm = option(args, "--realm", "local");
   const tls = hasFlag(args, "--tls");
-  if (!publicKey) throw new Error("transport-serve requires --public-key <base64url>");
+  if (publicKey) {
+    throw new Error("--public-key is no longer accepted; supply --trust <file> for certificate/SAK chain mode");
+  }
+  if (!trustFile) throw new Error("transport-serve requires --trust <file>");
   if (!stateDir) throw new Error("transport-serve requires --state-dir <dir>");
-  const instance = await startServer({ listen, publicKeyB64: publicKey, stateDir, realm, tls });
+  const trust = loadTrustFile(trustFile);
+  const instance = await startServer({ listen, trust, stateDir, realm, tls });
   process.stdout.write(
     `MF_TRANSPORT_READY ${JSON.stringify({
       impl: "node",
       binding: instance.binding,
       endpoint: instance.endpoint,
       pid: process.pid,
+      trust: trust.status(),
+      journal: instance.journal.recovery,
     })}\n`
   );
   await new Promise((resolve) => {
@@ -59,7 +99,7 @@ async function send(args) {
   let envelope = null;
   if (!hasFlag(args, "--handshake-only")) {
     if (!envelopeFile) throw new Error("transport-send requires --envelope-file or --handshake-only");
-    envelope = JSON.parse(fs.readFileSync(envelopeFile, "utf8"));
+    envelope = readJsonFile(envelopeFile, "envelope file");
   }
   const versionMin = Number(option(args, "--version-min", "0"));
   const versionMax = Number(option(args, "--version-max", String(versionMin)));
@@ -80,6 +120,72 @@ async function send(args) {
   }
 }
 
+async function deliverCommand(args) {
+  const endpoint = option(args, "--endpoint");
+  const envelopeFile = option(args, "--envelope-file");
+  const stateDir = option(args, "--state-dir");
+  if (!endpoint) throw new Error("transport-deliver requires --endpoint");
+  if (!envelopeFile) throw new Error("transport-deliver requires --envelope-file");
+  if (!stateDir) throw new Error("transport-deliver requires --state-dir");
+  const envelope = readJsonFile(envelopeFile, "envelope file");
+  const outbox = new Outbox(stateDir);
+  const record = await deliver(outbox, envelope, {
+    endpoint,
+    timeoutMs: integerOption(args, "--timeout-ms", 10000),
+    maxAttempts: integerOption(args, "--max-attempts", 8),
+    retryWindowMs: integerOption(args, "--retry-window-ms", 3600000),
+    backoffMs: backoffOption(args),
+  });
+  let receiptState = null;
+  if (record.state === "accepted" || record.state === "duplicate") {
+    receiptState = new ReceiptStore(stateDir).ensureAccepted(record.envelope_id).state;
+  }
+  writeJson({ ...summarize(record), receipt_state: receiptState, ack: record.last_ack_state });
+  return record.state === "accepted" || record.state === "duplicate" ? 0 : 2;
+}
+
+function outboxCommand(args) {
+  const stateDir = option(args, "--state-dir");
+  if (!stateDir) throw new Error("transport-outbox requires --state-dir");
+  const outbox = new Outbox(stateDir);
+  const id = option(args, "--id");
+  if (id) {
+    const record = outbox.get(id);
+    if (!record) {
+      writeJson({ ok: false, error: { code: "E_NOT_FOUND", message: `no outbox record ${id}` } });
+      return 2;
+    }
+    writeJson({ ok: true, item: { ...summarize(record), envelope: record.envelope } });
+    return 0;
+  }
+  writeJson({ ok: true, items: outbox.list().map((record) => summarize(record)) });
+  return 0;
+}
+
+function receiptApply(args) {
+  const stateDir = option(args, "--state-dir");
+  const trustFile = option(args, "--trust");
+  const receiptFile = option(args, "--receipt-file");
+  if (!stateDir) throw new Error("transport-receipt-apply requires --state-dir");
+  if (!trustFile) throw new Error("transport-receipt-apply requires --trust");
+  if (!receiptFile) throw new Error("transport-receipt-apply requires --receipt-file");
+  const trust = loadTrustFile(trustFile);
+  const receipt = readJsonFile(receiptFile, "receipt file");
+  const result = new ReceiptStore(stateDir).apply(receipt, trust);
+  writeJson({ ok: true, ...result });
+  return 0;
+}
+
+function receiptState(args) {
+  const stateDir = option(args, "--state-dir");
+  const msgId = option(args, "--msg-id");
+  if (!stateDir) throw new Error("transport-receipt-state requires --state-dir");
+  if (!msgId) throw new Error("transport-receipt-state requires --msg-id");
+  const state = new ReceiptStore(stateDir).get(msgId);
+  writeJson({ ok: state !== null, state });
+  return state === null ? 2 : 0;
+}
+
 function status() {
   writeJson(transportStatus());
   return 0;
@@ -89,7 +195,7 @@ function spool(args) {
   const stateDir = option(args, "--state-dir");
   if (!stateDir) throw new Error("transport-spool requires --state-dir");
   const journal = Journal.open(stateDir);
-  writeJson({ items: journal.list() });
+  writeJson({ items: journal.list(), journal: journal.recovery });
   return 0;
 }
 
@@ -101,6 +207,14 @@ export async function runTransportCli(args) {
         return await serve(args.slice(1));
       case "transport-send":
         return await send(args.slice(1));
+      case "transport-deliver":
+        return await deliverCommand(args.slice(1));
+      case "transport-outbox":
+        return outboxCommand(args.slice(1));
+      case "transport-receipt-apply":
+        return receiptApply(args.slice(1));
+      case "transport-receipt-state":
+        return receiptState(args.slice(1));
       case "transport-status":
         return status();
       case "transport-spool":
@@ -109,7 +223,12 @@ export async function runTransportCli(args) {
         throw new Error(`unknown transport command: ${command}`);
     }
   } catch (err) {
-    if (err instanceof TransportError) {
+    if (
+      err instanceof TransportError ||
+      err instanceof TrustError ||
+      err instanceof OutboxError ||
+      err instanceof ReceiptError
+    ) {
       writeJson({ ok: false, error: { code: err.code, message: err.message } });
       return 2;
     }

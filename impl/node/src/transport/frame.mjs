@@ -2,6 +2,11 @@
 //   4-byte big-endian length + UTF-8 JSON object; 0 < len <= 1 MiB.
 // This module is part of the P2 transport profile (docs/transport-v0.md), not a
 // change to the frozen wire spec. It performs no I/O and holds no state.
+//
+// The body is parsed with the strict parser (protocol §4.2–4.4): duplicate
+// object keys, depth > 32, invalid UTF-8 and non-finite numbers are E_PROTO.
+
+import { parseStrictJson } from "./strict-json.mjs";
 
 export const MAX_FRAME_BYTES = 1024 * 1024;
 
@@ -66,13 +71,9 @@ export class FrameDecoder {
       this.buffer = this.buffer.subarray(4 + length);
       let value;
       try {
-        value = JSON.parse(body.toString("utf8"));
-      } catch {
-        this.fail(proto("frame body is not valid UTF-8 JSON"));
-        return;
-      }
-      if (!value || typeof value !== "object" || Array.isArray(value)) {
-        this.fail(proto("frame body must be one JSON object"));
+        value = parseStrictJson(body, { requireObject: true });
+      } catch (err) {
+        this.fail(proto(`frame body is not strict JSON: ${err.message}`));
         return;
       }
       this.onFrame(value);

@@ -13,14 +13,29 @@ var errorTable = map[string]struct {
 	Num       int
 	Retryable bool
 }{
-	"E_PROTO":       {1000, false},
-	"E_VERSION":     {1001, false},
-	"E_UNSUPPORTED": {1002, false},
-	"E_TOO_LARGE":   {1003, false},
-	"E_SIGNATURE":   {2004, false},
-	"E_REPLAY":      {2007, false},
-	"E_INTERNAL":    {5000, true},
-	"E_SHUTDOWN":    {5002, true},
+	"E_PROTO":           {1000, false},
+	"E_VERSION":         {1001, false},
+	"E_UNSUPPORTED":     {1002, false},
+	"E_TOO_LARGE":       {1003, false},
+	"E_REALM_UNKNOWN":   {2001, false},
+	"E_SIGNATURE":       {2004, false},
+	"E_KEY_EXPIRED":     {2005, false},
+	"E_KEY_REVOKED":     {2006, false},
+	"E_REPLAY":          {2007, false},
+	"E_CLOCK":           {2008, false},
+	"E_POLICY":          {3000, false},
+	"E_TTL_EXPIRED":     {3003, false},
+	"E_DELIVERY_FAILED": {4002, false},
+	"E_INTERNAL":        {5000, true},
+	"E_UNAVAILABLE":     {5001, true},
+	"E_SHUTDOWN":        {5002, true},
+}
+
+// RetryableErrorCode reports whether the frozen error table classifies a code
+// as automatically retryable.
+func RetryableErrorCode(code string) bool {
+	meta, ok := errorTable[code]
+	return ok && meta.Retryable
 }
 
 func timestamp(t time.Time) string {
