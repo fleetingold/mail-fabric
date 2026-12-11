@@ -3,7 +3,7 @@
   "version": "1.0.0-p1",
   "private": true,
   "type": "module",
-  "description": "DSH Mail Fabric v2: frozen Protocol v0 as mf/1.0.0 (wire mf/0), language-neutral conformance harness, Rust/Go/Node skeletons",
+  "description": "Cross-platform message fabric for agents: frozen Protocol mf/1.0.0 (wire mf/0), language-neutral conformance harness, Node/Go/Rust implementations",
   "engines": {
     "node": ">=20"
   },
