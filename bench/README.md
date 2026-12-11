@@ -19,6 +19,17 @@ path or dedup. Measuring message throughput now would be fabricated.
 - **No default implementation is selected.** D2/D18 require the full matrix and owner
   review; control-path numbers must not be used to pick a winner.
 
+## Round 2 (2026-12-11) — L2 local envelope verification
+
+- Profile: `bench/l2-path.v0.json`; harness: `bench/l2-harness.mjs`.
+- Report: `bench/reports/20261211-l2-round1.md`.
+- Sizes: 1 KB / 64 KB / 1 MB-lab (under the 1 MiB control bound; 1 MB is lab-only per D17-A).
+- Measures local Ed25519 verification p50/p95 and a 100-pipelined-control-request proxy.
+- **NOT_IMPLEMENTED**: 1/100 network connections, QUIC, WSS, TLS, local IPC. No transport
+  numbers are invented.
+- No default implementation is selected; these are local verification latencies, not
+  Broker throughput.
+
 ## Planned full matrix (from ADR-002 §6)
 
 - Message sizes: 1 KB / 64 KB / 1 MB (1 MB is lab-only; production default 64 KiB).
@@ -44,7 +55,9 @@ cd impl/rust; cargo test; cargo build --release; cd ../..
 
 # Round-1 control path; --out writes raw JSON (use an evidence dir outside the repo).
 npm run bench:control
+npm run bench:l2
 node bench/harness.mjs --impl all --out <evidence>/bench-round1.json --report <evidence>/bench-round1.md
+node bench/l2-harness.mjs --impl all --out <evidence>/bench-l2-round1.json --report <evidence>/bench-l2-round1.md
 ```
 
 ## P2 deliverables (not started)

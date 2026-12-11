@@ -7,9 +7,11 @@
 | Rust | built skeleton | `target/release/mf-broker.exe conformance` | `cargo build --release` | Rust 1.99.1 + serde (available) |
 
 All three implement the same test-only control channel (`spec/control-v0.md`) and the same
-pure boundary guard (`docs/realm-boundary-v0.md`). None implements network transport,
-storage, key generation, dedup persistence or role/federation behavior. The frozen protocol
-release is `mf/1.0.0` (wire `mf/0`); implementation stays P1 skeleton until P2.
+pure boundary guard (`docs/realm-boundary-v0.md`). The P2 L2 slice adds shared
+`l2.envelope.verify`, `l2.dedup.check`, `l2.spool.append/list` and `l2.transport.info`
+(Ed25519 over JCS, durable state under `MF_L2_STATE_DIR`); all three pass **33/33** cases.
+There is still **no** transport, local IPC, store, key generation, cert/SAK chain or
+role/federation behavior. The frozen protocol release is `mf/1.0.0` (wire `mf/0`).
 
 ## Common rules
 

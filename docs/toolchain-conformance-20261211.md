@@ -76,7 +76,9 @@ implementation is selected; D2/D18-A require the full matrix and owner review.
 
 ## Not claimed
 
-- L2 behavior, L3 interop, local realm, Windows client, message transport/store/dedup.
+- Full L2 (only the scoped Ed25519/dedup/spool slice is green; see
+  `docs/l2-conformance-20261211.md`), L3 interop, local realm, Windows client, message
+  transport/store.
 - Bench numbers beyond the control path; no capacity or default-implementation conclusion.
 - Production readiness or any push.
 
@@ -89,3 +91,10 @@ pwsh -NoProfile -File scripts/freeze-evidence.ps1 `
 
 The evidence script refuses to overwrite an existing `MANIFEST.md`; choose a new directory
 for a re-run. The old pre-freeze and freeze-time evidence directories are preserved.
+
+## Follow-up (same day)
+
+The P2 L2 slice at `f7ffa8b` adds Ed25519 verify, durable dedup/spool and an L2-local bench:
+**33/33** shared cases, L1 still 213/0/9/0, unit tests 19/19. Transport/local IPC remains
+`NOT_IMPLEMENTED`. See `docs/l2-conformance-20261211.md` and
+`bench/reports/20261211-l2-round1.md`.

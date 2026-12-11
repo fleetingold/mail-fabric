@@ -130,6 +130,11 @@ suite: Node/Go/Rust **161 pass / 0 fail / 9 skipped / 0 unavailable** each; stri
 `bench/reports/20261211-round1.md`. The §5 statements above remain the freeze-time
 snapshot; they are not the current toolchain status.
 
+A further P2 slice at `f7ffa8b` adds shared Ed25519 envelope verification, durable dedup and
+a durable spool: **33/33 L2 cases pass** across Node/Go/Rust, with L1 still 213/0/9/0.
+Transport/local IPC remains **NOT_IMPLEMENTED** and is the L3 blocker. See
+`docs/l2-conformance-20261211.md` and `bench/reports/20261211-l2-round1.md`.
+
 ## 6. P2 split (summary)
 
 Full plan and commands: `docs/worktrees.md`.

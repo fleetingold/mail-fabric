@@ -1,27 +1,32 @@
-# P1 status — frozen Protocol v0, three implementations buildable
+# P1 status — frozen Protocol v0, three implementations buildable, scoped L2 green
 
 - **Status**: **Protocol v0 frozen as `mf/1.0.0`** (wire `mf/0`, `v=0`). The implementation
-  remains the **P1 skeleton**; L2/L3, local realm, Windows client and the full bench matrix
-  are still pending. P1 exit is **not** met.
+  remains a **P1/P2 skeleton**: a scoped L2 slice is green, but transport/local IPC, L3,
+  the local realm, Windows client and the full bench matrix are still pending. P1 exit is
+  **not** met.
 - **Freeze tag**: `mf/1.0.0` @ `43a76af9d0d52196a5a52e8918adf8ce0d83932e`; **freeze
   record**: `docs/freeze-mf-1.0.0.md`; **release manifest**:
   `spec/freeze-mf-1.0.0.json` (sha256 `2ee04aec…`, unchanged after the tag).
 - **Post-freeze toolchain run**: `6baab9e` — Go 1.27.5 and Rust 1.99.1 build and pass the
   same L1 suite; see `docs/toolchain-conformance-20261211.md`.
+- **L2 slice**: `f7ffa8b` — shared Ed25519/dedup/spool, 33/33 cases; see
+  `docs/l2-conformance-20261211.md`.
 - **Code history**: `384e1e6` (P1 code), `a47c97b` (evidence capture), `f953425` (P1 status),
-  `43a76af` (freeze), `6baab9e` (toolchain conformance + control-path bench).
+  `43a76af` (freeze), `6baab9e` (toolchain conformance + control-path bench), `f7ffa8b`
+  (L2/migration/bench L2).
 - **P0 baseline**: `mingyee_framework@cfa1868eb`; **P0 decision freeze**:
   `mingyee_framework@c807ec59a` (D1–D18 all A, ADR Accepted).
 - **Repository**: `C:\Users\USER\source\repos\mail-fabric` (independent repo, no remote).
 - **Evidence**: `C:\Users\USER\.dsh\obs-local\evidence\mail-fabric-p1-20261211\`
   — pre-freeze P1 run in the root, freeze-time run in `freeze-mf-1.0.0\`, toolchain run in
-  `freeze-mf-1.0.0-toolchains\`.
+  `freeze-mf-1.0.0-toolchains\`, L2 run in `l2-behavior-20261211\`.
 
 ## One-line
 
-Frozen `mf/1.0.0` + release manifest; L0 135/135, unit 16/16, Node/Go/Rust each L1
-161/0/9/0, strict all 213/0/9/0; control-path bench round 1 only. This is a spec freeze +
-P1 skeleton verification, not a full P1 exit or production claim.
+Frozen `mf/1.0.0` + release manifest; L0 135/135, unit 19/19, Node/Go/Rust each L1
+161/0/9/0, strict all 213/0/9/0, L2 33/33. Control-path and L2-local benches only;
+transport/local IPC is NOT_IMPLEMENTED. This is a spec freeze + scoped implementation
+verification, not a full P1 exit or production claim.
 
 ## Delivered
 
@@ -39,7 +44,9 @@ P1 skeleton verification, not a full P1 exit or production claim.
 | Go impl | `impl/go/` | **built** with Go 1.27.5; `go test ./...` + L1 green |
 | Rust impl | `impl/rust/` | **built** with Rust 1.99.1; `cargo test` + L1 green; `Cargo.lock` committed |
 | Boundary | `docs/realm-boundary-v0.md` | frozen config guard; live WSL check is P3 |
-| Bench | `bench/` | control-path round 1 measured; message/transport matrix pending |
+| L2 slice | `conformance/l2/`, `impl/*/src/l2*` | Ed25519 verify/dedup/spool/transport status; **33/33**; cert chain and transport not done |
+| Migration | `migrate/`, `docs/migration-import-20261211.md` | synthetic v1→v2 staging skeleton; no mailbox access |
+| Bench | `bench/` | control-path + L2-local rounds; transport/message matrix pending |
 | Worktrees | `docs/worktrees.md` | P2 three-worktree plan; Node behavior first |
 
 ## Verification
@@ -66,40 +73,45 @@ preserved; it is not the current state.
 | `mf-conformance run --impl go` | **161 pass, 0 fail, 9 skipped, 0 unavailable** |
 | `mf-conformance run --impl rust` | **161 pass, 0 fail, 9 skipped, 0 unavailable** |
 | `mf-conformance run --impl all` (strict) | **213 pass, 0 fail, 9 skipped, 0 unavailable** |
+| `node conformance/l2/run-l2.mjs --impl all` | **33/33 pass, 0 fail** |
+| `npm test` (incl. migration importer) | **19/19 pass, 0 fail** |
 | `node scripts/gen-p1-vectors.mjs` + diff | no diff |
 | `npm run verify:freeze` | manifest matches the spec tree |
 
 The 9 skips are the explicit L2/L3/bench `PENDING` scenarios; they are not green claims.
 No `--allow-unavailable` is used in the current run.
 
-## Bench round 1 (control path only)
+## Bench rounds (local only)
 
-`bench/control-path.v0.json` + `bench/harness.mjs`; report
-`bench/reports/20261211-round1.md`; raw JSON in the external evidence. It measures cold
-start, manifest/boundary control RTT, shutdown, working set and binary size for Node/Go/Rust
-(5 process samples, 100 measured requests each). Message throughput, connections, QUIC/WSS,
-ack/receipt, dedup persistence, kill -9 recovery, queue depth and CPU/GC are **not measured**
-because the skeletons do not implement them. No default implementation is selected.
+- **Control path** (`bench/control-path.v0.json`): cold start/RTT/shutdown/working set/
+  binary size, report `bench/reports/20261211-round1.md`.
+- **L2 local verify** (`bench/l2-path.v0.json`): Ed25519 verification at 1 KB/64 KB/1 MB-lab,
+  plus a 100-pipelined-control-request proxy; report `bench/reports/20261211-l2-round1.md`.
+- **NOT_IMPLEMENTED**: 1/100 network connections, QUIC/WSS/TLS, local IPC. No transport
+  numbers are invented. No default implementation is selected; these are not capacity
+  results (D2/D18-A).
 
 ## Not done / limits (not hidden as PASS)
 
 | Item | State | Why |
 |---|---|---|
-| Full P1 exit | **not done** | requires L2/L3, local realm, full bench report, Windows client |
-| Node L2 behavior | **pending (P2)** | signature chain, ack/receipt state machine, dedup persistence, crash recovery |
-| Go/Rust L2 behavior | **pending (P2)** | same; only L1 is green now |
+| Full P1 exit | **not done** | requires transport/L3, local realm, full bench report, Windows client |
+| L2 Ed25519/dedup/spool | **scoped slice green** | 33/33; no cert/SAK chain, no ack/receipt |
+| Local IPC/transport (Named Pipe/Unix socket/QUIC/WSS) | **NOT_IMPLEMENTED / blocker** | Needs a new P2 session/worktree; L3 interop blocked on it |
+| L2 ack/receipt state machine, crash recovery | **pending** | Larger L2 backlog beyond verify/dedup/spool |
 | Independent D3-A harness | **pending (P2)** | current Node harness is a bootstrap; D3-A requires Go/Python |
 | WSL live isolation | **blocked** | DSH runs as SYSTEM; WSL unsupported there; P3 |
-| Transport (QUIC/WSS) | **pending** | P2/P3; not normative in this freeze |
 | Role/federation/mobile | **pending** | P3/P5; D8/D10/D11/D12 decisions recorded |
-| Full bench matrix | **pending** | only control-path round 1; no message-path numbers |
+| Full bench matrix | **pending** | only control-path + L2-local; no connection/transport/message-path numbers |
 | Production / push | **none** | no service, no remote, no push |
 
 ## P2 division
 
-- **Node first**: full L2 behavior in `..\mail-fabric-node` (`impl/node`).
-- **Go/Rust**: keep buildable skeletons and L1 green in `..\mail-fabric-go` /
-  `..\mail-fabric-rust`; add behavior after Node's reference behavior.
+- **Node first**: local IPC/transport skeleton and the remaining L2 (cert/SAK chain,
+  ack/receipt, crash recovery) in `..\mail-fabric-node` (`impl/node`). The scoped
+  Ed25519/dedup/spool slice is already green in all three.
+- **Go/Rust**: keep L1 and the scoped L2 slice green in `..\mail-fabric-go` /
+  `..\mail-fabric-rust`; add transport/behavior after the Node reference design, not before.
 - All worktrees pin `mf/1.0.0`, run `npm run verify:freeze`, and do not edit
   `spec/`/`conformance/`. See `docs/worktrees.md`.
 

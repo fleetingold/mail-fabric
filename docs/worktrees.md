@@ -16,9 +16,9 @@ Create them only when P2 starts; all three branch from the freeze tag, not from 
 
 | Worktree | Path | Branch | Scope | Priority |
 |---|---|---|---|---|
-| `mail-fabric-node` | `..\mail-fabric-node` | `impl/node` | **Full behavior**: envelope signature/cert validation, ack/receipt state machine, dedup persistence, boundary guard; reference behavior for the other two | **first** |
-| `mail-fabric-go` | `..\mail-fabric-go` | `impl/go` | Buildable skeleton C0–C3; `go test`/build/L1 with the installed Go 1.27.5 | after Node behavior |
-| `mail-fabric-rust` | `..\mail-fabric-rust` | `impl/rust` | Buildable skeleton C0–C3; `cargo test`/build/L1 with the installed Rust 1.99.1 and crates | after Node behavior |
+| `mail-fabric-node` | `..\mail-fabric-node` | `impl/node` | **Local IPC/transport skeleton** plus remaining L2: cert/SAK chain, ack/receipt, crash recovery; reference behavior for the other two | **first** |
+| `mail-fabric-go` | `..\mail-fabric-go` | `impl/go` | Keep L1 + scoped L2 green; buildable skeleton C0–C3; transport after the Node reference design | after Node behavior |
+| `mail-fabric-rust` | `..\mail-fabric-rust` | `impl/rust` | Keep L1 + scoped L2 green; buildable skeleton C0–C3; transport after the Node reference design | after Node behavior |
 
 Commands (from the main worktree; do not run twice):
 
@@ -55,13 +55,14 @@ node conformance/bin/mf-conformance.mjs run --impl node   # or go / rust
 
 P2 order is deliberate:
 
-1. **Node**: complete the L2 behavior first (signature chain, ack/receipt transitions, dedup
-   write-before-delivery, crash recovery) because it is the runnable reference and the
-   fastest surface to extend. This is implementation priority, not protocol ownership.
-2. **Go**: keep the skeleton buildable and pass L1 with the installed Go 1.27.5; no behavior
-   claim before a real build/test run.
-3. **Rust**: keep it buildable and pass L1 with the installed Rust 1.99.1 and `serde`; do
-   not claim a build unless `cargo build --release` actually ran.
+1. **Node**: add the local IPC/transport skeleton and the remaining L2 (cert/SAK chain,
+   ack/receipt transitions, crash recovery) first because it is the runnable reference.
+   The shared Ed25519/dedup/spool slice is already green in all three. This is
+   implementation priority, not protocol ownership.
+2. **Go**: keep the skeleton buildable and L1 + scoped L2 green with the installed Go
+   1.27.5; add transport after the Node reference design.
+3. **Rust**: keep it buildable and L1 + scoped L2 green with the installed Rust 1.99.1 and
+   `serde`; add transport after the Node reference design.
 
 D3-A still applies: the Node harness is a P1 bootstrap. Before a broader "conformance
 green" claim, P2 must deliver the independent Go or Python black-box CLI. That is a gate,
@@ -73,6 +74,8 @@ not a waiver; the Node implementation must not define the protocol.
 - L0 135/135 in the worktree.
 - L1 per implementation: Node/Go/Rust **161 pass / 0 fail / 9 pending** each after a real
   build; strict all **213 pass / 0 fail / 9 pending**.
+- L2 scoped slice: **33/33** Node/Go/Rust; transport/local IPC still **NOT_IMPLEMENTED** and
+  is the L3 blocker.
 - Node/Go/Rust L1 green (currently 161/0/9/0 each); Node L2 green (P2).
 - No spec edits from an implementation branch; no merge that changes the freeze manifest.
 - No push. The main coordinator controls the milestone push after owner GO.

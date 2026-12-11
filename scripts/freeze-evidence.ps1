@@ -255,7 +255,7 @@ $hashes = ($artifactFiles | ForEach-Object {
 $manifestHash = Get-Sha256 $manifest
 $finalHead = (& git rev-parse HEAD 2>$null | Out-String).Trim()
 $evidenceTemplate = @'
-# Mail Fabric mf/1.0.0 freeze + toolchain evidence
+# Mail Fabric mf/1.0.0 freeze + L2/toolchain evidence
 
 - **Captured**: __CAPTURED__
 - **Repo**: __REPO__
