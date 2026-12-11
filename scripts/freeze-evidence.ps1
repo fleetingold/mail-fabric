@@ -1,10 +1,10 @@
-# mf/1.0.0 freeze evidence. Writes logs, JUnit, transcripts and MANIFEST.md outside the repo.
-# Does not touch the mailbox, roles, credentials, services, production or network listeners.
-# Existing evidence is immutable: this script refuses to overwrite a MANIFEST.md.
+# mf/1.0.0 freeze + toolchain evidence. Writes logs, JUnit, transcripts, bench data
+# and MANIFEST.md outside the repo. Does not touch mailbox/role/credentials, production,
+# services or the network. Existing evidence is immutable: refuses to overwrite MANIFEST.md.
 
 [CmdletBinding()]
 param(
-    [string]$EvidenceDir = (Join-Path $env:DSH_HOME 'obs-local/evidence/mail-fabric-p1-20261211/freeze-mf-1.0.0')
+    [string]$EvidenceDir = (Join-Path $env:DSH_HOME 'obs-local/evidence/mail-fabric-p1-20261211/freeze-mf-1.0.0-toolchains')
 )
 
 $ErrorActionPreference = 'Continue'
@@ -12,7 +12,15 @@ $repo = 'C:\Users\USER\source\repos\mail-fabric'
 $p0 = 'C:\Users\USER\source\repos\mingyee_framework'
 $p1InputCommit = 'c807ec59a1e37edf1fce8c3cfb03bc65d7e7629e'
 $p1InputPath = 'docs/计划/Mail-Fabric-v2-P1-输入冻结-20261211.md'
+$freezeTag = 'mf/1.0.0'
 Set-Location $repo
+
+# The toolchains are installed on this host but may not be on the current process PATH.
+foreach ($p in @('C:\Program Files\Go\bin', 'C:\ProgramData\chocolatey\bin')) {
+    if ((Test-Path -LiteralPath $p) -and (($env:PATH -split ';') -notcontains $p)) {
+        $env:PATH = "$p;$env:PATH"
+    }
+}
 
 if (Test-Path -LiteralPath (Join-Path $EvidenceDir 'MANIFEST.md')) {
     throw "Evidence already exists at $EvidenceDir; choose a new -EvidenceDir. Existing evidence is never overwritten."
@@ -35,14 +43,24 @@ function Invoke-Step {
         [string]$Exe,
         [string[]]$StepArgs,
         [string]$LogName,
+        [string]$WorkDir = $repo,
         [int]$Expected = 0
     )
     $log = Join-Path $EvidenceDir $LogName
     $start = Get-Date
-    $output = & $Exe @StepArgs 2>&1
-    $code = $LASTEXITCODE
+    Push-Location -LiteralPath $WorkDir
+    try {
+        $output = & $Exe @StepArgs 2>&1
+        $code = $LASTEXITCODE
+    }
+    finally {
+        Pop-Location
+    }
     $end = Get-Date
     $output | Tee-Object -FilePath $log | Out-Host
+    if (-not (Test-Path -LiteralPath $log)) {
+        New-Item -ItemType File -Path $log | Out-Null
+    }
     $steps.Add([pscustomobject]@{
         id       = $Id
         cmd      = "$Exe $($StepArgs -join ' ')"
@@ -56,14 +74,12 @@ function Invoke-Step {
 }
 
 # 00 environment and toolchains
-$goCommand = Get-Command go -ErrorAction SilentlyContinue
-$rustCommand = Get-Command rustc -ErrorAction SilentlyContinue
-$cargoCommand = Get-Command cargo -ErrorAction SilentlyContinue
-$goVersion = if ($goCommand) { (& go version 2>&1 | Out-String).Trim() } else { 'UNAVAILABLE (go not on PATH)' }
-$rustVersion = if ($rustCommand) { (& rustc --version 2>&1 | Out-String).Trim() } else { 'UNAVAILABLE (rustc not on PATH)' }
-$cargoVersion = if ($cargoCommand) { (& cargo --version 2>&1 | Out-String).Trim() } else { 'UNAVAILABLE (cargo not on PATH)' }
-$tag = (& git describe --tags --exact-match HEAD 2>$null | Out-String).Trim()
+$goVersion = if (Get-Command go -ErrorAction SilentlyContinue) { (& go version 2>&1 | Out-String).Trim() } else { 'UNAVAILABLE (go not on PATH)' }
+$rustVersion = if (Get-Command rustc -ErrorAction SilentlyContinue) { (& rustc --version 2>&1 | Out-String).Trim() } else { 'UNAVAILABLE (rustc not on PATH)' }
+$cargoVersion = if (Get-Command cargo -ErrorAction SilentlyContinue) { (& cargo --version 2>&1 | Out-String).Trim() } else { 'UNAVAILABLE (cargo not on PATH)' }
 $head = (& git rev-parse HEAD 2>$null | Out-String).Trim()
+$freezeCommit = (& git rev-parse "${freezeTag}^{commit}" 2>$null | Out-String).Trim()
+$describe = (& git describe --tags --always --dirty 2>$null | Out-String).Trim()
 $status = (& git status --porcelain=v1 2>$null | Out-String).Trim()
 $envText = @(
     "captured_at=$(Get-Date -Format o)",
@@ -76,7 +92,9 @@ $envText = @(
     "pwsh=$($PSVersionTable.PSVersion.ToString())",
     "os=$([System.Environment]::OSVersion.VersionString)",
     "repo_head=$head",
-    "repo_tag=$tag",
+    "repo_describe=$describe",
+    "freeze_tag=$freezeTag",
+    "freeze_commit=$freezeCommit",
     "repo_branch=$(& git rev-parse --abbrev-ref HEAD 2>$null)",
     "repo_status=$status",
     "go=$goVersion",
@@ -85,7 +103,7 @@ $envText = @(
 ) -join "`n"
 $envText | Set-Content -LiteralPath (Join-Path $EvidenceDir '00-environment.txt') -Encoding utf8
 
-# 01 freeze identity: tag, commit, release manifest, P0/P1 decision anchors
+# 01 freeze identity: tag/commit, release manifest, P0/P1 decision anchors
 $manifest = Join-Path $repo 'spec/freeze-mf-1.0.0.json'
 $p1InputHash = 'unavailable'
 if (Test-Path -LiteralPath $p0) {
@@ -97,10 +115,11 @@ $identity = @(
     "release=mf/1.0.0",
     "protocol=mf/0",
     "wire_major=0",
-    "tag=$tag",
-    "commit=$head",
-    "tag_object=$(& git rev-parse mf/1.0.0 2>$null)",
-    "tag_commit=$(& git rev-parse 'mf/1.0.0^{commit}' 2>$null)",
+    "freeze_tag=$freezeTag",
+    "freeze_tag_object=$(& git rev-parse $freezeTag 2>$null)",
+    "freeze_commit=$freezeCommit",
+    "head=$head",
+    "head_describe=$describe",
     "release_manifest=$manifest",
     "release_manifest_sha256=$(Get-Sha256 $manifest)",
     "p0_baseline=cfa1868eb79aa992c05ad2ba888122d6caf2f972",
@@ -112,12 +131,11 @@ $identity = @(
 ) -join "`n"
 $identity | Set-Content -LiteralPath (Join-Path $EvidenceDir '01-freeze-identity.txt') -Encoding utf8
 
-# 02 vector regeneration must be deterministic; 03 freeze manifest must match
+# 02 vectors are deterministic; 03 release manifest matches; 03b tamper check must fail
 $null = Invoke-Step -Id 'vectors-regenerate' -Exe 'node' -StepArgs @('scripts/gen-p1-vectors.mjs') -LogName '02-vector-regen.log'
 $null = Invoke-Step -Id 'vectors-diff' -Exe 'git' -StepArgs @('diff', '--exit-code', '--', 'spec/vectors') -LogName '02-vector-diff.log'
 $null = Invoke-Step -Id 'freeze-manifest-check' -Exe 'node' -StepArgs @('scripts/freeze-manifest.mjs', '--check') -LogName '03-freeze-manifest-check.log'
 
-# 03b negative tamper check: a mutated spec copy MUST fail the manifest check
 $negRoot = Join-Path $EvidenceDir ("negative-tamper-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Path $negRoot -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $repo 'spec') -Destination $negRoot -Recurse
@@ -138,7 +156,7 @@ $steps.Add([pscustomobject]@{
     log      = '03b-negative-tamper.log'
 })
 
-# 10/11/20/21: L0, unit tests, Node L1, all implementations
+# 10/11: L0 and unit tests
 $null = Invoke-Step -Id 'L0-lint' -Exe 'node' -StepArgs @(
     'conformance/bin/mf-conformance.mjs', 'lint',
     '--json', (Join-Path $EvidenceDir '10-lint.json'),
@@ -154,33 +172,58 @@ $testFiles = @(
 )
 $null = Invoke-Step -Id 'unit-tests' -Exe 'node' -StepArgs (@('--test') + $testFiles) -LogName '11-unit-tests.log'
 
+# 12-15: build/test Go and Rust with the installed toolchains
+$null = Invoke-Step -Id 'go-test' -Exe 'go' -StepArgs @('test', './...') -WorkDir (Join-Path $repo 'impl/go') -LogName '12-go-test.log'
+$null = Invoke-Step -Id 'go-build' -Exe 'go' -StepArgs @('build', '-trimpath', '-o', 'bin/mf-broker.exe', './cmd/mf-broker') -WorkDir (Join-Path $repo 'impl/go') -LogName '13-go-build.log'
+$null = Invoke-Step -Id 'cargo-test' -Exe 'cargo' -StepArgs @('test') -WorkDir (Join-Path $repo 'impl/rust') -LogName '14-cargo-test.log'
+$null = Invoke-Step -Id 'cargo-build' -Exe 'cargo' -StepArgs @('build', '--release') -WorkDir (Join-Path $repo 'impl/rust') -LogName '15-cargo-build.log'
+
+# 20-23: same conformance suite, one result per implementation and all together
 $null = Invoke-Step -Id 'L1-node' -Exe 'node' -StepArgs @(
     'conformance/bin/mf-conformance.mjs', 'run', '--impl', 'node',
     '--evidence', (Join-Path $EvidenceDir '20-conformance-node')
 ) -LogName '20-conformance-node.log'
-
+$null = Invoke-Step -Id 'L1-go' -Exe 'node' -StepArgs @(
+    'conformance/bin/mf-conformance.mjs', 'run', '--impl', 'go',
+    '--evidence', (Join-Path $EvidenceDir '21-conformance-go')
+) -LogName '21-conformance-go.log'
+$null = Invoke-Step -Id 'L1-rust' -Exe 'node' -StepArgs @(
+    'conformance/bin/mf-conformance.mjs', 'run', '--impl', 'rust',
+    '--evidence', (Join-Path $EvidenceDir '22-conformance-rust')
+) -LogName '22-conformance-rust.log'
 $null = Invoke-Step -Id 'L1-all' -Exe 'node' -StepArgs @(
-    'conformance/bin/mf-conformance.mjs', 'run', '--impl', 'all', '--allow-unavailable',
-    '--evidence', (Join-Path $EvidenceDir '21-conformance-all')
-) -LogName '21-conformance-all.log'
+    'conformance/bin/mf-conformance.mjs', 'run', '--impl', 'all',
+    '--evidence', (Join-Path $EvidenceDir '23-conformance-all')
+) -LogName '23-conformance-all.log'
 
-# 30/31/32: git and tag facts
+# 40: first-round control-path bench (no message-path claims)
+$null = Invoke-Step -Id 'bench-control-path' -Exe 'node' -StepArgs @(
+    'bench/harness.mjs', '--impl', 'all',
+    '--out', (Join-Path $EvidenceDir '40-bench/bench-round1.json'),
+    '--report', (Join-Path $EvidenceDir '40-bench/bench-round1.md')
+) -LogName '40-bench-control.log'
+
+# 30-34: git/tag facts (always write the status file, even when clean)
 & git update-index --refresh | Out-Null
-@(& git status --porcelain=v1 2>&1) | Set-Content -LiteralPath (Join-Path $EvidenceDir '30-git-status.txt') -Encoding utf8
+$statusOut = @(& git status --porcelain=v1 2>&1)
+if ($statusOut.Count -eq 0) { '' | Set-Content -LiteralPath (Join-Path $EvidenceDir '30-git-status.txt') -Encoding utf8 }
+else { $statusOut | Set-Content -LiteralPath (Join-Path $EvidenceDir '30-git-status.txt') -Encoding utf8 }
 @(& git rev-parse HEAD 2>&1) | Set-Content -LiteralPath (Join-Path $EvidenceDir '31-commit.txt') -Encoding utf8
 @(& git log --oneline -5 2>&1) | Set-Content -LiteralPath (Join-Path $EvidenceDir '32-git-log.txt') -Encoding utf8
-@(& git cat-file -p mf/1.0.0 2>&1) | Set-Content -LiteralPath (Join-Path $EvidenceDir '33-tag.txt') -Encoding utf8
-@(& git show --stat --oneline -1 2>&1) | Set-Content -LiteralPath (Join-Path $EvidenceDir '34-freeze-commit.txt') -Encoding utf8
+@(& git cat-file -p $freezeTag 2>&1) | Set-Content -LiteralPath (Join-Path $EvidenceDir '33-tag.txt') -Encoding utf8
+@(& git show --stat --oneline -1 2>&1) | Set-Content -LiteralPath (Join-Path $EvidenceDir '34-head-commit.txt') -Encoding utf8
 
 $artifactFiles = @(
     '10-lint.json', '10-lint-junit.xml', '11-unit-tests.log',
-    '20-conformance-node/run.json', '20-conformance-node/junit.xml', '20-conformance-node/transcript.log',
-    '20-conformance-node/command.json',
-    '21-conformance-all/run.json', '21-conformance-all/junit.xml', '21-conformance-all/transcript.log',
-    '21-conformance-all/command.json',
+    '12-go-test.log', '13-go-build.log', '14-cargo-test.log', '15-cargo-build.log',
+    '20-conformance-node/run.json', '20-conformance-node/junit.xml', '20-conformance-node/transcript.log', '20-conformance-node/command.json',
+    '21-conformance-go/run.json', '21-conformance-go/junit.xml', '21-conformance-go/transcript.log', '21-conformance-go/command.json',
+    '22-conformance-rust/run.json', '22-conformance-rust/junit.xml', '22-conformance-rust/transcript.log', '22-conformance-rust/command.json',
+    '23-conformance-all/run.json', '23-conformance-all/junit.xml', '23-conformance-all/transcript.log', '23-conformance-all/command.json',
+    '40-bench/bench-round1.json', '40-bench/bench-round1.md',
     '00-environment.txt', '01-freeze-identity.txt', '02-vector-diff.log',
     '03-freeze-manifest-check.log', '03b-negative-tamper.log',
-    '30-git-status.txt', '31-commit.txt', '32-git-log.txt', '33-tag.txt', '34-freeze-commit.txt'
+    '30-git-status.txt', '31-commit.txt', '32-git-log.txt', '33-tag.txt', '34-head-commit.txt'
 )
 
 $table = ($steps | ForEach-Object {
@@ -192,18 +235,17 @@ $hashes = ($artifactFiles | ForEach-Object {
 }) -join "`n"
 $manifestHash = Get-Sha256 $manifest
 $finalHead = (& git rev-parse HEAD 2>$null | Out-String).Trim()
-$finalTag = (& git describe --tags --exact-match HEAD 2>$null | Out-String).Trim()
 $evidenceTemplate = @'
-# Mail Fabric Protocol v0 freeze evidence — mf/1.0.0
+# Mail Fabric mf/1.0.0 freeze + toolchain evidence
 
 - **Captured**: __CAPTURED__
 - **Repo**: __REPO__
-- **Commit**: __HEAD__
-- **Tag**: __TAG__
+- **HEAD**: __HEAD__ (__DESCRIBE__)
+- **Freeze tag**: `__FREEZE_TAG__` @ `__FREEZE_COMMIT__`
 - **Release manifest**: `spec/freeze-mf-1.0.0.json` SHA256 `__MANIFEST_HASH__`
 - **P0 decision commit**: `mingyee_framework@__P1_COMMIT__`
-- **P1 input**: `__P1_PATH__` SHA256 `__P1_HASH__` (expected `f3e0dbf1ce898ecb04714d6dbc9d9a4b44cac7e4130a248da5a29713d498f1c1`)
-- **Environment/toolchains**: see 00-environment.txt (Node available; Go/Rust expected UNAVAILABLE)
+- **P1 input**: `__P1_PATH__` SHA256 `__P1_HASH__`
+- **Toolchains**: __GO__; __RUST__; __CARGO__; Node __NODE__
 - **Boundary**: no mailbox/role/credential access, no network listener, no service, no production, no push.
 
 ## Commands and exit codes
@@ -220,30 +262,46 @@ __HASHES__
 
 ## Reading
 
-- L0 lint must be 135/135; unit tests 16/16; Node L1 161 pass / 0 fail / 9 skipped.
-- The all-implementation run uses `--allow-unavailable` only because Go/Rust toolchains
-  are absent; both are listed as UNAVAILABLE and never as PASS.
-- The tamper check is a **negative** test: a mutated spec copy must exit 2. A zero exit
-  would mean the manifest is not binding.
-- This bundle proves the spec freeze and the P1 skeleton checks. It is **not** a P1 exit
-  certificate: L2/L3, local realm, bench report and Windows client are still pending.
+- L0 must be 135/135; unit tests 16/16.
+- Node, Go and Rust each run the same frozen conformance suite: expected **161 pass /
+  0 fail / 9 skipped / 0 unavailable** per implementation.
+- The strict all-implementation run (no `--allow-unavailable`) is expected **213 pass /
+  0 fail / 9 skipped / 0 unavailable**; Go/Rust must be real builds, never PASS by
+  availability waiver.
+- Go/Rust `test` and release builds must exit 0. `Cargo.lock` is committed for the Rust
+  build; the binaries themselves are ignored build outputs.
+- The bench is **control-path only** (`bench/control-path.v0.json`): cold start,
+  manifest/boundary control RTT, shutdown, working set, binary size. Message/transport/
+  dedup metrics are explicitly not measured because the P1 skeletons do not implement
+  them; no message-path number is claimed.
+- The tamper check is a negative test: a mutated spec copy must exit 2. The release
+  manifest check must still pass on the untouched tree, proving no spec drift after the
+  `mf/1.0.0` tag.
+- This is not a P1 exit certificate: L2/L3, local realm, Windows client and the full bench
+  matrix remain pending.
 '@
 $evidenceManifest = $evidenceTemplate
 $evidenceManifest = $evidenceManifest.Replace('__CAPTURED__', (Get-Date).ToString('o'))
 $evidenceManifest = $evidenceManifest.Replace('__REPO__', $repo)
 $evidenceManifest = $evidenceManifest.Replace('__HEAD__', $finalHead)
-$evidenceManifest = $evidenceManifest.Replace('__TAG__', $finalTag)
+$evidenceManifest = $evidenceManifest.Replace('__DESCRIBE__', $describe)
+$evidenceManifest = $evidenceManifest.Replace('__FREEZE_TAG__', $freezeTag)
+$evidenceManifest = $evidenceManifest.Replace('__FREEZE_COMMIT__', $freezeCommit)
 $evidenceManifest = $evidenceManifest.Replace('__MANIFEST_HASH__', $manifestHash)
 $evidenceManifest = $evidenceManifest.Replace('__P1_COMMIT__', $p1InputCommit)
 $evidenceManifest = $evidenceManifest.Replace('__P1_PATH__', $p1InputPath)
 $evidenceManifest = $evidenceManifest.Replace('__P1_HASH__', $p1InputHash)
+$evidenceManifest = $evidenceManifest.Replace('__GO__', $goVersion)
+$evidenceManifest = $evidenceManifest.Replace('__RUST__', $rustVersion)
+$evidenceManifest = $evidenceManifest.Replace('__CARGO__', $cargoVersion)
+$evidenceManifest = $evidenceManifest.Replace('__NODE__', (& node --version))
 $evidenceManifest = $evidenceManifest.Replace('__TABLE__', $table)
 $evidenceManifest = $evidenceManifest.Replace('__HASHES__', $hashes)
 $evidenceManifest | Set-Content -LiteralPath (Join-Path $EvidenceDir 'MANIFEST.md') -Encoding utf8
 
 Write-Host ""
 Write-Host "Evidence: $EvidenceDir"
-Write-Host "tag=$finalTag commit=$finalHead manifest=$manifestHash"
+Write-Host "freeze=$freezeTag@$freezeCommit head=$finalHead manifest=$manifestHash"
 $failed = @($steps | Where-Object { $_.exit -ne $_.expected })
 if ($failed.Count -gt 0) {
     Write-Host "FAILED steps: $($failed.id -join ', ')"

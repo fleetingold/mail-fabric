@@ -14,6 +14,7 @@
     "test": "node --test conformance/test/canonical-json.test.mjs conformance/test/spec-lint.test.mjs conformance/test/schema-validator.test.mjs impl/node/test/boundary.test.mjs impl/node/test/manifest.test.mjs",
     "conformance:node": "node conformance/bin/mf-conformance.mjs run --impl node",
     "conformance:all": "node conformance/bin/mf-conformance.mjs run --impl all --allow-unavailable",
+    "bench:control": "node bench/harness.mjs --report bench/reports/20261211-round1.md",
     "check": "npm run verify:freeze && npm run lint:spec && npm test && npm run conformance:node"
   }
 }

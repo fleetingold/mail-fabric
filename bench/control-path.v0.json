@@ -1,0 +1,40 @@
+{
+  "version": 0,
+  "profile": "control-path",
+  "protocol_release": "mf/1.0.0",
+  "status": "round-1",
+  "scope": "Test-only conformance control channel only. The P1 skeletons have no transport, store, message path or dedup, so message/transport metrics are explicitly not measured.",
+  "process_samples": 5,
+  "warmup_requests": 10,
+  "measured_requests": 100,
+  "operations": ["hello", "manifest", "boundary.check", "shutdown"],
+  "metrics": [
+    "cold_start_ms",
+    "manifest_p50_ms",
+    "manifest_p95_ms",
+    "boundary_p50_ms",
+    "boundary_p95_ms",
+    "shutdown_ms",
+    "working_set_mb",
+    "binary_bytes"
+  ],
+  "not_measured": [
+    "message throughput and 1KB/64KB/1MB body latency",
+    "connections 1/100/1000",
+    "QUIC/WSS transport",
+    "ack/receipt state machine",
+    "dedup persistence and kill -9 recovery",
+    "queue depth/age",
+    "CPU time and GC pauses",
+    "cross-implementation interop"
+  ],
+  "not_measured_reason": "The frozen P1 skeletons expose only manifest/hello/conformance.info/boundary.check/shutdown; they do not carry envelopes, transports, stores or dedup. Reporting message-path numbers would be fabricated.",
+  "caveats": [
+    "Control-path numbers are not Broker throughput numbers.",
+    "Node's binary_bytes is null: it runs from the Node runtime on PATH, not a built artifact.",
+    "Working set is sampled once after warmup, not a peak/RSS profile.",
+    "Three process samples and 100 requests are a first-round smoke benchmark, not a capacity result.",
+    "The machine is not isolated; no CPU pinning, cgroup or fixed power plan.",
+    "No benchmark number may be used to pick the default implementation; D2/D18 require the full matrix and owner review."
+  ]
+}
