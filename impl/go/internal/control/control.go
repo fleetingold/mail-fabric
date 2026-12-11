@@ -11,6 +11,7 @@ import (
 	"mailfabric.local/impl-go/internal/boundary"
 	"mailfabric.local/impl-go/internal/l2"
 	"mailfabric.local/impl-go/internal/manifest"
+	"mailfabric.local/impl-go/internal/transport"
 )
 
 type request struct {
@@ -127,7 +128,7 @@ func Run() int {
 					"control.boundary.*",
 					"control.shutdown",
 				},
-				"pending": []string{"L2-behavior", "L3-interop", "L4-chaos"},
+				"pending": []string{"L2-full", "L3-quic-wss", "L4-chaos"},
 			}, "", "")
 		case "boundary.check":
 			var payload struct {
@@ -161,7 +162,9 @@ func Run() int {
 			result, err := l2.ListSpool(req.Payload)
 			writeL2(enc, req.ID, result, err)
 		case "l2.transport.info":
-			write(enc, req.ID, true, l2.TransportInfo(), "", "")
+			write(enc, req.ID, true, transport.L2Info(), "", "")
+		case "l3.transport.status":
+			write(enc, req.ID, true, transport.Status(), "", "")
 		case "shutdown":
 			write(enc, req.ID, true, map[string]any{"ok": true}, "", "")
 			return 0

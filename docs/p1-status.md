@@ -1,5 +1,11 @@
 # P1 status — frozen Protocol v0, three implementations buildable, scoped L2 green
 
+> **P2 transport update (2026-12-11)**: the loopback-IPC transport and Node↔Go L3 interop
+> are now implemented on branch `feat/transport-l3`; see `docs/transport-l3-20261211.md`.
+> The P1/P2 statements below predate that slice and are retained as the historical record.
+> QUIC/WSS/TLS, Unix socket/named pipe, cert/SAK chain, ack/receipt and the full matrix are
+> still pending.
+
 - **Status**: **Protocol v0 frozen as `mf/1.0.0`** (wire `mf/0`, `v=0`). The implementation
   remains a **P1/P2 skeleton**: a scoped L2 slice is green, but transport/local IPC, L3,
   the local realm, Windows client and the full bench matrix are still pending. P1 exit is

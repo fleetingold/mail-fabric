@@ -561,14 +561,3 @@ func ListSpool(payload json.RawMessage) (any, error) {
 	}
 	return map[string]any{"items": items}, nil
 }
-
-// TransportInfo implements l2.transport.info. It is a status probe: the P1
-// skeleton has no transport, so every transport is reported explicitly.
-func TransportInfo() any {
-	return map[string]any{
-		"local_ipc": "NOT_IMPLEMENTED",
-		"quic":      "NOT_IMPLEMENTED",
-		"wss":       "NOT_IMPLEMENTED",
-		"note":      "P1 skeleton: no transport; control channel is test-only",
-	}
-}

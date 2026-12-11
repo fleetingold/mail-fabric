@@ -1,8 +1,10 @@
-# Benchmark harness — round 1 is control-path only
+# Benchmark harness
 
-**No full Broker benchmark exists yet.** The implementations are P1 skeletons: they expose
-manifest/hello/conformance.info/boundary.check/shutdown, but no transport, store, message
-path or dedup. Measuring message throughput now would be fabricated.
+**No full Broker benchmark exists yet.** Control-path and L2-local rounds are measured, and
+P2 now adds a **loopback-IPC transport** round (1 and 100 connections, TLS off). QUIC, WSS,
+TLS-on, Unix sockets, named pipes, 1000 connections and the full message matrix remain
+unimplemented or unmeasured; those rows are explicit `NOT_IMPLEMENTED`, not fabricated
+numbers.
 
 ## Round 1 (2026-12-11) — control path
 
@@ -30,6 +32,19 @@ path or dedup. Measuring message throughput now would be fabricated.
 - No default implementation is selected; these are local verification latencies, not
   Broker throughput.
 
+## Round 3 (2026-12-11) — loopback IPC transport, 1/100 connections
+
+- Profile: `bench/transport-path.v0.json`; harness: `bench/transport-harness.mjs`.
+- Report: `bench/reports/20261211-transport-round1.md`; raw JSON outside the repo.
+- Binding: loopback TCP (`127.0.0.1`), TLS **off**; 3 process samples, 50 warmups, 1 KiB
+  body; 1 connection × 200 messages and 100 connections × 10 messages.
+- Measures connect+hello p50/p95, ack RTT p50/p95/p99, steady-state throughput, and checks
+  the journal record count per sample.
+- **NOT_IMPLEMENTED / not measured**: QUIC, WSS, TLS-on, Unix socket, named pipe, Rust
+  transport, and 1000 connections. No numbers are assigned to those rows.
+- Node client drives both the Node and Go servers (client held constant); this is not a
+  Broker capacity result and selects no default implementation.
+
 ## Planned full matrix (from ADR-002 §6)
 
 - Message sizes: 1 KB / 64 KB / 1 MB (1 MB is lab-only; production default 64 KiB).
@@ -56,14 +71,16 @@ cd impl/rust; cargo test; cargo build --release; cd ../..
 # Round-1 control path; --out writes raw JSON (use an evidence dir outside the repo).
 npm run bench:control
 npm run bench:l2
+npm run bench:transport
 node bench/harness.mjs --impl all --out <evidence>/bench-round1.json --report <evidence>/bench-round1.md
 node bench/l2-harness.mjs --impl all --out <evidence>/bench-l2-round1.json --report <evidence>/bench-l2-round1.md
+node bench/transport-harness.mjs --impl all --out <evidence>/bench-transport-round1.json --report <evidence>/bench-transport-round1.md
 ```
 
-## P2 deliverables (not started)
+## P2 deliverables (transport round 1 done; full matrix not started)
 
 - A message-path harness with adapters for the three `mf-impl` binaries; no protocol changes
-  for measurement.
+  for measurement. (Loopback-only Node/Go transport done; QUIC/WSS pending.)
 - Raw JSONL/CSV + environment fingerprint + run manifest, stored outside the repository.
 - Markdown report with quantiles/variance and per-environment recommendations.
 - Resource-limit proposal (RSS/queue/connections/CPU) after data review.

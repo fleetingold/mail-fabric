@@ -661,27 +661,3 @@ func mustListSpool(t *testing.T) []json.RawMessage {
 	}
 	return items
 }
-
-// ---------------------------------------------------------------------------
-// l2.transport.info
-// ---------------------------------------------------------------------------
-
-func TestTransportInfo(t *testing.T) {
-	result := TransportInfo()
-	object, ok := result.(map[string]any)
-	if !ok {
-		t.Fatalf("transport info is not an object: %T", result)
-	}
-	for _, transport := range []string{"local_ipc", "quic", "wss"} {
-		if object[transport] != "NOT_IMPLEMENTED" {
-			t.Fatalf("%s: expected NOT_IMPLEMENTED, got %v", transport, object[transport])
-		}
-	}
-	wantNote := "P1 skeleton: no transport; control channel is test-only"
-	if object["note"] != wantNote {
-		t.Fatalf("note mismatch: %v", object["note"])
-	}
-	if len(object) != 4 {
-		t.Fatalf("unexpected transport info fields: %v", object)
-	}
-}

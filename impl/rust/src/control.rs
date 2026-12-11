@@ -2,7 +2,7 @@ use std::io::{self, BufRead, Write};
 
 use serde_json::{json, Value};
 
-use crate::{boundary, l2, manifest};
+use crate::{boundary, l2, manifest, transport};
 
 fn error_meta(code: &str) -> (u32, bool) {
     match code {
@@ -98,7 +98,7 @@ pub fn run() -> i32 {
                         "control.boundary.*",
                         "control.shutdown"
                     ],
-                    "pending": ["L2-behavior", "L3-interop", "L4-chaos"]
+                    "pending": ["L2-full", "L3-quic-wss", "L4-chaos"]
                 }),
             ),
             "boundary.check" => {
@@ -140,7 +140,8 @@ pub fn run() -> i32 {
                     Err(err) => send_err(&mut out, id, err.code, &err.message),
                 }
             }
-            "l2.transport.info" => send_ok(&mut out, id, l2::transport_info()),
+            "l2.transport.info" => send_ok(&mut out, id, transport::l2_info()),
+            "l3.transport.status" => send_ok(&mut out, id, transport::status()),
             "shutdown" => {
                 send_ok(&mut out, id, json!({ "ok": true }));
                 return 0;

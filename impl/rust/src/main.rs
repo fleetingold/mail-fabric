@@ -2,14 +2,16 @@ mod boundary;
 mod control;
 mod l2;
 mod manifest;
+mod transport;
 
+use serde_json::json;
 use std::env;
 use std::fs;
 use std::process;
 
 fn usage() {
     eprintln!(
-        "mf-broker (rust skeleton)\n  manifest\n  conformance\n  boundary-check --config <file>\n  --version"
+        "mf-broker (rust skeleton)\n  manifest\n  conformance\n  boundary-check --config <file>\n  transport-status\n  transport-serve|transport-send|transport-spool  (NOT_IMPLEMENTED)\n  --version"
     );
 }
 
@@ -69,6 +71,28 @@ fn main() {
                     process::exit(2);
                 }
             }
+        }
+        "transport-status" => match serde_json::to_string(&transport::status()) {
+            Ok(s) => println!("{s}"),
+            Err(err) => {
+                eprintln!("cannot serialize transport status: {err}");
+                process::exit(3);
+            }
+        },
+        "transport-serve" | "transport-send" | "transport-spool" => {
+            eprintln!("{} is NOT_IMPLEMENTED in the Rust transport skeleton", args[0]);
+            println!(
+                "{}",
+                json!({
+                    "ok": false,
+                    "status": "NOT_IMPLEMENTED",
+                    "error": {
+                        "code": "E_UNSUPPORTED",
+                        "message": format!("{} is NOT_IMPLEMENTED in the Rust transport skeleton", args[0])
+                    }
+                })
+            );
+            process::exit(3);
         }
         "--version" | "version" => println!("{}", manifest::get().impl_info.version),
         "--help" | "-h" => usage(),

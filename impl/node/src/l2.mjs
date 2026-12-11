@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { canonicalizeBytes } from "./jcs.mjs";
+import { l2TransportInfo } from "./transport/status.mjs";
 
 const SIGNED_FIELDS = [
   "v",
@@ -176,10 +177,5 @@ export function spoolList() {
 }
 
 export function transportInfo() {
-  return {
-    local_ipc: "NOT_IMPLEMENTED",
-    quic: "NOT_IMPLEMENTED",
-    wss: "NOT_IMPLEMENTED",
-    note: "P1 skeleton: no transport; control channel is test-only",
-  };
+  return l2TransportInfo();
 }

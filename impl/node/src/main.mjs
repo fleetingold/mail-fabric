@@ -1,20 +1,26 @@
 #!/usr/bin/env node
-// P1 Node skeleton. No network listener, no store, no key material, no mailbox
-// or credential file access.
+// P2 Node skeleton. The transport slice adds a loopback IPC listener (test/P2
+// only) plus an explicit NOT_IMPLEMENTED status for QUIC/WSS/TLS. It never reads
+// mailbox, role or credential files and holds no production key material.
 import fs from "node:fs";
 import { getManifest } from "./manifest.mjs";
 import { runControl } from "./control.mjs";
 import { checkBoundary } from "./boundary.mjs";
+import { runTransportCli } from "./transport/cli.mjs";
 
 function usage() {
   console.error(`mf-broker (node skeleton)
   manifest
   conformance                 test-only JSON-lines control channel
   boundary-check --config <file>
+  transport-serve --listen tcp://127.0.0.1:<port> --public-key <b64url> --state-dir <dir> [--realm <realm>]
+  transport-send --endpoint tcp://127.0.0.1:<port> --envelope-file <file> [--handshake-only]
+  transport-status
+  transport-spool --state-dir <dir>
   --version`);
 }
 
-function main(argv) {
+async function main(argv) {
   const cmd = argv[0];
   if (!cmd || cmd === "--help" || cmd === "-h") {
     usage();
@@ -50,9 +56,18 @@ function main(argv) {
     if (result.error) return 2;
     return result.ok ? 0 : 2;
   }
+  if (cmd.startsWith("transport-")) {
+    return await runTransportCli(argv);
+  }
   usage();
   return 3;
 }
 
-const code = main(process.argv.slice(2));
-if (code !== null) process.exitCode = code;
+main(process.argv.slice(2))
+  .then((code) => {
+    if (code !== null) process.exitCode = code;
+  })
+  .catch((err) => {
+    console.error(`mf-broker: ${err.stack ?? err.message}`);
+    process.exitCode = 3;
+  });

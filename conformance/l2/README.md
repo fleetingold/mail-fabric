@@ -56,19 +56,25 @@ Append payload: `{ "item": <any JSON object> }`.
 
 ### `l2.transport.info`
 
-Payload `{}`; result:
+Payload `{}`; result after the P2 transport slice:
 
 ```json
 {
-  "local_ipc": "NOT_IMPLEMENTED",
+  "local_ipc": "IMPLEMENTED",
   "quic": "NOT_IMPLEMENTED",
   "wss": "NOT_IMPLEMENTED",
-  "note": "P1 skeleton: no transport; control channel is test-only"
+  "binding": "loopback-ipc",
+  "unix_socket": "NOT_IMPLEMENTED",
+  "named_pipe": "NOT_IMPLEMENTED",
+  "tls": "NOT_IMPLEMENTED",
+  "note": "P2 transport slice: loopback IPC only; control channel remains test-only"
 }
 ```
 
-This is a status probe, not a transport implementation. It exists so the bench can record
-`NOT_IMPLEMENTED` explicitly instead of inventing connection numbers.
+Node and Go implement the loopback IPC binding; Rust reports `local_ipc=NOT_IMPLEMENTED`
+(status-only skeleton). QUIC/WSS/TLS stay explicitly `NOT_IMPLEMENTED` everywhere. This is
+a status probe, not a substitute for the L3 interop harness
+(`conformance/l3/run-l3.mjs`).
 
 ## Shared test cases
 
@@ -81,7 +87,7 @@ The harness runs, per implementation:
 5. dedup same key twice → `false`, then `true`.
 6. spool append two items → list returns both.
 7. restart process, spool list still returns both; dedup same key still `true`.
-8. transport info returns all three `NOT_IMPLEMENTED`.
+8. transport info reports loopback IPC implemented for Node/Go, `NOT_IMPLEMENTED` for Rust, and QUIC/WSS `NOT_IMPLEMENTED` for all.
 
 The harness uses a fresh random test key per run. Keys are test-only and never written to
 the repository or evidence. The same envelope bytes and public key are sent to every

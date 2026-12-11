@@ -329,21 +329,6 @@ fn spool_list_in(dir: &Path) -> Result<Value, L2Error> {
 }
 
 // ---------------------------------------------------------------------------
-// l2.transport.info
-// ---------------------------------------------------------------------------
-
-/// Status probe only. The P1 skeleton has no transport; reporting the three names as
-/// `NOT_IMPLEMENTED` keeps the bench from inventing connection numbers.
-pub fn transport_info() -> Value {
-    json!({
-        "local_ipc": "NOT_IMPLEMENTED",
-        "quic": "NOT_IMPLEMENTED",
-        "wss": "NOT_IMPLEMENTED",
-        "note": "P1 skeleton: no transport; control channel is test-only"
-    })
-}
-
-// ---------------------------------------------------------------------------
 // State directory
 // ---------------------------------------------------------------------------
 
@@ -738,18 +723,6 @@ mod tests {
         assert_eq!(
             state_dir_from(Some("C:\\state".to_string())).expect("path"),
             PathBuf::from("C:\\state")
-        );
-    }
-
-    #[test]
-    fn transport_info_reports_not_implemented() {
-        let info = transport_info();
-        for field in ["local_ipc", "quic", "wss"] {
-            assert_eq!(info[field], json!("NOT_IMPLEMENTED"), "{info}");
-        }
-        assert_eq!(
-            info["note"],
-            json!("P1 skeleton: no transport; control channel is test-only")
         );
     }
 }

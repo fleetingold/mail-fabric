@@ -1,0 +1,28 @@
+{
+  "profile": "transport-loopback-ipc-round1",
+  "protocol_release": "mf/1.0.0",
+  "transport": "loopback-ipc",
+  "tls": "off",
+  "connections": [1, 100],
+  "messages_per_connection": { "1": 200, "100": 10 },
+  "process_samples": 3,
+  "warmup_messages": 50,
+  "message_body_bytes": 1024,
+  "implements": ["node", "go"],
+  "scope": "Same-host loopback TCP (127.0.0.1) with the mf/0 frame, hello handshake, Ed25519 envelope admission, ack and one-fsync dedup+spool journal. Node client drives both servers; the client is held constant so the server transport is compared.",
+  "not_implemented": [
+    "QUIC: NOT_IMPLEMENTED (status only)",
+    "WSS: NOT_IMPLEMENTED (status only)",
+    "TLS on: NOT_IMPLEMENTED (no TLS stack wired)",
+    "Unix socket / Windows named pipe: NOT_IMPLEMENTED",
+    "Rust transport: NOT_IMPLEMENTED (status-only skeleton)",
+    "1000 connections: not measured in round 1 (deferred)"
+  ],
+  "not_measured_reason": "Only the loopback IPC binding exists in this slice; inventing QUIC/WSS/TLS/1000-connection numbers would be fabrication.",
+  "caveats": [
+    "Single host (Windows, same machine), test-only Ed25519 key, no production traffic.",
+    "Ack RTT is client-observed send -> ack; it includes one fsynced journal append on the server.",
+    "The server signs nothing; envelope signature verification is on the receive path.",
+    "This is not a Broker capacity result and selects no default implementation."
+  ]
+}

@@ -2,6 +2,7 @@ import readline from "node:readline";
 import { getManifest } from "./manifest.mjs";
 import { checkBoundary } from "./boundary.mjs";
 import { verifyEnvelope, dedupCheck, spoolAppend, spoolList, transportInfo } from "./l2.mjs";
+import { transportStatus } from "./transport/status.mjs";
 
 const MAX_FRAME = 1024 * 1024;
 
@@ -77,7 +78,7 @@ export function runControl({ input = process.stdin, output = process.stdout } = 
             "control.boundary.*",
             "control.shutdown",
           ],
-          pending: ["L2-behavior", "L3-interop", "L4-chaos"],
+          pending: ["L2-full", "L3-quic-wss", "L4-chaos"],
         });
         return;
       case "boundary.check": {
@@ -127,6 +128,9 @@ export function runControl({ input = process.stdin, output = process.stdout } = 
       }
       case "l2.transport.info":
         sendOk(output, id, transportInfo());
+        return;
+      case "l3.transport.status":
+        sendOk(output, id, transportStatus());
         return;
       case "shutdown":
         shuttingDown = true;

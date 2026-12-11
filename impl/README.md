@@ -1,39 +1,42 @@
-# Implementations (frozen `mf/1.0.0`, P1 skeletons)
+# Implementations (frozen `mf/1.0.0`, P2 transport slice)
 
 | Impl | Status | Run | Build | Toolchain (current) |
 |---|---|---|---|---|
-| Node | runnable skeleton | `node src/main.mjs conformance` | none | Node 24.14.0 (available) |
-| Go | built skeleton | `bin/mf-broker.exe conformance` | `go build -trimpath -o bin/mf-broker.exe ./cmd/mf-broker` | Go 1.27.5 (available) |
-| Rust | built skeleton | `target/release/mf-broker.exe conformance` | `cargo build --release` | Rust 1.99.1 + serde (available) |
+| Node | runnable skeleton + loopback transport | `node src/main.mjs conformance` | none | Node 24.14.0 (available) |
+| Go | built skeleton + loopback transport | `bin/mf-broker.exe conformance` | `go build -trimpath -o bin/mf-broker.exe ./cmd/mf-broker` | Go 1.27.5 (available) |
+| Rust | built skeleton, transport status-only | `target/release/mf-broker.exe conformance` | `cargo build --release` | Rust 1.99.1 + serde (available) |
 
-All three implement the same test-only control channel (`spec/control-v0.md`) and the same
-pure boundary guard (`docs/realm-boundary-v0.md`). The P2 L2 slice adds shared
-`l2.envelope.verify`, `l2.dedup.check`, `l2.spool.append/list` and `l2.transport.info`
-(Ed25519 over JCS, durable state under `MF_L2_STATE_DIR`); all three pass **33/33** cases.
-There is still **no** transport, local IPC, store, key generation, cert/SAK chain or
-role/federation behavior. The frozen protocol release is `mf/1.0.0` (wire `mf/0`).
+All three implement the same test-only control channel (`spec/control-v0.md`), the pure
+boundary guard (`docs/realm-boundary-v0.md`), and the P2 L2 slice
+(`l2.envelope.verify`, `l2.dedup.check`, `l2.spool.append/list`, `l2.transport.info`);
+all three pass **33/33** L2 cases. Node and Go additionally implement the **loopback IPC
+transport** (`docs/transport-v0.md`) and pass **26/26** Node↔Go L3 cases; Rust reports every
+transport binding as `NOT_IMPLEMENTED`. QUIC, WSS, TLS, Unix sockets, named pipes, and the
+production local API do not exist yet. The frozen protocol release is `mf/1.0.0`
+(wire `mf/0`).
 
 ## Common rules
 
-- No network listener, no sockets, no outbound connections.
+- Loopback transport only (`tcp://127.0.0.1:<port>`); wildcard/public binds are refused.
+- No TLS/QUIC/WSS, no client certificate authentication, no key generation or key store.
 - No mailbox, `owner.json`, `roleOwners`, `.credentials.yaml` or key-store access.
 - No message-body execution.
-- `manifest` / `conformance` / `boundary-check` only; unknown operations return
+- `manifest` / `conformance` / transport CLI commands; unknown control operations return
   `E_UNSUPPORTED`.
-- Control channel is test-only and must never be exposed in production.
+- The control channel is test-only and must never be exposed in production.
 
 ## Build notes
 
 - Windows paths use `.exe`; on Linux/macOS adjust the output name and the `run` path in
   `mf-impl.json`.
-- Rust uses `serde`/`serde_json`; the release build was run with Rust 1.99.1 and a committed
-  `Cargo.lock`. A first build still needs crates.io access (or a vendored registry).
+- Rust uses `serde`/`serde_json`/`ed25519-dalek`; the release build was run with Rust
+  1.99.1 and a committed `Cargo.lock`. A first build still needs crates.io access (or a
+  vendored registry).
 - Go and Rust were built and tested on 2026-12-11 with Go 1.27.5 / Rust 1.99.1; each passes
-  the frozen L1 suite. The binaries are build outputs and stay git-ignored.
+  the frozen L1 suite and the L2 slice. The binaries are build outputs and stay git-ignored.
 - At the `mf/1.0.0` freeze itself the toolchains were absent; that historical evidence is
   preserved. Do not cite the freeze-time UNAVAILABLE result as the current state.
-- P2: keep the Go/Rust skeletons buildable and L1-green in their own worktrees
-  (`docs/worktrees.md`); the Node worktree implements full L2 behavior first.
+- P2 keeps all three skeletons buildable and L1/L2-green; Node is the reference behavior.
 
 ## Running
 
@@ -42,22 +45,29 @@ role/federation behavior. The frozen protocol release is `mf/1.0.0` (wire `mf/0`
 node impl/node/src/main.mjs manifest
 node impl/node/src/main.mjs conformance
 node impl/node/src/main.mjs boundary-check --config <config.json>
+node impl/node/src/main.mjs transport-status
+node impl/node/src/main.mjs transport-serve --listen tcp://127.0.0.1:0 `
+  --public-key <base64url-32-byte> --state-dir <dir> --realm wsl-b
 
-# Go (after installing Go)
+# Go
+$env:PATH = 'C:\Program Files\Go\bin;' + $env:PATH
 cd impl/go
 go test ./...
 go build -trimpath -o bin/mf-broker.exe ./cmd/mf-broker
-bin/mf-broker.exe manifest
+bin/mf-broker.exe transport-status
 
-# Rust (after installing Rust)
+# Rust
 cd impl/rust
 cargo test
 cargo build --release
-target/release/mf-broker.exe manifest
+target/release/mf-broker.exe transport-status
 ```
 
 Then from the repository root:
 
 ```powershell
 node conformance/bin/mf-conformance.mjs run --impl all --allow-unavailable
+node conformance/l2/run-l2.mjs --impl all
+node conformance/l3/run-l3.mjs
+node bench/transport-harness.mjs --impl all
 ```
