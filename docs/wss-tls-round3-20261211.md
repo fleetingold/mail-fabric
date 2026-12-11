@@ -108,6 +108,15 @@ node conformance/l3/run-l3.mjs --json <evidence>\l3.json --junit <evidence>\l3-j
 | Node | 28 | 300.3 | 229.3 | 229.1 | 3.34 |
 | Rust | 0 | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED |
 
+| Impl | loopback / TLS | ws / wss | named pipe | Unix socket | QUIC | Measured rows |
+|---|---|---|---|---|---|---|
+| Node | measured (TLS off/on) | measured (TLS off/on) | measured (win32) | NOT_MEASURED on win32 | NOT_IMPLEMENTED | 42 |
+| Go | measured (TLS off/on) | measured (TLS off/on) | measured (win32) | NOT_MEASURED on this host | NOT_IMPLEMENTED | 42 |
+| Rust | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | 0 |
+
+Rust has no transport listener/client in this repo, so its matrix row is explicit
+`NOT_IMPLEMENTED` and no Rust throughput/RSS number is inferred.
+
 Representative 1/100/1000 rows (1 KB, loopback TLS off): Go 387.8 / 719.0 / 808.0 msg/s;
 Node 367.4 / 419.7 / 436.2 msg/s. TLS adds handshake cost (Go 1 KB 1000 conns: 712.5 msg/s
 vs 808.0 TLS-off; Node 442.2 vs 436.2) without changing the steady-state order of

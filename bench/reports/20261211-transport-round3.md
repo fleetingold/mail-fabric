@@ -98,6 +98,18 @@
 
 Per-sample raw values and server baseline/after RSS/CPU are in the JSON; table values are medians across process samples. The 1 MB-lab rows are lab-only (a single sample at 1000 connections) and are excluded from the default recommendation and the RSS cap.
 
+## Three-implementation coverage
+
+| Impl | loopback / TLS | ws / wss | named pipe | Unix socket | QUIC | Measured rows | Resource row |
+|---|---|---|---|---|---|---|---|
+| Node | measured (TLS off/on) | measured (TLS off/on) | measured (win32) | NOT_MEASURED on win32 (WSL interop only) | NOT_IMPLEMENTED | 42 | present |
+| Go | measured (TLS off/on) | measured (TLS off/on) | measured (win32) | NOT_MEASURED on this host (Go↔Go L3 only) | NOT_IMPLEMENTED | 42 | present |
+| Rust | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | 0 | NOT_IMPLEMENTED |
+
+Rust is a status-only skeleton in this repo: it has no transport listener/client, so no
+Rust throughput/RSS number exists and none is inferred. Node/Go use the same frozen frame,
+admission and journal path; the measured difference is implementation/resource behavior.
+
 ## Not implemented / not measured
 
 | Impl | Binding | Connections | Status | Reason |
