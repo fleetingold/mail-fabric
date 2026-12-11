@@ -16,9 +16,14 @@ import crypto from "node:crypto";
 import { spawn, execFileSync } from "node:child_process";
 import { performance } from "node:perf_hooks";
 import { listImpls } from "../conformance/lib/runner.mjs";
-import { canonicalizeBytes } from "../conformance/lib/canonical-json.mjs";
 import { TransportClient } from "../impl/node/src/transport/client.mjs";
-import { uuidv7 } from "../impl/node/src/transport/uuid.mjs";
+import {
+  makeRik,
+  makeIdentity,
+  makeEnvelope,
+  writeTrustFile,
+  SESSION_ID,
+} from "../conformance/l3/fixtures.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const profile = JSON.parse(fs.readFileSync(path.join(root, "bench", "transport-path.v0.json"), "utf8"));
@@ -34,51 +39,11 @@ const bindingFilter = option("--binding", "all");
 const outPath = option("--out");
 const reportPath = option("--report");
 
-const SIGNED_FIELDS = [
-  "v", "id", "issued_at", "expires_at", "from", "to", "topic", "body", "body_type",
-  "reply_to", "expect", "seq", "nonce", "headers", "ext",
-];
-
-function makeKeyPair() {
-  const pair = crypto.generateKeyPairSync("ed25519");
-  return {
-    privateKey: pair.privateKey,
-    publicKeyB64: pair.publicKey.export({ format: "jwk" }).x,
-  };
-}
-
-function envelopeFor(keyPair, seq, bodyBytes) {
-  const env = {
-    v: 0,
-    id: uuidv7(),
-    issued_at: "2026-12-11T04:00:00.000Z",
-    expires_at: "2026-12-18T04:00:00.000Z",
-    from: {
-      realm: "win-a",
-      kind: "session",
-      id: "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
-      key_id: "sak-win-a-bench",
-    },
-    to: { realm: "wsl-b", kind: "role", id: "ops" },
-    topic: "task",
+function envelopeFor(identity, seq, bodyBytes) {
+  return makeEnvelope(identity, {
     body: "x".repeat(bodyBytes),
-    body_type: "text/plain",
-    reply_to: null,
-    expect: "ack",
     seq,
-    nonce: "AAAAAAAAAAAAAAAAAAAAAA",
-    headers: { classification: "internal" },
-    ext: {},
-  };
-  const signed = {};
-  for (const field of SIGNED_FIELDS) signed[field] = env[field];
-  env.sig = {
-    alg: "Ed25519",
-    key_id: "sak-win-a-bench",
-    value: crypto.sign(null, canonicalizeBytes(signed), keyPair.privateKey).toString("base64url"),
-  };
-  env.cert = { sak_cert: "", rik_fingerprint: `SHA256:${"0".repeat(64)}` };
-  return env;
+  });
 }
 
 function bindingConfig(name) {
@@ -96,7 +61,7 @@ function serverEndpoint(binding, implId, sample) {
   throw new Error(`no bench endpoint for binding: ${binding}`);
 }
 
-function startServer(impl, publicKeyB64, stateDir, listen) {
+function startServer(impl, trustFile, stateDir, listen) {
   let command;
   let args;
   let cwd;
@@ -110,7 +75,7 @@ function startServer(impl, publicKeyB64, stateDir, listen) {
     args = ["transport-serve"];
     cwd = path.resolve(root, impl.cwd);
   }
-  args.push("--listen", listen, "--public-key", publicKeyB64, "--state-dir", stateDir, "--realm", "wsl-b");
+  args.push("--listen", listen, "--trust", trustFile, "--state-dir", stateDir, "--realm", "wsl-b");
   const proc = spawn(command, args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   let stderr = "";
   proc.stderr.setEncoding("utf8");
@@ -178,11 +143,11 @@ function median(values) {
   return Number((sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2).toFixed(3));
 }
 
-async function warmup(endpoint, keyPair) {
+async function warmup(endpoint, identity) {
   const client = await TransportClient.connect({ endpoint });
   try {
     for (let i = 0; i < profile.warmup_messages; i++) {
-      const env = envelopeFor(keyPair, i + 1, profile.message_body_bytes);
+      const env = envelopeFor(identity, i + 1, profile.message_body_bytes);
       const ack = await client.sendEnvelope(env);
       if (ack.payload.state !== "accepted") throw new Error("warmup ack not accepted");
     }
@@ -191,7 +156,7 @@ async function warmup(endpoint, keyPair) {
   }
 }
 
-async function runLoad(endpoint, keyPair, connections, perConnection) {
+async function runLoad(endpoint, identity, connections, perConnection) {
   const connectTimeoutMs = connections >= 1000 ? 60000 : 10000;
   const ackTimeoutMs = connections >= 1000 ? 120000 : 30000;
   const connectTimes = [];
@@ -214,7 +179,7 @@ async function runLoad(endpoint, keyPair, connections, perConnection) {
     await Promise.all(
       opened.map(async (client) => {
         for (let i = 0; i < perConnection; i++) {
-          const env = envelopeFor(keyPair, i + 1, profile.message_body_bytes);
+          const env = envelopeFor(identity, i + 1, profile.message_body_bytes);
           const t = performance.now();
           const ack = await client.sendEnvelope(env, { timeoutMs: ackTimeoutMs });
           ackTimes.push(performance.now() - t);
@@ -247,20 +212,20 @@ function journalLines(stateDir) {
   return text.split("\n").filter(Boolean).length;
 }
 
-async function runBinding(impl, keyPair, bindingName) {
+async function runBinding(impl, identity, trustFile, bindingName) {
   const config = bindingConfig(bindingName);
   const samples = [];
   for (let sample = 0; sample < profile.process_samples; sample++) {
     const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), `mf-bench-${impl.id}-${bindingName}-`));
     let server = null;
     try {
-      server = startServer(impl, keyPair.publicKeyB64, stateDir, serverEndpoint(bindingName, impl.id, sample));
+      server = startServer(impl, trustFile, stateDir, serverEndpoint(bindingName, impl.id, sample));
       const endpoint = await server.endpoint;
-      await warmup(endpoint, keyPair);
+      await warmup(endpoint, identity);
       const sampleResult = { sample, connections: [] };
       for (const connections of config.connections) {
         const perConnection = config.messages_per_connection[String(connections)];
-        sampleResult.connections.push(await runLoad(endpoint, keyPair, connections, perConnection));
+        sampleResult.connections.push(await runLoad(endpoint, identity, connections, perConnection));
       }
       const expected = profile.warmup_messages
         + config.connections.reduce((sum, c) => sum + c * config.messages_per_connection[String(c)], 0);
@@ -303,7 +268,7 @@ async function runBinding(impl, keyPair, bindingName) {
   };
 }
 
-async function runImpl(impl, keyPair) {
+async function runImpl(impl, identity, trustFile) {
   const bindingNames = Object.keys(profile.bindings)
     .filter((name) => bindingFilter === "all" || name === bindingFilter)
     .filter((name) => name !== "named-pipe" || process.platform === "win32");
@@ -311,7 +276,7 @@ async function runImpl(impl, keyPair) {
   const bindings = [];
   for (const name of bindingNames) {
     process.stderr.write(`bench-transport: ${impl.id}/${name}\n`);
-    bindings.push(await runBinding(impl, keyPair, name));
+    bindings.push(await runBinding(impl, identity, trustFile, name));
   }
   return { id: impl.id, language: impl.language, bindings };
 }
@@ -380,9 +345,16 @@ async function main() {
     .filter((impl) => profile.implements.includes(impl.id))
     .filter((impl) => implFilter === "all" || impl.id === implFilter);
   if (impls.length === 0) throw new Error(`no implementation matched --impl ${implFilter}`);
-  const keyPair = makeKeyPair();
+  const worldDir = fs.mkdtempSync(path.join(os.tmpdir(), "mf-bench-world-"));
+  const rik = makeRik("win-a", "rik-win-a-bench");
+  const identity = makeIdentity({ rik, subject: { kind: "session", id: SESSION_ID } });
+  const trustFile = writeTrustFile(worldDir, [rik]);
   const captured = [];
-  for (const impl of impls) captured.push(await runImpl(impl, keyPair));
+  try {
+    for (const impl of impls) captured.push(await runImpl(impl, identity, trustFile));
+  } finally {
+    fs.rmSync(worldDir, { recursive: true, force: true });
+  }
   const environment = {
     captured_at: new Date().toISOString(),
     host: os.hostname(),

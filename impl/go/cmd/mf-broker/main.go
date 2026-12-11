@@ -213,6 +213,7 @@ func serve(args []string) {
 	}
 	ready, _ := json.Marshal(map[string]any{
 		"impl":     "go",
+		"binding":  server.Binding(),
 		"endpoint": endpoint,
 		"pid":      os.Getpid(),
 		"trust":    map[string]any{"realms": server.TrustRealms()},

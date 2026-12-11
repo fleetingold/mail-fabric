@@ -33,6 +33,7 @@ type Server struct {
 	done     chan struct{}
 	once     sync.Once
 	endpoint string
+	binding  string
 }
 
 // StartServer opens the journal and starts the local listener. The returned
@@ -83,6 +84,9 @@ func StartServer(opts ServerOptions) (*Server, string, error) {
 		return nil, "", err
 	}
 	server := &Server{ln: listener, journal: journal, opts: opts, conns: make(map[net.Conn]struct{}), done: make(chan struct{}), endpoint: endpoint}
+	if parsed, parseErr := parseEndpoint(endpoint); parseErr == nil {
+		server.binding = parsed.Binding
+	}
 	go server.acceptLoop()
 	return server, endpoint, nil
 }
@@ -291,4 +295,10 @@ func (s *Server) Recovery() Recovery {
 // TrustRealms exposes the configured peer realm names for the ready line.
 func (s *Server) TrustRealms() []string {
 	return s.opts.Trust.Realms()
+}
+
+// Binding returns the resolved binding name (loopback-ipc, named-pipe or
+// unix-socket).
+func (s *Server) Binding() string {
+	return s.binding
 }
