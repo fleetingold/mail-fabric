@@ -111,7 +111,7 @@ Commands were run from the repository root on the freeze tree; evidence is outsi
 **not on PATH**; Go and Rust remain **UNAVAILABLE** and are never reported as PASS. Their
 sources have not been compiled on this host.
 
-**Evidence**: `%USERPROFILE%\.dsh\obs-local\evidence\mail-fabric-p1-20261211\freeze-mf-1.0.0\`
+**Evidence**: `<evidence-root>\freeze-mf-1.0.0\`
 (`MANIFEST.md`, L0 JUnit/JSON, unit log, Node/all run JSON + JUnit + transcript, freeze
 manifest check, tamper check, git/tag facts). The old P1 evidence in the parent directory is
 preserved; this freeze run writes to its own subdirectory.

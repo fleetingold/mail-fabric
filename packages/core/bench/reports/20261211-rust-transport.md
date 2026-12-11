@@ -70,4 +70,4 @@ The 1 MB lab row is the largest envelope body that fits the frozen 1 MiB frame; 
 
 ## Evidence
 
-Raw JSON files (outside the repository): `bench-rust-loopback-ipc.json`, `bench-rust-loopback-tls-1kb.json`, `bench-rust-loopback-tls-64kb.json`, `bench-rust-ws-1kb.json`, `bench-rust-ws-64kb.json`, `bench-rust-wss-1kb.json`, `bench-rust-wss-64kb.json` under `C:\Users\USER\.dsh\obs-local\evidence\mf-rust-transport-20261211\`.
+Raw JSON files (outside the repository): `bench-rust-loopback-ipc.json`, `bench-rust-loopback-tls-1kb.json`, `bench-rust-loopback-tls-64kb.json`, `bench-rust-ws-1kb.json`, `bench-rust-ws-64kb.json`, `bench-rust-wss-1kb.json`, `bench-rust-wss-64kb.json` under `<evidence-root>\mf-rust-transport-20261211\`.

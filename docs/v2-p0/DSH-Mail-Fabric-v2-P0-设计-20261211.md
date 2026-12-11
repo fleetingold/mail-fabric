@@ -4,8 +4,8 @@
 - **日期／时刻**：2026-12-11 12:11 +08（落笔）；2026-12-11 14:52 +08（决策冻结更新）。
 - **任务来源**：owner A 令（mail `20261211-115836-e5fb9e4c`）；owner 追加决策（mail `20261211-120145-c6b26212`，5 项，见 §18.0）；owner 基准追加（mail `20261211-120544-bb96df1e`，见 §6.6/§18.0 O6）；**owner D1–D18 全 A（mail `20261211-145228-d2d9e43c`，见 §18.1）**。
 - **文档基线**：`mingyee_framework` master `7640981520e137a536d52c0ee81746551dc5a4b1`（落笔时；若并发提交后变化，以本档新增文件所在 commit 为准）。
-- **v1 事实基线**：`dsh-session-mail` 源码仓 `C:\Users\USER\source\repos\dsh-custom-plugins\dsh-session-mail`（`package.json` version `0.9.0`）；v1 信箱 `C:\Users\USER\source\repos\.session-mailbox`；协议真源 `docs/计划/双会话信箱协议-PROTOCOL.md`。
-- **WSL 事实基线**：WSL Ubuntu 24.04 原生 DSH `0.2.2-rc.5`，隔离 home `~/.dsh-wsl`，systemd `dsh-wsl-web.service`，`172.22.60.99:3081`，workspace `cross-platform-ui-lab`；截至 2026-12-11 11:33 回执（mail `20261211-113307-17e1ea90`）**未安装 mailbox 插件**。
+- **v1 事实基线**：`dsh-session-mail` 源码仓 `<v1-repo>\dsh-session-mail`（`package.json` version `0.9.0`）；v1 信箱 `<v1-mailbox>`；协议真源 `docs/计划/双会话信箱协议-PROTOCOL.md`。
+- **WSL 事实基线**：WSL Ubuntu 24.04 原生 DSH `0.2.2-rc.5`，隔离 home `~/.dsh-wsl`，systemd `dsh-wsl-web.service`，`<wsl-host>:3081`，workspace `cross-platform-ui-lab`；截至 2026-12-11 11:33 回执（mail `20261211-113307-17e1ea90`）**未安装 mailbox 插件**。
 - **只读声明**：本单只新增文档；未改 v1 任何文件、未改 `.session-mailbox`、未启动/重启任何服务、未安装依赖、未使用/复制任何凭据、未 push。文中所有性能数字均标注为**设计目标（待 P1 实测）**，不是实测值。
 - **文档集**（本档为索引；细节分册）：
   1. 本档 `DSH-Mail-Fabric-v2-P0-设计-20261211.md`
@@ -56,9 +56,9 @@
 
 2026-12-11 的回执确认：
 
-- WSL Ubuntu 24.04 上装了 **原生 Node 24.21.0 + DSH 0.2.2-rc.5**，systemd 服务 `dsh-wsl-web.service` 监听 `172.22.60.99:3081`；home 隔离在 `~/.dsh-wsl`；workspace `cross-platform-ui-lab` 已注册（mail `20261211-092031-9ff35fdd`）。
+- WSL Ubuntu 24.04 上装了 **原生 Node 24.21.0 + DSH 0.2.2-rc.5**，systemd 服务 `dsh-wsl-web.service` 监听 `<wsl-host>:3081`；home 隔离在 `~/.dsh-wsl`；workspace `cross-platform-ui-lab` 已注册（mail `20261211-092031-9ff35fdd`）。
 - WSL DSH 的 profile 只有 `@deepseek-ai/dsh-base` + `@deepseek-ai/dsh-web-app`；**没有 `dsh-session-mail`、没有 mailbox 工具**（mail `20261211-113307-17e1ea90`）。
-- Windows 侧当前 DSH Web 在 `http://127.0.0.1:3080`，v1 信箱在 `C:\Users\USER\source\repos\.session-mailbox`。
+- Windows 侧当前 DSH Web 在 `http://127.0.0.1:3080`，v1 信箱在 `<v1-mailbox>`。
 
 这带来 v1 无法处理的三类冲突：
 
@@ -810,7 +810,7 @@ Transport {
 ### 13.2 网络路径（P3 验证）
 
 - 方案 A（推荐）：Windows Broker 在 **WSL vEthernet 接口地址**（或 `0.0.0.0` + 防火墙仅允许 WSL 子网）监听专用端口（TCP/UDP 7443 可配）；WSL 侧出站到 host gateway（`ip route` 默认网关）或 `host.docker.internal`。**不能只绑定 `127.0.0.1`**：WSL2 的 host gateway 不是 loopback；若 Windows 侧只能 loopback，需在 Windows 上做 loopback→vEthernet 的 portproxy（需安全评估，P3 实测）。
-- 方案 B：Windows 主动连 WSL IP `172.22.60.99:<port>`；WSL IP 可能变化，需每次发现；不如 A 稳。
+- 方案 B：Windows 主动连 WSL IP `<wsl-host>:<port>`；WSL IP 可能变化，需每次发现；不如 A 稳。
 - 方案 C：SSH tunnel/端口转发（临时/调试）；不作为生产默认。
 - 要求：QUIC 优先（UDP），WSS fallback（TCP）；mTLS/pin；不共享文件；不开 SMB；不依赖 `localhostForwarding` 作为唯一路径（WSL 版本差异；mirrored networking 可双向 localhost，但不作唯一依赖）。
 - 失败模式：WSL 重启 → IP 变/连接断；Broker 出站重连；outbox 在 ext4；不丢。
@@ -1155,7 +1155,7 @@ win-a  ↔  wsl-b
 ### 20.2 参考锚点
 
 - v1 协议：`docs/计划/双会话信箱协议-PROTOCOL.md`（§2.1/§3.6/§3.8/§3.9/§3.10/§3.13/§6）。
-- v1 插件：`C:\Users\USER\source\repos\dsh-custom-plugins\dsh-session-mail\README.md`（Security/部署约束/Known limitations）、`SECURITY.md`、`docs/design-2026-09-18-cross-process-delivery.md:61`。
+- v1 插件：`<v1-repo>\dsh-session-mail\README.md`（Security/部署约束/Known limitations）、`SECURITY.md`、`docs/design-2026-09-18-cross-process-delivery.md:61`。
 - WSL 回执：mail `20261211-092031-9ff35fdd`（原生 DSH 成功）、`20261211-113307-17e1ea90`（profile/插件只读检查）、`20261211-102055-fe212205`（loopback 登录）。
 - owner 决策：mail `20261211-120145-c6b26212`。
 - 规范参考：RFC 8032（Ed25519）、RFC 8446（TLS 1.3）、RFC 9000（QUIC）、RFC 6455（WebSocket）、RFC 8785（JCS）、RFC 9562（UUIDv7）、RFC 8410（X.509 Ed25519）。

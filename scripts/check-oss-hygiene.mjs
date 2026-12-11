@@ -134,12 +134,28 @@ const PRIVATE_PATH_RULES = Object.freeze([
     test: /(?:^|[^A-Za-z0-9_])[A-Za-z]:\\Users\\[^\\\s"'`<>|]+/,
   }),
   Object.freeze({
+    // JSON/source-escaped form (two backslashes before Users)
+    id: "windows-home-escaped",
+    test: /(?:^|[^A-Za-z0-9_])[A-Za-z]:\\\\Users\\\\[^\\\s"'`<>|]+/,
+  }),
+  Object.freeze({
+    id: "windows-home-forward",
+    test: /(?:^|[^A-Za-z0-9_])[A-Za-z]:\/Users\/[^/\s"'`<>|]+/,
+  }),
+  Object.freeze({
+    // The delimiter class includes a backtick so a Unix home path wrapped
+    // directly in a Markdown/source code span is not missed.
     id: "unix-home",
-    test: /(?:^|[\s"'(:=])\/home\/[A-Za-z0-9._-]+/,
+    test: /(?:^|[\s"'(:=`])\/home\/[A-Za-z0-9._-]+/,
   }),
   Object.freeze({
     id: "macos-home",
-    test: /(?:^|[\s"'(:=])\/Users\/[A-Za-z0-9._-]+/,
+    test: /(?:^|[\s"'(:=`])\/Users\/[A-Za-z0-9._-]+/,
+  }),
+  Object.freeze({
+    // A Windows user profile reached through a WSL mount.
+    id: "windows-user-under-mnt",
+    test: /(?:^|[\s"'(:=`])\/mnt\/[A-Za-z]\/Users\/[^/\s"'`<>|]+/,
   }),
   Object.freeze({
     id: "userprofile-variable",
@@ -152,6 +168,32 @@ const PRIVATE_PATH_RULES = Object.freeze([
   }),
 ]);
 
+// Exact-path public exclusions for frozen synthetic fixtures. These files are
+// part of the frozen mf/1.0.0 release (or its deterministic generator) and must
+// not be edited just to satisfy this scan: changing them would drift the freeze
+// manifest/hash. Every suppressed reference is counted and printed on each run.
+// This is an exact-path list, never a directory or extension waiver.
+const PATH_EXEMPTIONS = Object.freeze([
+  Object.freeze({
+    path: "spec/vectors/boundary.v0.json",
+    reason:
+      "frozen mf/1.0.0 synthetic boundary vectors; their placeholder home paths and " +
+      "deliberate mailbox-rejection fixtures must stay byte-identical or the spec hash drifts",
+  }),
+  Object.freeze({
+    path: "spec/conformance-v0.md",
+    reason:
+      "frozen mf/1.0.0 conformance spec; its portable user-profile environment placeholder " +
+      "points to an external evidence directory and must stay byte-identical or the spec hash drifts",
+  }),
+  Object.freeze({
+    path: "scripts/gen-p1-vectors.mjs",
+    reason:
+      "deterministic generator of the frozen boundary vectors; it must stay byte-consistent " +
+      "with spec/vectors/boundary.v0.json, so its synthetic fixture paths are not sanitized",
+  }),
+]);
+
 function usage() {
   return [
     "Usage: node scripts/check-oss-hygiene.mjs [options]",
@@ -160,9 +202,9 @@ function usage() {
     "  --root <dir>        Scan this directory instead of the repository root.",
     "  --all               Walk the filesystem instead of using `git ls-files`.",
     "  --json              Print a machine-readable report.",
-    "  --fail-on-paths     Exit 1 when private/local path references are found",
-    "                      (report-only by default until the historical docs are",
-    "                      reviewed).",
+    "  --fail-on-paths     Exit 1 when non-exempt private/local path references",
+    "                      are found (exact frozen-fixture exemptions are",
+    "                      listed and counted on every run).",
     "  --no-name-report    Skip the report-only naming section.",
     "  --help, -h          Show this help.",
     "",
@@ -280,8 +322,9 @@ function addLimited(list, finding) {
   if (list.length < MAX_FINDINGS) list.push(finding);
 }
 
-function scanFile(rel, text, gateFindings, pathFindings) {
+function scanFile(rel, text, gateFindings, pathFindings, exemptions) {
   const lines = text.split(/\r?\n/);
+  const exemption = exemptions.get(rel);
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     if (line.length === 0) continue;
@@ -298,12 +341,16 @@ function scanFile(rel, text, gateFindings, pathFindings) {
     }
     for (const rule of PRIVATE_PATH_RULES) {
       if (rule.test.test(line)) {
-        addLimited(pathFindings, {
-          kind: "path",
-          rule: rule.id,
-          file: rel,
-          line: i + 1,
-        });
+        if (exemption !== undefined) {
+          exemption.suppressions += 1;
+        } else {
+          addLimited(pathFindings, {
+            kind: "path",
+            rule: rule.id,
+            file: rel,
+            line: i + 1,
+          });
+        }
       }
     }
   }
@@ -395,6 +442,19 @@ function printHuman(report, opts) {
       out.push(`  WARN path:${finding.rule} ${finding.file}:${finding.line}`);
     }
   }
+  if (report.paths.exemptions.length > 0) {
+    const suppressed = report.paths.exemptions.reduce(
+      (sum, entry) => sum + entry.suppressions,
+      0
+    );
+    out.push(
+      `  exemptions: ${report.paths.exemptions.length} exact path(s), ` +
+        `${suppressed} reference(s) suppressed`
+    );
+    for (const entry of report.paths.exemptions) {
+      out.push(`  EXEMPT ${entry.path} (${entry.suppressions} refs): ${entry.reason}`);
+    }
+  }
 
   if (report.names) {
     out.push("");
@@ -466,6 +526,9 @@ function main(argv = process.argv.slice(2)) {
   const pathFindings = [];
   const skipped = [];
   const records = new Map();
+  const exemptions = new Map(
+    PATH_EXEMPTIONS.map((entry) => [entry.path, { ...entry, suppressions: 0 }])
+  );
 
   for (const rel of files) {
     for (const rule of SENSITIVE_FILES) {
@@ -486,7 +549,7 @@ function main(argv = process.argv.slice(2)) {
       continue;
     }
     records.set(rel, record);
-    scanFile(rel, record.text, gateFindings, pathFindings);
+    scanFile(rel, record.text, gateFindings, pathFindings, exemptions);
   }
 
   // Deterministic order: path, then line.
@@ -506,7 +569,11 @@ function main(argv = process.argv.slice(2)) {
     scanned: records.size,
     skipped,
     gate: { findings: gateFindings },
-    paths: { failOnPaths: opts.failOnPaths, findings: pathFindings },
+    paths: {
+      failOnPaths: opts.failOnPaths,
+      findings: pathFindings,
+      exemptions: [...exemptions.values()],
+    },
     names,
     result: failed ? "fail" : "pass",
   };

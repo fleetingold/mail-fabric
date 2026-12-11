@@ -8,12 +8,12 @@ journal-count check; **1000 connections are NOT_RUN**, not approximated. This fi
 
 - **Harness commit**: `19614392a800117e34116a918a35455d4a85e594`
   (`feat(bench): add WSL Unix socket matrix support`), parent `725f6bb`; branch
-  `test/wsl-unix-bench` in `C:\Users\USER\source\repos\mail-fabric-wsl-bench` (main tree
+  `test/wsl-unix-bench` in `<worktree>` (main tree
   untouched; no push).
 - **Profile/harness**: `bench/transport-matrix.v0.json` + `bench/transport-matrix.mjs`;
   the runner is scoped with `--binding unix-socket --size 1kb,64kb`.
 - **Generated Markdown**: `bench/reports/20261211-transport-wsl-unix.md`.
-- **Raw JSON**: `C:\Users\USER\.dsh\obs-local\evidence\mf-wsl-unix-20261211\bench\bench-transport-matrix-wsl-unix.json`
+- **Raw JSON**: `<evidence-root>\mf-wsl-unix-20261211\bench\bench-transport-matrix-wsl-unix.json`
   (SHA256 `8ecb8cd250dfb43a8be2c5fcde85dd57edda6f20611ca51fd33f761b9ff5491d`).
 - **Go Linux binary**: `...\bench\mf-broker-linux-amd64` (Go 1.27.5 cross-compiled
   `GOOS=linux GOARCH=amd64 CGO_ENABLED=0`, SHA256
@@ -25,7 +25,7 @@ journal-count check; **1000 connections are NOT_RUN**, not approximated. This fi
 |---|---|
 | Host | WSL2 Ubuntu 24.04 LTS, kernel `6.18.33.2-microsoft-standard-WSL2`, x86_64 |
 | Resources visible to WSL | 4 logical CPUs, 5.79 GiB RAM |
-| Linux Node | `v24.21.0` (`/home/fleetingold/.local/node-v24.21.0/bin/node`) |
+| Linux Node | `v24.21.0` (`<wsl-user-home>/.local/node-v24.21.0/bin/node`) |
 | Go server | Go 1.27.5 linux/amd64 binary above (`0.1.0-p1`) |
 | Protocol | `mf/1.0.0` (wire `mf/0`), freeze tag `mf/1.0.0` @ `43a76af9…` |
 | Sockets/state | `/tmp/mf-bench-unix-*`; state dirs removed after each sample |
@@ -82,20 +82,20 @@ in the WSL interop report).
 
 ```powershell
 # Build the Linux Go binary on the Windows Go host.
-cd C:\Users\USER\source\repos\mail-fabric-wsl-bench\impl\go
+cd <worktree>\impl\go
 $env:GOOS='linux'; $env:GOARCH='amd64'; $env:CGO_ENABLED='0'
 go build -trimpath -buildvcs=false -o <evidence>\mf-broker-linux-amd64 ./cmd/mf-broker
 
 # From the logged-on USER session, in WSL (the worktree's .git file is a Windows
 # path; point git at the main .git/worktrees entry so the report can record the commit):
-export GIT_DIR=/mnt/c/Users/USER/source/repos/mail-fabric/.git/worktrees/mail-fabric-wsl-bench
-export GIT_WORK_TREE=/mnt/c/Users/USER/source/repos/mail-fabric-wsl-bench
-cd /mnt/c/Users/USER/source/repos/mail-fabric-wsl-bench
+export GIT_DIR=/mnt/c/<repo>/.git/worktrees/mail-fabric-wsl-bench
+export GIT_WORK_TREE=/mnt/c/<worktree>
+cd /mnt/c/<worktree>
 MF_GO_BIN=/mnt/c/<evidence>/mf-broker-linux-amd64 \
-/home/fleetingold/.local/node-v24.21.0/bin/node bench/transport-matrix.mjs \
+<wsl-user-home>/.local/node-v24.21.0/bin/node bench/transport-matrix.mjs \
   --impl all --binding unix-socket --size 1kb,64kb \
   --out /mnt/c/<evidence>/bench-transport-matrix-wsl-unix.json \
-  --report /mnt/c/Users/USER/source/repos/mail-fabric-wsl-bench/bench/reports/20261211-transport-wsl-unix.md \
+  --report /mnt/c/<worktree>/bench/reports/20261211-transport-wsl-unix.md \
   --raw-label bench-transport-matrix-wsl-unix.json
 ```
 

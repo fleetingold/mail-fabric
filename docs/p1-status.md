@@ -29,8 +29,8 @@
   (L2/migration/bench L2).
 - **P0 baseline**: `mingyee_framework@cfa1868eb`; **P0 decision freeze**:
   `mingyee_framework@c807ec59a` (D1–D18 all A, ADR Accepted).
-- **Repository**: `C:\Users\USER\source\repos\mail-fabric` (independent repo, no remote).
-- **Evidence**: `C:\Users\USER\.dsh\obs-local\evidence\mail-fabric-p1-20261211\`
+- **Repository**: `<repo>` (independent repo, no remote).
+- **Evidence**: `<evidence-root>\`
   — pre-freeze P1 run in the root, freeze-time run in `freeze-mf-1.0.0\`, toolchain run in
   `freeze-mf-1.0.0-toolchains\`, L2 run in `l2-behavior-20261211-final\`.
 

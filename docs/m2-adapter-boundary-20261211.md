@@ -1,7 +1,7 @@
 # M2 — read-only `adapters/dsh-v1` boundary
 
 Status: **M2 gate met, 2026-12-11.** Worktree
-`C:\Users\USER\source\repos\mail-fabric-m2-adapters`, branch
+`<worktree>`, branch
 `feat/m2-dsh-v1-adapter`, based on `master` `87bc50a`; code commit `a676018`.
 The task added the adapter boundary, guard extension, tests and docs. No rename,
 no monorepo move (M3), no merge into `dsh-custom-plugins`, no production access,
@@ -67,7 +67,7 @@ references, clean/optional adapter scope, exact-path adapter exemption).
 
 All commands ran in `mail-fabric-m2-adapters` on 2026-12-11 (Node 24.14.0,
 Go 1.27.5, Rust/Cargo 1.99.1). No `--allow-unavailable`, no production state.
-Evidence: `C:\Users\USER\obs\evidence\mail-fabric\m2-adapter-20261211\20261211T235503Z-m2ad`.
+Evidence: `<evidence-root>\m2-adapter-20261211\20261211T235503Z-m2ad`.
 
 | Command | Result |
 |---|---|

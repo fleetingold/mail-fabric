@@ -15,8 +15,15 @@ const SCRIPT = path.join(
 // under the scanner it tests.
 const FAKE_GITHUB_TOKEN = "gh" + "p_" + "a".repeat(36);
 const FAKE_PRIVATE_KEY = "-----BEGIN " + "PRIVATE KEY-----";
-const FAKE_WINDOWS_PATH = "C:" + "\\Users\\alice\\state";
+const BS = String.fromCharCode(92);
+const FAKE_WINDOWS_PATH = "C:" + BS + "Users" + BS + "alice" + BS + "state";
+const FAKE_WINDOWS_PATH_ESCAPED =
+  "C:" + BS + BS + "Users" + BS + BS + "alice" + BS + BS + "state";
+const FAKE_WINDOWS_PATH_FORWARD =
+  "C:" + "/" + "Users" + "/" + "alice/state";
 const FAKE_HOME_PATH = "/home/" + "alice/state";
+const FAKE_MNT_PATH = "/mnt/c/" + "Users" + "/" + "alice/state";
+const FAKE_HOME_SPAN = "`" + FAKE_HOME_PATH + "`";
 const FAKE_PROFILE_VAR = "%USER" + "PROFILE%";
 const TAGLINE = "Cross-platform message fabric for agents.";
 
@@ -97,6 +104,10 @@ test("private paths warn by default and fail only with --fail-on-paths", (t) => 
       `export const win = "${FAKE_WINDOWS_PATH}";`,
       `export const home = "${FAKE_HOME_PATH}";`,
       `export const profile = "${FAKE_PROFILE_VAR}";`,
+      `export const escaped = "${FAKE_WINDOWS_PATH_ESCAPED}";`,
+      `export const forward = "${FAKE_WINDOWS_PATH_FORWARD}";`,
+      `export const mnt = "${FAKE_MNT_PATH}";`,
+      `export const span = ${FAKE_HOME_SPAN};`,
       "export const loopback = \"127.0.0.1\";",
       "",
     ].join("\n"),
@@ -107,12 +118,27 @@ test("private paths warn by default and fail only with --fail-on-paths", (t) => 
   assert.match(reportOnly.stdout, /WARN path:windows-home src\/paths\.mjs:1/);
   assert.match(reportOnly.stdout, /WARN path:unix-home src\/paths\.mjs:2/);
   assert.match(reportOnly.stdout, /WARN path:userprofile-variable src\/paths\.mjs:3/);
+  assert.match(reportOnly.stdout, /WARN path:windows-home-escaped src\/paths\.mjs:4/);
+  assert.match(reportOnly.stdout, /WARN path:windows-home-forward src\/paths\.mjs:5/);
+  assert.match(reportOnly.stdout, /WARN path:windows-user-under-mnt src\/paths\.mjs:6/);
+  assert.match(reportOnly.stdout, /WARN path:unix-home src\/paths\.mjs:7/);
   assert.doesNotMatch(reportOnly.stdout, /127\.0\.0\.1/);
   assert.match(reportOnly.stdout, /result: PASS/);
 
   const gated = run(root, ["--fail-on-paths"]);
   assert.equal(gated.status, 1, gated.stderr + gated.stdout);
   assert.match(gated.stdout, /result: FAIL/);
+});
+
+test("frozen spec fixtures are exact-path exemptions", (t) => {
+  const root = makeRoot(t, {
+    "spec/vectors/boundary.v0.json": `{"store_path":"${FAKE_HOME_PATH}"}\n`,
+  });
+  const result = run(root, ["--fail-on-paths"]);
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.match(result.stdout, /private paths: 0 finding\(s\)/);
+  assert.match(result.stdout, /EXEMPT spec\/vectors\/boundary\.v0\.json \(1 refs\)/);
+  assert.match(result.stdout, /result: PASS/);
 });
 
 test("binary files are skipped without a content finding", (t) => {
@@ -137,6 +163,7 @@ test("--json is machine-readable and keeps the gate result", (t) => {
   assert.equal(report.result, "fail");
   assert.equal(report.gate.findings.length, 1);
   assert.equal(report.gate.findings[0].rule, "github-token");
+  assert.ok(Array.isArray(report.paths.exemptions));
   assert.equal(report.names, null);
 });
 

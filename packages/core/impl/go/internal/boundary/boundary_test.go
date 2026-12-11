@@ -6,7 +6,7 @@ func validWSL() Config {
 	return Config{
 		RealmID:              "wsl-b",
 		Platform:             "wsl",
-		StorePath:            "/home/agent/.local/share/mf/wsl-b",
+		StorePath:            "/srv/mf/wsl-b",
 		FSType:               "ext4",
 		DirMode:              "0700",
 		FileMode:             "0600",
@@ -14,7 +14,7 @@ func validWSL() Config {
 		SharedRoleRegistry:   false,
 		CredentialSource:     "none",
 		Listen:               Listen{Kind: "unix", Address: ptr("/run/user/1000/mf/wsl-b.sock")},
-		BackupPath:           ptr("/home/agent/.local/state/mf/backup"),
+		BackupPath:           ptr("/srv/mf/backup"),
 		CrossRealmPresence:   "coarse",
 	}
 }
@@ -33,7 +33,7 @@ func TestValidWSL(t *testing.T) {
 
 func TestMntCStoreRejected(t *testing.T) {
 	c := validWSL()
-	c.StorePath = "/mnt/c/Users/USER/AppData/Local/mf/wsl-b"
+	c.StorePath = "/mnt/c/mf/AppData/Local/mf/wsl-b"
 	result, err := CheckConfig(c)
 	if err != nil {
 		t.Fatal(err)

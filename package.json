@@ -17,7 +17,7 @@
     "boundary:check": "node packages/core/bin/mf-boundary-check.mjs",
     "boundary:test": "node --test packages/core/conformance/test/mf-boundary-check.test.mjs",
     "adapter:test": "node --test adapters/dsh-v1/test/adapter-boundary.test.mjs",
-    "hygiene:check": "node scripts/check-oss-hygiene.mjs",
+    "hygiene:check": "node scripts/check-oss-hygiene.mjs --fail-on-paths",
     "hygiene:test": "node --test scripts/check-oss-hygiene.test.mjs",
     "test": "node --test packages/core/conformance/test/canonical-json.test.mjs packages/core/conformance/test/spec-lint.test.mjs packages/core/conformance/test/schema-validator.test.mjs packages/core/conformance/test/mf-boundary-check.test.mjs packages/core/impl/node/test/boundary.test.mjs packages/core/impl/node/test/manifest.test.mjs packages/core/impl/node/test/transport.test.mjs migrate/test/v1-import.test.mjs adapters/dsh-v1/test/adapter-boundary.test.mjs scripts/check-oss-hygiene.test.mjs",
     "conformance:node": "node packages/core/bin/mf-conformance.mjs run --impl node",

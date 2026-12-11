@@ -11,13 +11,13 @@ matrix at 1/100 connections and 1 KB/64 KB (1000 NOT_RUN, Node client constant):
 `docs/wsl-unix-bench-20261211.md` and `bench/reports/20261211-transport-wsl-unix.md`.
 
 - **Branch/worktree**: `test/wsl-unix-interop` in
-  `C:\Users\USER\source\repos\mail-fabric-wsl-interop`; parent `24afc59` (main tree untouched).
+  `<worktree>`; parent `24afc59` (main tree untouched).
   The only implementation change is the Go `transport-status` note for the Unix row; the
   test-only script is `scripts/wsl-unix-interop/`.
 - **Frozen spec**: `mf/1.0.0` (wire `mf/0`); `verify:freeze` is 20/20 artifacts, manifest
   `2ee04aec1ebf9e6a37281b2d113548773af279a54546708f1bbbb7a7b4a851f0`.
 - **Evidence**:
-  `C:\Users\USER\.dsh\obs-local\evidence\mf-wsl-unix-20261211\worktree-run\run-20261211T081526Z-799010\`
+  `<evidence-root>\mf-wsl-unix-20261211\worktree-run\run-20261211T081526Z-799010\`
   (`summary.json`, `summary.log`, `raw/run.log`, all client/server/status/socket files,
   `raw/sha256.txt`).
 - **Boundaries**: no production, no push, no port 3080, no TCP listener, no Windows
@@ -40,7 +40,7 @@ unregistered after the run. The Ubuntu distro was already running; the run did n
 | Host | WSL2 Ubuntu 24.04 LTS (Noble), kernel `6.18.33.2-microsoft-standard-WSL2`, x86_64 |
 | WSL user | `uid=0(root)` (distro default) |
 | libc | glibc 2.39 |
-| Linux Node | `v24.21.0` at `/home/fleetingold/.local/node-v24.21.0/bin/node` (pre-existing; not installed by this run) |
+| Linux Node | `v24.21.0` at `<wsl-user-home>/.local/node-v24.21.0/bin/node` (pre-existing; not installed by this run) |
 | Go binary | Go 1.27.5 (`windows/amd64`) cross-compiled with `GOOS=linux GOARCH=amd64 CGO_ENABLED=0`; ELF 64-bit static; version `0.1.0-p1`; SHA256 `5b5429ec7823d740d2af58d629a8ab8199f944bf85d455cf2d33e923d320eef4` |
 | Go toolchain inside WSL | not installed; the test executed the cross-compiled Linux binary |
 | Repo code | branch `test/wsl-unix-interop` (parent `24afc59`); sources from the worktree at `/mnt/c/.../mail-fabric-wsl-interop` |
@@ -87,12 +87,12 @@ Node client constant); see `docs/wsl-unix-bench-20261211.md` and
 
 ```powershell
 # 1. Build a Linux Go binary on the Windows Go host.
-cd C:\Users\USER\source\repos\mail-fabric-wsl-interop\impl\go
+cd <worktree>\impl\go
 $env:GOOS = 'linux'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
 go build -trimpath -buildvcs=false -o <out>\mf-broker ./cmd/mf-broker
 
 # 2. From the logged-on USER session (SYSTEM cannot use WSL), inside WSL:
-wsl.exe -d Ubuntu -e bash -lc "bash '/mnt/c/Users/USER/source/repos/mail-fabric-wsl-interop/scripts/wsl-unix-interop/run.sh' --node '/home/fleetingold/.local/node-v24.21.0/bin/node' --go '/mnt/c/<out>/mf-broker' --evidence '/mnt/c/<evidence>'"
+wsl.exe -d Ubuntu -e bash -lc "bash '/mnt/c/<worktree>/scripts/wsl-unix-interop/run.sh' --node '<wsl-user-home>/.local/node-v24.21.0/bin/node' --go '/mnt/c/<out>/mf-broker' --evidence '/mnt/c/<evidence>'"
 ```
 
 The runner writes `/tmp/mf-unix-interop-<stamp>/` (sockets, journals, client output) and,
@@ -118,7 +118,7 @@ all 67 checks; `summary.json` and `summary.log` are written next to the raw copy
 - No native `go build`/`go test` ran inside WSL (Go is not installed there); the tested
   Linux artifact is the cross-compiled binary above.
 - The Linux Node binary is the pre-existing Node `v24.21.0` under
-  `/home/fleetingold/.local`; the run did not install packages or change that service.
+  `<wsl-user-home>/.local`; the run did not install packages or change that service.
 - WSL was reached through a USER-interactive scheduled task because the DSH process is
   SYSTEM. This is a test-access workaround, not a change to the broker's security model;
   the boundary guard's live `statfs`/ACL validation is still P3.

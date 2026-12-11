@@ -1,7 +1,7 @@
 # M3 — first monorepo-layout slice
 
 Status: **first slice complete, 2026-12-12.** Worktree
-`C:\Users\USER\source\repos\mail-fabric-m3-layout`, branch `feat/m3-layout`, based
+`<worktree>`, branch `feat/m3-layout`, based
 on `master` `7b52050` (M2); code commit `73ae2c9` (this record is the docs
 commit). The task moved the core trees under `packages/core/`,
 added a workspace root and a stable core entry/path resolver, and kept the root
@@ -113,8 +113,8 @@ Both runs are in the same worktree. Baseline ran at `7b52050` before any edit;
 after ran on the pre-commit working tree that became code commit `73ae2c9`
 (docs-only changes follow). Toolchains: Node 24.14.0, Go 1.27.5,
 Rust/Cargo 1.99.1. No `--allow-unavailable`. Evidence:
-`C:\Users\USER\obs\mail-fabric-m3\baseline` and
-`C:\Users\USER\obs\mail-fabric-m3` (logs `before`/`after` names).
+`<bench-root>\mail-fabric-m3\baseline` and
+`<bench-root>\mail-fabric-m3` (logs `before`/`after` names).
 
 | Gate | Baseline (`7b52050`) | After layout | Drift |
 |---|---|---|---|

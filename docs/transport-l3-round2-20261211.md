@@ -6,7 +6,7 @@
   `--tls`); they have no numbers. L3 interop is **52/52 pass, 0 fail**; the transport bench
   measured **loopback 1/100/1000 connections** and **named pipe 1/100**.
 - **Branch/worktree**: `feat/transport-l3` in
-  `C:\Users\USER\source\repos\mail-fabric-transport` (independent worktree; main tree
+  `<worktree>` (independent worktree; main tree
   untouched).
 - **Code commit**: `6b8bf81` (`feat(transport): add unix socket, named pipe and L3 state
   matrix`), parent `195efcf` (round-1 loopback L3). Frozen spec untouched:
@@ -14,7 +14,7 @@
 - **Profile**: `docs/transport-v0.md`; harness: `conformance/l3/run-l3.mjs`; bench:
   `bench/transport-harness.mjs`, profile `bench/transport-path.v0.json`.
 - **Evidence**:
-  `%USERPROFILE%\.dsh\obs-local\evidence\mail-fabric-p1-20261211\transport-l3-round2-20261211\`
+  `<evidence-root>\transport-l3-round2-20261211\`
   (`MANIFEST.md` with SHA256s, L3 JSON+JUnit, unit/build/test logs, raw bench JSON).
 - **Boundaries**: no Windows mailbox/role/`.credentials.yaml`/DPAPI/key-store access; no
   production deployment; no push. WSL is unavailable to this SYSTEM-account process.

@@ -11,14 +11,14 @@
   **NOT_IMPLEMENTED** in that slice; round 2 adds named pipe + Go Unix socket and keeps
   QUIC/WSS/TLS as skeletons.
 - **Branch/worktree**: `feat/transport-l3` in
-  `C:\Users\USER\source\repos\mail-fabric-transport` (independent worktree; main tree untouched).
+  `<worktree>` (independent worktree; main tree untouched).
 - **Code commit**: `b916551` (`feat(transport): add loopback IPC and Node-Go L3 interop`),
   parent `3bcfb75` (P2 L2 base). Frozen spec untouched:
   `verify:freeze` = 20/20 artifacts, manifest `2ee04aec…`.
 - **Profile**: `docs/transport-v0.md`; harness: `conformance/l3/run-l3.mjs`; bench:
   `bench/transport-harness.mjs`.
 - **Evidence**:
-  `%USERPROFILE%\.dsh\obs-local\evidence\mail-fabric-p1-20261211\transport-l3-20261211\`
+  `<evidence-root>\transport-l3-20261211\`
   (`MANIFEST.md` with SHA256s, L1/L2/L3 JSON+JUnit, unit/build/test logs, raw bench JSON).
 - **Boundaries**: no Windows mailbox/role/`.credentials.yaml`/DPAPI/key-store access; no
   production deployment; no push.

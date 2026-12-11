@@ -7,7 +7,7 @@
   `bench/reports/20261211-transport-wsl-unix.md`, `docs/wsl-unix-bench-20261211.md`); it does
   not change the Windows 42-row counts or the Go recommendation.
 - **Branch/worktree**: `feat/wss-tls` in
-  `C:\Users\USER\source\repos\mail-fabric-wss-tls` (independent worktree, no push).
+  `<worktree>` (independent worktree, no push).
 - **Code commit**: `84d75de` (`feat(transport): add WSS/TLS bindings and round 3 matrix`),
   rebased onto `0d158ab` (WSL Node↔Go Unix interop). The conflict in
   `impl/go/internal/transport/bindings.go` was limited to the `unix-socket` note: the WSL
@@ -15,7 +15,7 @@
   are unchanged.
 - **Frozen base**: `mf/1.0.0` @ `43a76af9…`; `spec/` and the freeze manifest are untouched
   (`verify:freeze` passes).
-- **Evidence**: `%USERPROFILE%\obs\evidence\mail-fabric\20261211-wss-tls-round3\`
+- **Evidence**: `<evidence-root>\mail-fabric\20261211-wss-tls-round3\`
   (`bench-transport-matrix-round3.json`, L3 JSON/JUnit/transcript, logs, `MANIFEST.md`).
 - **Boundaries**: no cert private key is committed; CA/leaf material is generated into a
   temporary directory at test/bench time. No Windows mailbox/role/`.credentials.yaml`/DPAPI/

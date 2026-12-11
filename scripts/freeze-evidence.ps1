@@ -8,8 +8,8 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$repo = 'C:\Users\USER\source\repos\mail-fabric'
-$p0 = 'C:\Users\USER\source\repos\mingyee_framework'
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$p0 = Join-Path $env:USERPROFILE 'source\repos\mingyee_framework'
 $p1InputCommit = 'c807ec59a1e37edf1fce8c3cfb03bc65d7e7629e'
 $p1InputPath = 'docs/计划/Mail-Fabric-v2-P1-输入冻结-20261211.md'
 $freezeTag = 'mf/1.0.0'

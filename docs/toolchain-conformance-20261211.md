@@ -8,7 +8,7 @@
   `2ee04aec1ebf9e6a37281b2d113548773af279a54546708f1bbbb7a7b4a851f0`; `npm run verify:freeze`
   still passes, so no spec drift after the freeze.
 - **Evidence**:
-  `C:\Users\USER\.dsh\obs-local\evidence\mail-fabric-p1-20261211\freeze-mf-1.0.0-toolchains\`
+  `<evidence-root>\freeze-mf-1.0.0-toolchains\`
   (`MANIFEST.md`, build/test logs, per-impl conformance run JSON/JUnit/transcripts, bench
   JSON/report, negative tamper check, git/tag facts).
 - **Boundary**: no mailbox/role/credential access, no production, no service, no push.

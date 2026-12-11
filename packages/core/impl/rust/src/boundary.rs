@@ -384,7 +384,7 @@ mod tests {
         Config {
             realm_id: "wsl-b".into(),
             platform: "wsl".into(),
-            store_path: "/home/agent/.local/share/mf/wsl-b".into(),
+            store_path: "/srv/mf/wsl-b".into(),
             fs_type: "ext4".into(),
             dir_mode: "0700".into(),
             file_mode: "0600".into(),
@@ -397,7 +397,7 @@ mod tests {
                 kind: "unix".into(),
                 address: Some("/run/user/1000/mf/wsl-b.sock".into()),
             },
-            backup_path: Some("/home/agent/.local/state/mf/backup".into()),
+            backup_path: Some("/srv/mf/backup".into()),
             cross_realm_presence: "coarse".into(),
         }
     }
@@ -411,7 +411,7 @@ mod tests {
     #[test]
     fn mnt_c_store_rejected() {
         let mut c = valid_wsl();
-        c.store_path = "/mnt/c/Users/USER/AppData/Local/mf/wsl-b".into();
+        c.store_path = "/mnt/c/mf/AppData/Local/mf/wsl-b".into();
         let result = check_config(&c).unwrap();
         assert!(!result.ok);
         assert!(result.violations.iter().any(|v| v.rule == "W1"));

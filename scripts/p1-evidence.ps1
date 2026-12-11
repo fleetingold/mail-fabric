@@ -9,8 +9,8 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$repo = 'C:\Users\USER\source\repos\mail-fabric'
-$p0 = 'C:\Users\USER\source\repos\mingyee_framework'
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$p0 = Join-Path $env:USERPROFILE 'source\repos\mingyee_framework'
 Set-Location $repo
 if (Test-Path -LiteralPath (Join-Path $EvidenceDir 'MANIFEST.md')) {
     throw "Evidence already exists at $EvidenceDir; choose a new -EvidenceDir. Existing evidence is never overwritten."

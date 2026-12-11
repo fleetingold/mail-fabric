@@ -11,14 +11,14 @@ documentation only. No rename, no monorepo move, no push, and no DSH mailbox,
 |---|---|
 | Run id | `20261211T145946Z-cb04` |
 | Result | **PASS** — 35 checks passed, 0 failed |
-| Repo | `C:\Users\USER\source\repos\mail-fabric` @ `1a0fc9e44108f5f93264926d0c95b13a25ffd26c`, branch `master`, clean before/after |
-| State root | `C:\Users\USER\.mail-fabric-dogfood` (isolated) |
-| Plan root | `C:\Users\USER\.mail-fabric-dogfood\dogfood-20261211` |
+| Repo | `<repo>` @ `1a0fc9e44108f5f93264926d0c95b13a25ffd26c`, branch `master`, clean before/after |
+| State root | `<state-root>` (isolated) |
+| Plan root | `<state-root>\dogfood-20261211` |
 | Realm / transport | `dogfood` / loopback-ipc `tcp://127.0.0.1:<port>` |
 | Agents | `agent-a`, `agent-b`; identity kind `device`; independent state dirs |
 | Journal | 2 records, 2 unique dedup keys, 2 messages, 2 duplicate acks |
-| Source of truth | `C:\Users\USER\.mail-fabric-dogfood\dogfood-20261211` |
-| Preserved evidence | `C:\Users\USER\obs\evidence\mail-fabric\dogfood-20261211\20261211T145946Z-cb04` |
+| Source of truth | `<state-root>\dogfood-20261211` |
+| Preserved evidence | `<evidence-root>\dogfood-20261211\20261211T145946Z-cb04` |
 
 The seven plan cases all passed: accepted delivery, duplicate without a second
 journal record, agent restart with a readable spool, broker restart with
@@ -167,7 +167,7 @@ or the conformance suites. The 9 skips are the explicit pending scenarios, not
 green claims.
 
 Evidence for this task is preserved outside the repository at
-`C:\Users\USER\obs\evidence\mail-fabric\m1-boundary-20261211\20261211T153413Z-m1bd`
+`<evidence-root>\m1-boundary-20261211\20261211T153413Z-m1bd`
 (command logs, guard JSON, test/conformance output, summary and report). The M1
 source evidence is the dogfood tree above.
 

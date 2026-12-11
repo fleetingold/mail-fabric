@@ -21,7 +21,7 @@ bindings remain unimplemented or unmeasured; those rows are explicit
 - Harness: `bench/harness.mjs` (Node, zero deps); it never touches mailbox/roles/credentials.
 - Report: `bench/reports/20261211-round1.md`.
 - Raw data + `MANIFEST.md`: external evidence
-  `%USERPROFILE%\.dsh\obs-local\evidence\mail-fabric-p1-20261211\freeze-mf-1.0.0-toolchains\40-bench\`.
+  `<evidence-root>\freeze-mf-1.0.0-toolchains\40-bench\`.
 - Result shape: cold start, manifest/boundary control RTT p50/p95, shutdown, working set,
   binary size per implementation.
 - **Not measured**: 1 KB/64 KB/1 MB message latency/throughput, connections, QUIC/WSS,

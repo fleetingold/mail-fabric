@@ -10,7 +10,7 @@
 
 - **Tag**: `mf/1.0.0` (annotated; release identity, wire protocol `mf/0`).
 - **Release manifest**: `spec/freeze-mf-1.0.0.json`; verify with `npm run verify:freeze`.
-- The main worktree (`C:\Users\USER\source\repos\mail-fabric`) owns `spec/`,
+- The main worktree (`<repo>`) owns `spec/`,
   `packages/core/conformance/`, release docs and integration. Implementation
   worktrees MUST NOT edit `spec/`, `packages/core/conformance/` or the freeze
   manifest. A protocol change requires a new owner decision and a new release,

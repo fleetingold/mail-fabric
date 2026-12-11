@@ -51,7 +51,7 @@ no mTLS. Wrong CA, hostname mismatch and missing CA fail closed.
 
 Harness: `impl/rust/tests/interop.mjs` (real servers/clients, ephemeral test RIK/SAK and
 X.509 material generated outside the repo). Final run: **20/20 cases passed**, raw JSON at
-`C:\Users\USER\.dsh\obs-local\evidence\mf-rust-transport-20261211\interop-head2.json`.
+`<evidence-root>\mf-rust-transport-20261211\interop-head2.json`.
 
 Covered both directions where applicable:
 
