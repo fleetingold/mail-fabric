@@ -5,7 +5,7 @@
 - **Frozen base**: `mf/1.0.0` @ `43a76af9d0d52196a5a52e8918adf8ce0d83932e`; release manifest
   unchanged (`2ee04aec…`). This is a P2 extension, not a change to the frozen wire spec.
 - **Code commit**: `f7ffa8b` (`feat(l2): add shared Ed25519, dedup and spool slice`).
-- **Evidence**: `%USERPROFILE%\.dsh\obs-local\evidence\mail-fabric-p1-20261211\l2-behavior-20261211\`
+- **Evidence**: `%USERPROFILE%\.dsh\obs-local\evidence\mail-fabric-p1-20261211\l2-behavior-20261211-final\`
   (`MANIFEST.md`, L2 run JUnit/JSON/transcript, L1 regression, build/test logs, L2 bench,
   migration dry run).
 - **Boundary**: no Windows mailbox/role, `.credentials.yaml`, DPAPI or key-store access; no

@@ -19,7 +19,7 @@
 - **Repository**: `C:\Users\USER\source\repos\mail-fabric` (independent repo, no remote).
 - **Evidence**: `C:\Users\USER\.dsh\obs-local\evidence\mail-fabric-p1-20261211\`
   — pre-freeze P1 run in the root, freeze-time run in `freeze-mf-1.0.0\`, toolchain run in
-  `freeze-mf-1.0.0-toolchains\`, L2 run in `l2-behavior-20261211\`.
+  `freeze-mf-1.0.0-toolchains\`, L2 run in `l2-behavior-20261211-final\`.
 
 ## One-line
 
