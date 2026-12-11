@@ -1,9 +1,10 @@
 # Rust transport matrix — 1/100/1000 connections, 1 KB / 64 KB (2026-12-11)
 
 - **Captured**: 2026-12-11T09:14:53.119Z
-- **Branch**: `feat/rust-transport`, implementation commit `fe28c0c`, baseline `main@725f6bb` (`mf/1.0.0`, wire `mf/0`)
+- **Branch**: `feat/rust-transport`, implementation commit `eb3078c` (rebased onto `62bcae3`), baseline `62bcae3` (`mf/1.0.0`, wire `mf/0`)
 - **Profile**: `bench/transport-matrix.v0.json` with Rust added to `implements`; the Node transport client drives the Rust server so the server binding is compared.
 - **Environment**: win32 10.0.19044 x64; Intel(R) Core(TM) Ultra 7 255H; 16 logical CPUs; 31.5 GiB RAM; Node v24.14.0.
+- **Rebase note**: the full rows were captured before the docs-only rebase onto `62bcae3`; the Rust implementation source is identical. A post-rebase smoke re-ran all four bindings at 1 connection × 1 KB (499.0 / 555.3 / 552.5 / 542.8 msg/s for IPC/TLS/ws/wss) and loopback-ipc 64 KB × 1000 (748.9 msg/s, 112.3 MiB RSS).
 
 ## Measured
 
@@ -70,5 +71,3 @@ The 1 MB lab row is the largest envelope body that fits the frozen 1 MiB frame; 
 ## Evidence
 
 Raw JSON files (outside the repository): `bench-rust-loopback-ipc.json`, `bench-rust-loopback-tls-1kb.json`, `bench-rust-loopback-tls-64kb.json`, `bench-rust-ws-1kb.json`, `bench-rust-ws-64kb.json`, `bench-rust-wss-1kb.json`, `bench-rust-wss-64kb.json` under `C:\Users\USER\.dsh\obs-local\evidence\mf-rust-transport-20261211\`.
-
-

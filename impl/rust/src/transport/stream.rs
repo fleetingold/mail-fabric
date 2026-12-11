@@ -226,6 +226,3 @@ pub fn connect_conn(
         tls: tls_facts,
     })
 }
-
-
-

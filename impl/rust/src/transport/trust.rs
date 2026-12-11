@@ -835,4 +835,3 @@ mod tests {
         key.sign(message)
     }
 }
-

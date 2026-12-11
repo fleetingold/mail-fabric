@@ -380,6 +380,3 @@ fn handle_envelope(conn: &mut Conn, body: &[u8], state: &State, connection_id: &
     ))
     .is_ok()
 }
-
-
-

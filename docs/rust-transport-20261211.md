@@ -1,14 +1,14 @@
 # Rust transport slice (round 4, 2026-12-11)
 
-**Status**: implemented in branch `feat/rust-transport`, baseline `main@725f6bb`
-(`mf/1.0.0`, wire `mf/0`). Implementation commit: `fe28c0c`
+**Status**: implemented in branch `feat/rust-transport`, baseline `main@62bcae3` (rebased 2026-12-11; original slice base was `725f6bb`)
+(`mf/1.0.0`, wire `mf/0`). Implementation commit: `eb3078c` (docs `81f479d`, interop test `c3f03ab`)
 (`feat(transport): implement Rust loopback, TLS and WebSocket bindings`). Local only; not
 pushed.
 
 This is a P2 implementation slice, not a protocol change: `spec/` is untouched
 (`npm run verify:freeze` passes) and the frozen frame/hello/envelope/ack/trust/replay
 semantics are reused. The Rust binary was built from this tree with Rust 1.99.1
-(`cargo build --release`; SHA256 `1a011ee515939a909fb5d8a2fefa42d4679385d215fcc73b154092867ac53173`).
+(`cargo build --release`; SHA256 `b4ff1878db8689ba7c3b596264c85aee291a865ddbb19b3b794e7ba8fa1a730a`).
 
 ## What is implemented
 
@@ -131,6 +131,6 @@ node conformance/l2/run-l2.mjs --impl all
 node conformance/l3/run-l3.mjs
 ```
 
-Rollback is the branch/worktree itself: `fe28c0c` is local and unpushed; deleting the
-worktree/branch restores `main@725f6bb` unchanged.
-
+Rollback is the branch/worktree itself: the rebased commits (`eb3078c`, `81f479d`,
+`c3f03ab` and the final docs commit) are local and unpushed; deleting the worktree/branch
+restores `main@62bcae3` unchanged.

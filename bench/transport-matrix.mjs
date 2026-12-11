@@ -469,7 +469,7 @@ function notMeasuredRows(bindingFilterName) {
   const rows = [];
   const wants = (name) => bindingFilterName === "all" || bindingFilterName === name;
   rows.push({
-    impl: "node/go",
+    impl: "node/go/rust",
     binding: "quic",
     tls: "on",
     size: "all",

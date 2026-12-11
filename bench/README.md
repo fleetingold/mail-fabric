@@ -147,7 +147,6 @@ node bench/l2-harness.mjs --impl all --out <evidence>/bench-l2-round1.json --rep
 node bench/transport-harness.mjs --impl all --out <evidence>/bench-transport-round2.json --report <evidence>/bench-transport-round2.md
 node bench/transport-matrix.mjs --impl all --out <evidence>/bench-transport-matrix-round3.json --report <evidence>/bench-transport-round3.md
 
-
 # WSL/Linux Unix socket (from the USER session; see docs/wsl-unix-bench-20261211.md for
 # the GIT_DIR/GIT_WORK_TREE note when running from a Windows-path worktree):
 MF_GO_BIN=<linux>/mf-broker node bench/transport-matrix.mjs \

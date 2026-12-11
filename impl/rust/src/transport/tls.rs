@@ -347,4 +347,3 @@ mod tests {
         assert!(server_name_value("bad name").is_err());
     }
 }
-

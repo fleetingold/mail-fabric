@@ -806,4 +806,3 @@ mod tests {
         assert!(!is_fingerprint(&fingerprint.to_uppercase()));
     }
 }
-
