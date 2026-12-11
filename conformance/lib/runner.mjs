@@ -94,7 +94,7 @@ export async function runConformance({
       classname: scenario.tier ?? "L2",
       name: scenario.id,
       status: "skip",
-      message: scenario.reason ?? "pending (protocol not frozen / toolchain not available)",
+      message: scenario.reason ?? "pending (L2+ not implemented / toolchain not available)",
       timeMs: 0,
     });
   }
@@ -109,8 +109,9 @@ export async function runConformance({
   return {
     ok,
     spec: {
-      name: "mf/0-draft.1",
-      frozen: false,
+      name: "mf/1.0.0",
+      protocol: "mf/0",
+      frozen: true,
       specDir: path.relative(repoRoot, spec.specDir),
     },
     impls: impls.map((i) => ({ id: i.id, language: i.language, status: i.status })),

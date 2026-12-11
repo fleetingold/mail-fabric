@@ -1,8 +1,8 @@
-# Realm boundary v0 (P1 configuration guard)
+# Realm boundary v0 (frozen configuration guard)
 
-**Status**: P1 skeleton guard; not a live enforcement mechanism. It validates a realm
-configuration and produces policy violations. It reads no mailbox, roster, key or
-credential file.
+**Status**: Part of the frozen `mf/1.0.0` release. The guard validates a realm configuration
+and produces policy violations; it is not a live enforcement mechanism. It reads no mailbox,
+roster, key or credential file.
 
 ## Why
 
@@ -41,9 +41,10 @@ The guard accepts the object documented by `spec/schemas/boundary-config.v0.sche
 
 - It is **not** a live check of the filesystem or kernel. The P3 implementation must add
   `statfs`/mount-type checks, ACL checks, socket binding and an actual WSL run.
-- It does **not** decide D1 (realm granularity), D4 (key custody), D5 (E2E), D6
-  (cross-realm wake), D8 (role federation) or D10 (WSL peering). It only rejects
-  configurations that would violate P0's hard boundary rules.
+- It implements the boundary consequences of D1-A (separate `win-a`/`wsl-b` realms),
+  D6-A (cross-realm wake deny), D8/D10-A (no shared Windows roster; WSL peering is P3) and
+  D4-A (no Windows credential copy). It does **not** implement federation, peering or live
+  key custody; those remain P3/P5.
 - It does **not** read or copy credentials. The guard validates path strings only.
 
 ## Verification in P1

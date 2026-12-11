@@ -1,11 +1,13 @@
-# Conformance v0 (P1 skeleton)
+# Conformance v0 (frozen release `mf/1.0.0`)
 
-**Status**: P1 harness; protocol is `mf/0-draft.1`, **not frozen**. The harness exists to
-make the skeleton testable, not to certify a Broker.
+**Status**: Protocol v0 is frozen as **`mf/1.0.0`** (wire `mf/0`). The harness in this
+repository is a **P1 bootstrap** (Node, zero dependencies): it executes L0 static lint and
+L1 control checks and reports L2+ as `PENDING`. It is not a Broker compliance certificate,
+and it is not yet the independent Go/Python harness required by D3-A.
 
 ## Tiers
 
-| Tier | Name | P1 status | Evidence |
+| Tier | Name | v0 status | Evidence |
 |---|---|---|---|
 | L0 | static spec lint | required | schemas, vectors, error table, canonicalization, address/dedup reference model |
 | L1 | control conformance | required per buildable impl | manifest, hello, error shape, malformed JSON, boundary guard, clean shutdown |
@@ -41,14 +43,20 @@ node conformance/bin/mf-conformance.mjs list
 Options: `--spec <dir>`, `--json <file>`, `--junit <file>`, `--evidence <dir>`,
 `--timeout <ms>` (default 5000).
 
-## P1 result (skeleton commit)
+## Verification at the `mf/1.0.0` freeze
 
-- L0 static: 135/135 checks pass.
-- Node L1: all executed checks pass; 9 pending (behavior/bench) + no unavailable.
-- Go/Rust: source/build skeletons present, `UNAVAILABLE` because only Node is installed
-  on this machine. They are not claimed as PASS.
-- The run is reproducible; `scripts/p1-evidence.ps1` writes the logs, JUnit XML and
-  transcript to an external evidence directory.
+- L0 static: **135/135** checks pass.
+- Unit tests: **16/16** pass.
+- Node L1: **161 pass, 0 fail, 9 skipped, 0 unavailable**; the 9 skips are the explicit
+  L2/bench `PENDING` scenarios.
+- All implementations with `--allow-unavailable`: **161 pass, 0 fail, 11 skipped,
+  2 unavailable** (Go and Rust). `UNAVAILABLE` is never converted to `PASS`.
+- The run is reproducible; `scripts/freeze-evidence.ps1` writes the logs, JUnit XML,
+  transcripts and `MANIFEST.md` to
+  `%USERPROFILE%\.dsh\obs-local\evidence\mail-fabric-p1-20261211\freeze-mf-1.0.0`.
+- Toolchains at freeze: Node 24.14.0 / npm 11.9.0; Go and Rust/cargo absent.
+- **Not claimed**: L2 behavior, L3 interop, local realm, benchmark results, Windows client,
+  or Go/Rust build success. Those remain P1 exit/P2 work.
 
 ## Implementation contract
 
@@ -85,12 +93,16 @@ Each `impl/<id>/mf-impl.json` declares:
 - Evidence is stored outside the repository (`%USERPROFILE%\.dsh\obs-local\evidence\...`);
   the repository only records paths/hashes in `docs/p1-status.md`.
 
-## Freeze hold
+## Freeze status and the D3-A harness gate
 
-The P0 design was delivered in `mingyee_framework@cfa1868eb`, but owner D1–D18 review is
-pending. This harness MUST NOT be used to claim `mf/0` compliance until:
-1. the protocol and vectors are frozen;
-2. all three implementations are buildable in the same environment;
-3. L2 behavior and L3 interop are green.
+The protocol and vectors are frozen; that removes the **spec** hold, not the **implementation**
+gates. A Broker compliance claim still requires:
 
-D1/D4/D5/D6/D8/D10-dependent behavior is intentionally absent from P1.
+1. all three implementations buildable in the same environment;
+2. L2 behavior and L3 interop green on the frozen vectors;
+3. an independent Go or Python black-box harness (D3-A). The current Node harness is a P1
+   bootstrap only: using a Node implementation to define the protocol is explicitly not
+   allowed. Porting/replacing the harness is a P2 gate, not a waiver.
+
+D1/D4/D5/D6/D8/D10-dependent behavior remains intentionally absent from the P1 skeleton;
+the frozen decisions are recorded in `docs/freeze-mf-1.0.0.md`.

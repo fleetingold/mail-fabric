@@ -1,5 +1,7 @@
-# P1 evidence capture. Writes logs, JUnit and transcripts outside the repository.
+# Historical P1 skeleton evidence (pre-freeze). For mf/1.0.0 use scripts/freeze-evidence.ps1.
+# Writes logs, JUnit and transcripts outside the repository.
 # Does not touch the mailbox, roles, credentials, services or network listeners.
+# Existing evidence is immutable: this script refuses to overwrite a MANIFEST.md.
 
 [CmdletBinding()]
 param(
@@ -10,6 +12,9 @@ $ErrorActionPreference = 'Continue'
 $repo = 'C:\Users\USER\source\repos\mail-fabric'
 $p0 = 'C:\Users\USER\source\repos\mingyee_framework'
 Set-Location $repo
+if (Test-Path -LiteralPath (Join-Path $EvidenceDir 'MANIFEST.md')) {
+    throw "Evidence already exists at $EvidenceDir; choose a new -EvidenceDir. Existing evidence is never overwritten."
+}
 New-Item -ItemType Directory -Path $EvidenceDir -Force | Out-Null
 $EvidenceDir = (Resolve-Path $EvidenceDir).Path
 

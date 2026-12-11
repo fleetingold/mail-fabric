@@ -18,7 +18,7 @@ const repoRoot = path.resolve(import.meta.dirname, "..", "..");
 const argv = process.argv.slice(2);
 
 function usage(code = 3) {
-  console.error(`mf-conformance (P1 skeleton)
+  console.error(`mf-conformance (mf/1.0.0 frozen; L0/L1 bootstrap)
   lint  [--spec <dir>] [--json <file>] [--junit <file>]
   run   --impl <id|all> [--allow-unavailable] [--timeout <ms>]
         [--json <file>] [--junit <file>] [--evidence <dir>]
@@ -133,7 +133,7 @@ async function main() {
     if (opts.junit) writeFile(opts.junit, junit);
     if (opts.evidence) writeEvidence(opts.evidence, report, junit, ["mf-conformance", ...argv]);
 
-    console.log(`mf/0 draft: ${report.spec.name} (frozen=${report.spec.frozen})`);
+    console.log(`spec ${report.spec.name} (protocol ${report.spec.protocol}, frozen=${report.spec.frozen})`);
     for (const impl of report.impls) console.log(`impl ${impl.id} (${impl.language}): ${impl.status}`);
     console.log(
       `checks: ${report.summary.passed} passed, ${report.summary.failed} failed, ${report.summary.skipped} skipped, ${report.summary.unavailable} unavailable`

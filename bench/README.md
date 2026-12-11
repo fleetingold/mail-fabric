@@ -1,8 +1,10 @@
-# Benchmark harness — P1 skeleton only
+# Benchmark harness — P1 matrix skeleton only
 
 **No benchmark numbers exist yet.** This directory only records the planned matrix from
-ADR-002 §6. Producing numbers before the protocol is frozen, all three implementations are
-buildable on the same hardware, and D2/D18 are decided would be a fake result.
+ADR-002 §6. The protocol is frozen (`mf/1.0.0`), D2/D18-A are decided, and 1 MB stays
+lab-only; numbers are still gated on all three implementations being buildable on the same
+hardware. Producing numbers before that would be a fake result. A report is required before
+owner review can freeze a default implementation or resource limits (D2/D18-A).
 
 ## Planned matrix (from ADR-002 §6)
 

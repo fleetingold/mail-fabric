@@ -1,6 +1,7 @@
 {
   "version": 0,
-  "status": "mf/0-draft.1",
+  "status": "mf/1.0.0",
+  "frozen": true,
   "source": "P0 Protocol v0 §12.2 (sha256 945fdffb57947ce168b2f1b9f5f2b3b35253b67e79d0eb8252d776bd2d4abc85)",
   "notes": [
     "retryable=false + terminal=true means the sender must not retry automatically.",

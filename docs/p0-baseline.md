@@ -1,9 +1,14 @@
 # P0 baseline (committed design input)
 
-- **P0 commit**: `mingyee_framework@cfa1868eb`
+- **P0 design commit**: `mingyee_framework@cfa1868eb`
   `docs(mail-fabric): add v2 P0 design, ADRs, threat model, protocol and migration plan`
-- **P0 status**: docs-only delivery; owner review of D1–D18 pending; Protocol v0 is **not
-  frozen**. P1 must not implement or decide D1/D4/D5/D6/D8/D10 before that review.
+- **P0 decision freeze**: `mingyee_framework@c807ec59a`
+  `docs(mail-fabric): freeze P1 input after owner accepts D1-D18` (owner D1–D18 all A,
+  ADR-001..007 Accepted, P1 input freeze added).
+- **P0 status**: docs-only delivery; D1–D18 are now **all A** and the P1 input freeze is
+  committed at `c807ec59a`. The frozen protocol release is `mf/1.0.0` (wire `mf/0`); see
+  `docs/freeze-mf-1.0.0.md`. The hash table below is the **`cfa1868eb` design baseline**,
+  not the later decision update.
 - **Read-only**: P0 documents are in the `mingyee_framework` repository, not in this
   repository. This file records the exact baseline used by the P1 draft.
 
@@ -24,14 +29,15 @@
 | `docs/计划/Mail-Fabric-v2-P0-ADR/ADR-006-*.md` | `aaad9901bc477c06e76c22b683691e33d7a7caf8d6f94f8e987362419919063f` |
 | `docs/计划/Mail-Fabric-v2-P0-ADR/ADR-007-*.md` | `85ee0b18fadcd2302acbc503806b86cacfa4b94eaeaf0e2110f983a52c6a0082` |
 
-## P1 draft deviations
+## P1 draft clarifications (now frozen)
 
-`spec/protocol-v0.md` §0 records the implementation-grade clarifications (D-01..D-10)
-that need owner/P0 confirmation at freeze. The most material ones are:
+`spec/protocol-v0.md` §0 records the implementation-grade clarifications (D-01..D-10) that
+were adopted by the `mf/1.0.0` freeze. The most material ones are:
 
 - `seq` restricted to the JSON safe-integer range (D-01), instead of `<2^63`.
 - `headers.classification` adds `legacy` (D-02).
 - Session references use the real DSH `session-<uuid>` form (D-03).
 - Boundary violations reuse `E_POLICY` with `detail.boundary_rule` (D-04).
 
-None of these is a freeze or an owner decision.
+These are part of the frozen v0 reading. A different reading is a new owner decision and a
+new release, not a draft edit.

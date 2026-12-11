@@ -1,0 +1,104 @@
+{
+  "release": "mf/1.0.0",
+  "protocol": "mf/0",
+  "wire_major": 0,
+  "status": "frozen",
+  "frozen_at": "2026-12-11T06:59:44.118Z",
+  "owner_decision": {
+    "decision": "D1-D18 all A",
+    "owner_mail": "20261211-145228-d2d9e43c",
+    "execution_mail": "20261211-145535-e7b25e08",
+    "p1_input": {
+      "repo": "mingyee_framework",
+      "commit": "c807ec59a1e37edf1fce8c3cfb03bc65d7e7629e",
+      "path": "docs/计划/Mail-Fabric-v2-P1-输入冻结-20261211.md",
+      "sha256": "f3e0dbf1ce898ecb04714d6dbc9d9a4b44cac7e4130a248da5a29713d498f1c1"
+    }
+  },
+  "p0_baseline": {
+    "repo": "mingyee_framework",
+    "commit": "cfa1868eb79aa992c05ad2ba888122d6caf2f972"
+  },
+  "artifacts": [
+    {
+      "path": "spec/CHANGELOG-v0.md",
+      "sha256": "6514bffc8fef9a69da39acb2dc308a3a4ddfcd260f263afb18f494631acc0c55"
+    },
+    {
+      "path": "spec/conformance-v0.md",
+      "sha256": "af638401c70c1eef78c98424b43b738d8ad9349235f7b871d6e1464c763b0801"
+    },
+    {
+      "path": "spec/control-v0.md",
+      "sha256": "776eb52796513e4c92cbd197b7b61d3de4bd097fd2f7b99d7eaeb6a3ec692ea0"
+    },
+    {
+      "path": "spec/errors.v0.json",
+      "sha256": "33276be36068bf8282ee79bbb044dc891b61cfb145f334cec82bd9751c6e0fba"
+    },
+    {
+      "path": "spec/protocol-v0.md",
+      "sha256": "3d433303515964d878101f82dcdebffdda0f8fa6cc63fc42f84e2d6eb85b2ced"
+    },
+    {
+      "path": "spec/schemas/ack.v0.schema.json",
+      "sha256": "b4731ef36b5d2011a7c7a7bc2ea08e11a97a5fdef5741e70b3ec307ceacab0f3"
+    },
+    {
+      "path": "spec/schemas/boundary-config.v0.schema.json",
+      "sha256": "bcd67a600abc49c10fa9d79ca4792b54d3fd391b7b457f1c330a85eeb5ff4b97"
+    },
+    {
+      "path": "spec/schemas/envelope.v0.schema.json",
+      "sha256": "ec62d75626a0b04047f490267bd3e4909112f1cc09ca3e0070cfa49785381bc3"
+    },
+    {
+      "path": "spec/schemas/error.v0.schema.json",
+      "sha256": "7928afabdcc63af42bd94aaab9d74f53660c5ec1487a015d2e606630d8cfcad2"
+    },
+    {
+      "path": "spec/schemas/manifest.v0.schema.json",
+      "sha256": "8f0900794eed764ba66bd8c022f1f27b1e88541ae35d48c1901d9a5df6bedc48"
+    },
+    {
+      "path": "spec/schemas/receipt.v0.schema.json",
+      "sha256": "50677772ef8a00acd6de740ba1417a623e392d359c1bafda2b4634c6748a4b95"
+    },
+    {
+      "path": "spec/schemas/sak-cert.v0.schema.json",
+      "sha256": "423fb9850239da8d9c1b8aab1437a500ebe5acdd7991d263b97b44e6cb26c03f"
+    },
+    {
+      "path": "spec/vectors/ack.v0.json",
+      "sha256": "8aaf7d075259ec91795c845f124e6173c309a4f8a827be16f49879255a377663"
+    },
+    {
+      "path": "spec/vectors/address.v0.json",
+      "sha256": "db402b4a997dc26d8a23721f605e7d7afda8e6e5d24330923b371b16be35d9f8"
+    },
+    {
+      "path": "spec/vectors/boundary.v0.json",
+      "sha256": "8be3dab971f09ef28880f0171ea8625fb822836a2173c38ebc90e5041d42ff0c"
+    },
+    {
+      "path": "spec/vectors/canonical-json.v0.json",
+      "sha256": "f32b0b8dc673b0372b041fd2c08174237179a6fecbcadb2bf2068f1ec7e908f0"
+    },
+    {
+      "path": "spec/vectors/dedup.v0.json",
+      "sha256": "8a533456899e2d8e8cc1202678251509fb34766d338a2d37507868894f643e04"
+    },
+    {
+      "path": "spec/vectors/envelope.v0.json",
+      "sha256": "edb16db6a91fc5a8518424f732d0213788a2afbd13a40234f5ce31ef95f167b5"
+    },
+    {
+      "path": "spec/vectors/error.v0.json",
+      "sha256": "54d59719d187a58a14a29cba29d3df75b10abccaeebd0d91d51d466b4348d7a1"
+    },
+    {
+      "path": "spec/vectors/sak-cert.v0.json",
+      "sha256": "552e765a609a0aefeecaebe82730145d5ce0c7db5e28e6eec5783b42a585c07c"
+    }
+  ]
+}

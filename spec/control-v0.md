@@ -1,7 +1,8 @@
-# Control v0 — test-only conformance channel
+# Control v0 — test-only conformance channel (frozen with `mf/1.0.0`)
 
-**Status**: P1 skeleton. This is **not** the production local API and is not part of the
-wire protocol. It exists so a language-neutral harness can drive an empty implementation.
+**Status**: Part of the frozen `mf/1.0.0` conformance surface. This is **not** the
+production local API and is not part of the wire protocol. It exists so a language-neutral
+harness can drive an empty implementation.
 
 ## Launch
 
@@ -91,4 +92,4 @@ Returns `{ "ok": true }`, closes stdin and exits 0. The harness waits for the ex
 
 - Not a production API, not authenticated, not network-accessible.
 - No envelope signing/verification, dedup persistence, ack/receipt state machine or
-  transport in P1. Those are L2 and MUST be reported as pending.
+  transport in the P1 skeleton. Those are L2 and MUST be reported as pending.

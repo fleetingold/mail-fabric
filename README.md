@@ -1,37 +1,40 @@
-# Mail Fabric v2 — P1 skeleton
+# Mail Fabric v2 — frozen Protocol v0 (`mf/1.0.0`)
 
-**Status: P1 skeleton, not frozen, not production.** The P0 design was delivered in
-`mingyee_framework@cfa1868eb`; owner review of D1–D18 is still pending. This repository
-implements only the **language-neutral skeleton**: an `mf/0-draft.1` working spec, JSON
-schemas/vectors, a conformance harness, and Rust/Go/Node build skeletons. It does **not**
-implement or decide D1 (realm granularity), D4 (key custody), D5 (E2E), D6 (cross-realm
-wake), D8 (role federation) or D10 (WSL peering). It does not freeze Protocol v0.
+**Status: Protocol v0 is frozen as `mf/1.0.0` (wire `mf/0`, `v=0`). The implementation is
+still the P1 skeleton; not production, not a full P1 exit.** Owner D1–D18 all A
+(`mingyee_framework@c807ec59a`, input freeze
+`docs/计划/Mail-Fabric-v2-P1-输入冻结-20261211.md`). The freeze record is
+`docs/freeze-mf-1.0.0.md`; L2 behavior, L3 interop, the local realm, the benchmark report and
+the Windows client remain P2/P1-exit work.
 
 ## What is here
 
 | Path | Purpose |
 |---|---|
-| `spec/protocol-v0.md` | `mf/0-draft.1` working spec: addresses, canonical JSON, envelope, ack, receipt, dedup/replay, errors. |
-| `spec/schemas/` | JSON Schemas for envelope, receipt, ack, error, manifest, SAK cert, boundary config. |
-| `spec/vectors/` | Synthetic conformance vectors: canonical JSON, addresses, envelopes, acks, errors, SAK certs, dedup, boundary. |
-| `spec/conformance-v0.md` | Tiers, result states, pass criteria, evidence. |
-| `spec/control-v0.md` | Test-only JSON-lines control channel for the harness. |
-| `conformance/` | Language-neutral harness (Node, zero deps): L0 static lint + L1 control. |
-| `impl/node/` | Runnable skeleton: manifest/control/boundary guard. |
-| `impl/go/` | Go source/build skeleton (Go toolchain not installed in P1). |
-| `impl/rust/` | Rust source/build skeleton (Rust toolchain not installed in P1). |
-| `bench/` | Benchmark matrix skeleton only; no numbers, no fake results. |
-| `docs/` | P0 baseline, realm boundary, worktree plan, P1 status. |
+| `spec/protocol-v0.md` | Frozen `mf/1.0.0` protocol (wire `mf/0`): addresses, canonical JSON, envelope, ack, receipt, dedup/replay, errors, boundary contract. |
+| `spec/freeze-mf-1.0.0.json` | Release manifest: SHA256 of every spec artifact; verify with `npm run verify:freeze`. |
+| `spec/CHANGELOG-v0.md` | `mf/0-draft.1` → `mf/1.0.0` release history; wire unchanged. |
+| `spec/schemas/` | 7 frozen JSON Schemas: envelope, receipt, ack, error, manifest, SAK cert, boundary config. |
+| `spec/vectors/` | 8 frozen synthetic vector sets; regeneration is deterministic. |
+| `spec/conformance-v0.md` | Tiers, result states, pass criteria, evidence, D3-A harness gate. |
+| `spec/control-v0.md` | Test-only JSON-lines control channel; not the production local API. |
+| `conformance/` | Language-neutral bootstrap harness (Node, zero deps): L0 static + L1 control. |
+| `impl/node/` | Runnable skeleton: manifest/control/boundary guard; Node L1 green. |
+| `impl/go/` | Go source/build skeleton; **UNAVAILABLE** until Go 1.22+ exists. |
+| `impl/rust/` | Rust source/build skeleton; **UNAVAILABLE** until Rust 1.75+/crates exist. |
+| `bench/` | Benchmark matrix skeleton only; **no numbers**. |
+| `docs/` | Freeze record, P1 status, realm boundary, P2 worktree plan, P0 baseline. |
 
 ## Quick start
 
-Prerequisites: Node.js >= 20 (P1 was verified with Node 24.14.0); git.
+Prerequisites: Node.js >= 20 (verified with Node 24.14.0); git.
 
 ```powershell
-npm run lint:spec
-npm test
-npm run conformance:node
-npm run conformance:all    # Go/Rust report UNAVAILABLE until built
+npm run verify:freeze       # spec tree == mf/1.0.0 manifest
+npm run lint:spec           # L0 static, must stay 135/135
+npm test                    # 16 unit tests
+npm run conformance:node    # Node L1: 161 pass / 0 fail / 9 pending
+npm run conformance:all     # Go/Rust report UNAVAILABLE until built
 ```
 
 The Node skeleton can also be invoked directly:
@@ -42,15 +45,18 @@ node impl/node/src/main.mjs conformance        # test-only control channel
 node impl/node/src/main.mjs boundary-check --config <file>
 ```
 
-## P1 verification result
+## Verification at the freeze
 
-At the P1 skeleton commit (see `docs/p1-status.md` for the evidence run):
+At the `mf/1.0.0` freeze commit (see `docs/p1-status.md` and the external evidence):
 
-- L0 static: 135/135 checks pass.
-- L1 control (Node): all executed checks pass; 9 behavior/bench scenarios are explicitly
-  `PENDING`.
-- Go/Rust: source and build skeletons are present but **UNAVAILABLE** on this machine
-  because only Node is installed. They are reported as unavailable, never as PASS.
+- L0 static: **135/135** checks pass.
+- Unit tests: **16/16** pass.
+- Node L1: **161 pass, 0 fail, 9 skipped, 0 unavailable**; the 9 are explicit L2/bench
+  `PENDING`, not green claims.
+- `run --impl all --allow-unavailable`: **161 pass, 0 fail, 11 skipped, 2 unavailable**;
+  Go/Rust are never reported as PASS.
+- Toolchains: Node 24.14.0 / npm 11.9.0; Go and Rust/cargo absent. Sources were not
+  compiled on this host.
 - No network listener, no store, no keys, no mailbox/role/credential access, no push.
 
 ## Boundaries
@@ -61,21 +67,17 @@ At the P1 skeleton commit (see `docs/p1-status.md` for the evidence run):
   ACL/socket validation is P3; this DSH process runs as `nt authority\system`, where WSL
   is unavailable (`WSL_E_LOCAL_SYSTEM_NOT_SUPPORTED`).
 - Mailbox content is untrusted input; nothing here executes message bodies.
+- The protocol freeze is not a Broker compliance certificate: L2/L3 and the independent
+  D3-A harness are still required.
 
-## P0 provenance
+## Next (P2)
 
-- `mingyee_framework@cfa1868eb` — `docs(mail-fabric): add v2 P0 design, ADRs, threat model,
-  protocol and migration plan`.
-- File hashes and the P0 status are in `docs/p0-baseline.md`.
-- P1 working draft is intentionally `mf/0-draft.1`; no compliance claim before freeze.
-
-## Next (after owner D1–D18 review)
-
-1. Owner/P0 review and protocol freeze; re-run L0 vectors on the frozen spec.
-2. Provision Go/Rust toolchains (or a CI runner) and make all three L1 green.
-3. Split the three implementation lines into independent worktrees (see
-   `docs/worktrees.md`) after the freeze.
-4. Implement L2 behavior (signature chain, ack/receipt state machine, dedup persistence)
-   and the bench harness; keep external agents to isolated P2 shards only.
+1. Create the three worktrees from `mf/1.0.0` (`docs/worktrees.md`): Node first for full L2
+   behavior, Go/Rust buildable skeletons.
+2. Keep `spec/` + `conformance/` pinned and read-only in every implementation worktree;
+   `npm run verify:freeze` gates each run.
+3. Port the harness to an independent Go/Python CLI (D3-A) and make all three L1/L2 runs
+   real; no `UNAVAILABLE` as green.
+4. Then L3 interop, bench report v0, local realm and Windows client (P1 exit).
 
 No remote is configured; nothing is pushed.

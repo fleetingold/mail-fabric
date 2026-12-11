@@ -1,8 +1,14 @@
-# Mail Fabric Protocol v0 (`mf/0`) — P1 normative working draft
+# Mail Fabric Protocol v0 (`mf/0`) — frozen release `mf/1.0.0`
 
-- **Status**: `mf/0-draft.1` — **P1 working draft, NOT frozen**. No implementation may claim
-  `mf/0` compliance until the protocol is frozen and conformance L2 is green.
-- **Date / time**: 2026-12-11 12:2x +08 (Asia/Shanghai).
+- **Status**: **FROZEN** on 2026-12-11 (Asia/Shanghai) as release **`mf/1.0.0`**. The wire
+  protocol is **`mf/0`** and the JSON major version is **`v = 0`**; `mf/1.0.0` is the
+  spec/release identity, not a new wire version and not a Broker release.
+- **Freeze authority**: owner D1–D18 all A (mail `20261211-145228-d2d9e43c`), execution
+  orders `20261211-145317-db9b1ddf` / `20261211-145535-e7b25e08`, and the committed P1 input
+  freeze `mingyee_framework@c807ec59a` `docs/计划/Mail-Fabric-v2-P1-输入冻结-20261211.md`
+  (sha256 `f3e0dbf1ce898ecb04714d6dbc9d9a4b44cac7e4130a248da5a29713d498f1c1`). The freeze
+  record is `docs/freeze-mf-1.0.0.md`; artifact hashes are in
+  `spec/freeze-mf-1.0.0.json`.
 - **Provenance**: derived from the P0 design set committed in
   `mingyee_framework@cfa1868eb` (`docs(mail-fabric): add v2 P0 design, ADRs, threat
   model, protocol and migration plan`). Read-only at derivation time:
@@ -14,24 +20,26 @@
   - `docs/计划/Mail-Fabric-v2-P0-威胁模型-STRIDE-20261211.md`
   - `docs/计划/Mail-Fabric-v2-P0-迁移与切换-20261211.md`
   - `docs/计划/Mail-Fabric-v2-P0-测试矩阵-20261211.md`
-- **Freeze hold**: P0 delivered but owner review of D1–D18 is pending. This draft is
-  **not** a freeze and MUST NOT be cited as `mf/0` compliance. It deliberately does
-  not implement or decide D1 (realm granularity), D4 (key custody), D5 (E2E),
-  D6 (cross-realm wake), D8 (role federation) or D10 (WSL peering).
-- **Scope of this draft**: the P1 conformance slice: version/capabilities, addresses,
-  JSON canonicalization, envelope, ack, receipt, dedup/replay, error model, and the
-  P1 conformance surface. Transport bindings, federation, role leases and mobile are
-  **referenced but not normative here**; they stay P0 drafts until their own P1 slice.
+- **Scope of this release**: the P0/P1 conformance slice: version/capabilities, addresses,
+  JSON canonicalization, envelope, ack, receipt, dedup/replay, error model, boundary guard
+  contract, and the P1 conformance surface. Transport bindings, federation, role leases and
+  mobile are **referenced but not normative here**; they remain later slices (P2/P3/P5).
 - **Normative language**: MUST / MUST NOT / SHOULD / SHOULD NOT / MAY per RFC 2119.
+- **Compliance caveat**: this document is frozen, but a Broker is not `mf/0`-compliant until
+  it passes L2 behavior and L3 interop (P2). At freeze only L0/L1 are executable; Go/Rust
+  are `UNAVAILABLE`. See `spec/conformance-v0.md`.
 - **Safety**: no production, no system service, no mailbox/role/credential access, no push.
   This document contains no keys and no real message bodies.
 
-## 0. Changes and clarifications against the P0 Protocol v0 draft
+## 0. Freeze clarifications against the P0 Protocol v0 draft
 
 These are the points where an implementation-grade reading required a decision. They are
-**proposals to P0/owner**, not a silent rewrite of the design.
+**adopted by the `mf/1.0.0` freeze** as the normative reading of v0; they do not change the
+wire major version. A different reading requires a **new owner decision** and a new release,
+not a silent edit. The D1–D18 owner decisions themselves are recorded in
+`docs/freeze-mf-1.0.0.md`; this section only covers the draft-level clarifications.
 
-| ID | Topic | P1 draft decision | Why |
+| ID | Topic | Frozen decision | Why |
 |---|---|---|---|
 | D-01 | `seq` range | `0 .. 2^53-1` (JSON safe integer) | P0 says `<2^63`; Node/JS cannot represent that exactly without BigInt-aware parsing. A wire protocol should not depend on one language's BigInt. |
 | D-02 | `headers.classification` | adds `legacy` to the enum | P0 legacy rule says `classification=legacy`, but P0 §4.4 only allowed `public/internal/secret`. |
@@ -44,8 +52,9 @@ These are the points where an implementation-grade reading required a decision. 
 | D-09 | `ext` | part of the signed field set | P0 Protocol v0 §4.1/§4.3 includes `ext`; main design §8.1 omitted it. This draft follows the newer Protocol v0. |
 | D-10 | `from.kind=legacy` | allowed only for bridge import; never crosses a realm | P0 updated rule; carried forward verbatim in §5.5. |
 
-Open questions that remain are listed in §12. D1–D18 in the P0 design are still owner
-decisions and are not resolved by this draft.
+The D-01..D-10 clarifications are frozen with this release. The remaining open items in §12
+are either resolved by D1–D18-A, deferred to a named later tier, or explicitly out of the v0
+normative scope.
 
 ## 1. Version and capabilities
 
@@ -60,6 +69,10 @@ decisions and are not resolved by this draft.
    downgrade of identity or security.
 6. `boundary-guard` is a **local implementation capability**, advertised in the
    conformance manifest only. It is not a wire capability and does not change routing.
+7. `e2e` is **optional** in v0 (D5-A). A deployment that does not advertise or implement
+   end-to-end body encryption is still v0-conforming at L0/L1/L2 when the envelope
+   signature chain and transport confidentiality are present. E2E MUST NOT be treated as a
+   mandatory P1 exit gate or as a silent substitute for envelope signatures.
 
 ## 2. Terms
 
@@ -317,6 +330,10 @@ Rules:
 6. A receipt signature failure MUST NOT update state; the failure is audited.
 7. The source side MUST NOT assume "no receipt = failure"; it may query or let the
    TTL expire.
+8. **Cross-realm wake defaults to deny (D6-A).** A receipt or delivery MUST NOT be treated
+   as proof that a model turn was opened. The `wake` header is local policy input; a
+   `wake=true` value MUST NOT override a realm's wake-deny policy. Cross-realm peering in
+   v0 is deliver-only unless a later explicit federation grant says otherwise (P3).
 
 State table:
 
@@ -344,6 +361,10 @@ State table:
    Cleanup MUST NOT remove a key with an unterminated outbox/receipt reference.
 5. A missing or corrupt dedup table is fail-closed: reject delivery and alert. Do not
    guess "probably not delivered".
+6. **Retention defaults (D14-A)**: messages 30 d, receipts 90 d, audit records 180 d.
+   Dedup retention is at least `max_ttl + 7 d` (default 30 d). Deployments MAY configure
+   longer retention; shortening below the defaults requires an explicit policy and an
+   audit record. Audit retention MUST NOT be reduced as a performance tuning step.
 
 ### 8.2 Replay cache
 
@@ -400,11 +421,11 @@ Retryable: `E_RATE_LIMIT`, `E_NO_ROUTE`, `E_PEER_OFFLINE`, `E_UNAVAILABLE`,
 Non-retryable: signature, policy, version, quota, size, role and address errors.
 Backoff: 1 s → 2 s → 5 s → 15 s → 60 s → 5 m → 15 m → 1 h, ±20% jitter, until TTL.
 
-## 10. Conformance surface (P1)
+## 10. Conformance surface (v0)
 
-The P1 slice defines two executable tiers and three pending tiers:
+This frozen release defines two executable tiers and three pending tiers:
 
-| Tier | Name | P1 status | What it proves |
+| Tier | Name | v0 status | What it proves |
 |---|---|---|---|
 | L0 | static spec lint | required | schemas, vectors, error table, address/canonicalization/dedup reference model |
 | L1 | control conformance | required per buildable impl | manifest, error shape, malformed input, boundary guard, shutdown |
@@ -425,11 +446,13 @@ An **empty implementation** is conforming at L1 when it:
 - shuts down cleanly.
 
 L2 and above MUST be reported as `PENDING`, never as `PASS`. A conformance report that
-silently skips a tier is non-conforming.
+silently skips a tier is non-conforming. At the `mf/1.0.0` freeze only L0/L1 are executable
+(Node L1: 161 pass / 0 fail / 9 pending; Go/Rust `UNAVAILABLE`); L2/L3 are P2 work and are
+not waived by the spec freeze.
 
-## 11. Realm boundary (P1 guard contract)
+## 11. Realm boundary (v0 guard contract)
 
-The P1 implementation MUST ship a **pure configuration guard** for the WSL/Windows
+The `mf/1.0.0` implementation MUST ship a **pure configuration guard** for the WSL/Windows
 boundary. It reads no mailbox and no credential file; it validates the realm config:
 
 - `W1`: a WSL store MUST be POSIX/ext4, never `/mnt/c`, `/mnt/d`, `\\wsl$`, UNC,
@@ -451,27 +474,36 @@ cannot prove the WSL kernel/filesystem; it only rejects dangerous configurations
 Live WSL validation is blocked in this environment (the DSH process runs as
 `nt authority\system`; WSL returns `WSL_E_LOCAL_SYSTEM_NOT_SUPPORTED`).
 
-## 12. Open items (not resolved by this draft)
+## 12. Open items after the freeze
 
-| ID | Question | P1 position | Needs |
+The protocol is frozen; these items are either resolved by the freeze, explicitly deferred
+to a named tier, or outside the v0 normative scope. None blocks the `mf/1.0.0` spec freeze.
+
+| ID | Question | Status at `mf/1.0.0` | Where |
 |---|---|---|---|
-| Q-S1 | Is `session-<uuid>` the canonical session ref? | adopted as D-03 | P0/owner confirm at freeze |
-| Q-S2 | Add `E_BOUNDARY` or keep `E_POLICY`? | keep `E_POLICY` (D-04) | owner if a distinct code is wanted |
-| Q-S3 | Full JCS float edge cases | harness covers committed vectors; P2 expands | P2 conformance owner |
-| Q-S4 | `seq` 2^53 vs 2^63 | safe integer range (D-01) | P0/owner at freeze |
-| Q-S5 | Duplicate-key strict parser | required by spec; P2 behavior test | P2 |
-| Q-S6 | Receipt for a receipt | ignore + audit | P2 state machine |
-| Q-S7 | SAK cert JSON vs COSE | base64url JSON for v0 | ADR-004 O5 |
-| Q-S8 | 1 MiB lab profile | not in P1 | D17 |
-| Q-S9 | Wire transport (QUIC/WSS) | out of P1 | ADR-003 / P2 |
-| Q-S10 | Federation/role/mobile | out of P1 | ADR-005/006/007 / P2 |
+| Q-S1 | Is `session-<uuid>` the canonical session ref? | **Resolved** (D-03, adopted) | §3.1 |
+| Q-S2 | Add `E_BOUNDARY` or keep `E_POLICY`? | **Resolved**: keep `E_POLICY` + `detail.boundary_rule` (D-04) | §9, §11 |
+| Q-S3 | Full JCS float edge cases | Deferred: committed vectors are normative; P2 expands the suite | P2 conformance |
+| Q-S4 | `seq` 2^53 vs 2^63 | **Resolved**: JSON safe-integer range `0..2^53-1` (D-01) | §5.2 |
+| Q-S5 | Duplicate-key strict parser | Frozen requirement; P2 behavior test proves it | §4.3, P2 |
+| Q-S6 | Receipt for a receipt | Frozen behavior: ignore + audit | §7.3, P2 |
+| Q-S7 | SAK cert JSON vs COSE | **Resolved for v0**: base64url JSON certificate | §5.1 |
+| Q-S8 | 1 MiB lab profile | **Resolved** (D17-A): 64 KiB default; 1 MiB lab/opt-in only | §5.7 |
+| Q-S9 | Wire transport (QUIC/WSS) | Deferred to P2; ADR-003 design input, not normative here | ADR-003 / P2 |
+| Q-S10 | Federation/role/mobile | Deferred: P3/P5; not normative here | ADR-005/006/007 |
 
 ## 13. References
 
-- P0 design and ADR set (see header; untracked in `mingyee_framework` at read time).
+- P0 design and ADR set: `mingyee_framework@cfa1868eb` (design baseline) and
+  `mingyee_framework@c807ec59a` (D1–D18 decision freeze).
+- P1 input freeze: `docs/计划/Mail-Fabric-v2-P1-输入冻结-20261211.md`
+  (sha256 `f3e0dbf1ce898ecb04714d6dbc9d9a4b44cac7e4130a248da5a29713d498f1c1`).
+- Freeze record: `docs/freeze-mf-1.0.0.md`; artifact hashes:
+  `spec/freeze-mf-1.0.0.json`; release changelog: `spec/CHANGELOG-v0.md`.
 - RFC 2119, RFC 8032 (Ed25519), RFC 8446 (TLS 1.3), RFC 8785 (JCS),
   RFC 9000 (QUIC), RFC 9562 (UUIDv7).
 - `spec/schemas/*.schema.json`, `spec/errors.v0.json`, `spec/vectors/*.json`.
 - `spec/conformance-v0.md`, `spec/control-v0.md`, `docs/realm-boundary-v0.md`.
 
-> End of draft. Freeze requires owner review of P0 D1–D18 plus the P1 deviations above.
+> End of the frozen `mf/1.0.0` release. Any semantic change requires a new owner decision,
+> a new release identity and regenerated vectors; do not edit this file silently.
