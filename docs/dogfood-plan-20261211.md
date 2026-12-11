@@ -1,6 +1,10 @@
 # Core dogfood plan — generic agents only
 
-Status: plan, not executed yet.
+Status: **executed 2026-12-11 — PASS 35/35** (run `20261211T145946Z-cb04`, repo
+`1a0fc9e`, isolated root, no DSH/mailbox/credential access). Evidence:
+`C:\Users\USER\obs\evidence\mail-fabric\dogfood-20261211\20261211T145946Z-cb04\report.md`;
+source of truth: `C:\Users\USER\.mail-fabric-dogfood\dogfood-20261211`. The M1 record is
+`docs/m1-dogfood-boundary-20261211.md`.
 Date: 2026-12-11.
 
 ## Purpose

@@ -1,6 +1,8 @@
 # Repository strategy — independent monorepo
 
-Status: target architecture, not executed yet.
+Status: target architecture, not executed yet. M1 (generic core dogfood +
+automated boundary guard) passed on 2026-12-11; the layout move is still
+deferred until an explicit owner decision.
 Date: 2026-12-11.
 
 ## Decision
@@ -20,8 +22,9 @@ independent repo (name tentative)
   docs/
 ```
 
-Current `mail-fabric` remains the working repository until the core dogfood
-and boundary checks pass.
+Current `mail-fabric` remains the working repository. The M1 gate (core
+dogfood and automated boundary checks) passed on 2026-12-11; no rename or
+layout change has been executed.
 
 ## Target layout
 
@@ -107,20 +110,21 @@ v1 is predecessor, not the core model
 ## Why not now
 
 ```text
-core dogfood is not complete
-boundary guards are not automated yet
 formal name is not selected
-public target should not be locked before M1
+public target should not be locked before naming
+M2/M3 (adapter split + monorepo layout) are not executed
+M1 is complete (2026-12-11); the move still needs explicit owner approval
 ```
 
 ## Migration order
 
 ```text
-M1: generic core dogfood in current repo
+M1: generic core dogfood in current repo   (done 2026-12-11)
 M2: adapter split under adapters/
 M3: independent monorepo layout
 M4: public beta
 ```
 
 The move is a layout change, not a rewrite. Protocol and conformance must remain
-unchanged during the move.
+unchanged during the move. M1 passing does not itself authorize the move; this
+task stayed in the current repository and did not rename or migrate.

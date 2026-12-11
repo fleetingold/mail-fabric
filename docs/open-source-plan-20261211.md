@@ -63,7 +63,9 @@ Reasons:
 Do **not** move the core into `dsh-custom-plugins` unless the project is
 deliberately kept private to the DSH ecosystem.
 
-Do **not** execute the monorepo move before M1 dogfood and boundary guards.
+Do **not** execute the monorepo move without an explicit owner decision. M1 core
+dogfood and the automated boundary guard passed on 2026-12-11; that does not by
+itself authorize a rename or layout change.
 
 ## 4. Core / adapter boundary
 
@@ -83,7 +85,7 @@ The open-source core must be useful to non-DSH agent runtimes.
 
 ### M0 — Boundary and spec
 
-Status: current.
+Status: complete for `mf/1.0.0`; automated boundary guard added 2026-12-11 (M1).
 
 Deliverables:
 
@@ -103,6 +105,11 @@ spec and vectors are reproducible
 ```
 
 ### M1 — Generic core dogfood
+
+Status: **complete 2026-12-11** — dogfood PASS 35/35
+(`20261211T145946Z-cb04`, repo `1a0fc9e`) and `npm run boundary:check` green.
+No DSH, Windows mailbox or credential dependency; record:
+`docs/m1-dogfood-boundary-20261211.md`.
 
 Deliverables:
 

@@ -95,40 +95,46 @@ Rust is a high-throughput candidate with higher ack/RSS
 contradicts the core/adapter boundary. It has been changed to a generic
 description; the package name remains the internal `mail-fabric` for now.
 
-### Boundary guard status
+### Boundary guard status (implemented 2026-12-11)
 
-The boundary is documented and some guard code already exists, but CI does not
-yet fail on:
+The read-only guard is `conformance/bin/mf-boundary-check.mjs`; tests are
+`conformance/test/mf-boundary-check.test.mjs`; CI is
+`.github/workflows/core-boundary.yml`. It fails (`exit 1`) on:
 
 ```text
-core importing DSH packages
-core reading .session-mailbox / owner.json
-core requiring DSH
+core importing @deepseek-ai/*, dsh-session-mail or cordis
+core declaring those packages in package.json
+core containing .session-mailbox / owner.json references
 ```
 
-This remains an open M1/M3 task, not a completed claim.
+Scope is `impl/` + `conformance/` + `package.json` manifests. Exemptions are
+exact-path only, with reasons, for the guard itself, its negative tests, and
+the three realm boundary validators that match v1 artifact names to reject
+them (they never read those paths). Every suppression is printed. Record:
+`docs/m1-dogfood-boundary-20261211.md`.
 
 ## 2. Still not done
 
 ```text
-core generic dogfood has not been executed
-CI boundary guards not automated
 name not selected; Missor tentative only
 independent monorepo not created
 v1 adapter not physically separated under adapters/
 public release/push not approved
+CI "core runs without DSH installed" is a runtime check, not automated
 ```
 
 ## 3. Not a documentation gap
 
-The `boundary` guard code may mention `.session-mailbox` / `owner.json` as
-strings to reject them. That is intentional and not a core dependency.
+The realm boundary validators may mention `.session-mailbox` / `owner.json` as
+strings to reject them. That is intentional and not a core dependency; the
+exact-path exemption list in `conformance/bin/mf-boundary-check.mjs` records
+each case and reports it.
 
 ## 4. Next
 
 ```text
-1. run core dogfood per docs/dogfood-plan-20261211.md
-2. add automated boundary checks
-3. keep old migration plan marked obsolete
-4. do not rename or publish yet
+1. keep npm run boundary:check in CI; never add DSH imports/paths to core
+2. keep old migration plan marked obsolete
+3. do not rename or publish yet
+4. do not execute the monorepo move without explicit owner approval
 ```

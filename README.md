@@ -8,6 +8,13 @@ still a P1/P2 skeleton; not production, not a full P1 exit.** Owner D1–D18 all
 suite plus the scoped L2 slice (Ed25519 verify, durable dedup/spool) in
 `docs/l2-conformance-20261211.md`.
 
+**M1 (2026-12-11): core dogfood PASS 35/35** — run `20261211T145946Z-cb04` at
+`1a0fc9e`, isolated state root, no DSH/mailbox/credential access — and the read-only core
+boundary guard is automated. `npm run boundary:check` scans `impl/` and `conformance/` for
+forbidden DSH imports, `package.json` dependencies and `.session-mailbox` / `owner.json`
+references; violations exit non-zero. Record: `docs/m1-dogfood-boundary-20261211.md`. No
+rename, monorepo move or push was performed.
+
 P2 now adds three minimal local transports over the same frozen frame/hello/envelope/ack
 path: **loopback IPC**, **Windows named pipe**, and **Go Unix socket (AF_UNIX)**, plus the
 one-fsync dedup+spool journal. The L3 close-out adds **certificate/SAK chain validation**
@@ -42,6 +49,7 @@ the matrices are `bench/reports/20261211-transport-round3.md` (Node/Go),
 | `spec/schemas/` | 7 frozen JSON Schemas: envelope, receipt, ack, error, manifest, SAK cert, boundary config. |
 | `spec/vectors/` | 8 frozen synthetic vector sets; regeneration is deterministic. |
 | `conformance/` | Language-neutral bootstrap harness (Node, zero deps): L0 static + L1 control. |
+| `conformance/bin/mf-boundary-check.mjs` | Read-only core boundary guard: forbidden DSH imports/dependencies and v1 mailbox references; exact-path exemptions; exit 1 on violation. |
 | `conformance/l2/` | P2 shared L2 slice: Ed25519 verify, dedup, spool, transport status; 33/33 cases. |
 | `conformance/l3/` | P2 transport interop + security/state-machine matrix: 162 cases (loopback, TLS, ws/wss, named pipe, Go Unix socket, cert/SAK/replay, ack/receipt, crash recovery, fail-closed QUIC). |
 | `impl/node/` | Node reference: control/boundary/L2 plus the transport server/client (TCP, TLS, ws/wss, named pipe, POSIX Unix), cert/SAK chain, outbox/receipt state machines and crash recovery. |
@@ -55,6 +63,7 @@ the matrices are `bench/reports/20261211-transport-round3.md` (Node/Go),
 | `docs/rust-transport-20261211.md` | Round 4 Rust transport: interop, bench, toolchain/provider caveats, limits and evidence. |
 | `docs/wsl-unix-interop-20261211.md` | Follow-up WSL/Linux Node↔Go AF_UNIX interop: 67/67 checks, both directions, accepted + duplicate, evidence and limits. |
 | `docs/wsl-unix-bench-20261211.md` | WSL/Linux Unix-socket bench: 1/100 connections, 1 KB/64 KB, 2 samples, journal counts, 1000 NOT_RUN and evidence. |
+| `docs/m1-dogfood-boundary-20261211.md` | M1 record: core dogfood PASS 35/35 (`20261211T145946Z-cb04`) and boundary-guard scope/results. |
 | `docs/` | Freeze record, P1/P2 status, realm boundary, worktree plan, P0 baseline. |
 
 ## Quick start
@@ -65,7 +74,8 @@ other two implementations; git.
 ```powershell
 npm run verify:freeze       # spec tree == mf/1.0.0 manifest
 npm run lint:spec           # L0 static, must stay 135/135
-npm test                    # Node unit tests (incl. transport frame/journal/server)
+npm run boundary:check      # core/adapter boundary; exit 1 on violation
+npm test                    # Node + boundary-guard unit tests
 npm run conformance:node    # Node L1: 161 pass / 0 fail / 9 pending
 npm run conformance:all     # strict all three: 213 pass / 0 fail / 9 pending
 npm run conformance:l2      # shared L2: 33/33 pass
@@ -95,6 +105,12 @@ At the post-freeze toolchain run (see `docs/toolchain-conformance-20261211.md` a
 external evidence):
 
 - L0 static: **135/135** checks pass.
+- M1 core dogfood: **PASS 35/35** (run `20261211T145946Z-cb04` at `1a0fc9e`; isolated
+  `~/.mail-fabric-dogfood`; 202-file isolation audit, 0 pattern hits; no DSH, mailbox or
+  credential access).
+- M1 boundary guard: **PASS** — 96 text files + 1 `package.json`, 0 violations, 5
+  exact-path exemptions (30 suppressions), 15/15 counterexample tests; `exit 1` on the
+  negative fixtures.
 - Node L1: **161 pass, 0 fail, 9 skipped, 0 unavailable**.
 - Go L1: **161 pass, 0 fail, 9 skipped, 0 unavailable** (Go 1.27.5 build).
 - Rust L1: **161 pass, 0 fail, 9 skipped, 0 unavailable** (Rust 1.99.1 build).
@@ -150,6 +166,11 @@ external evidence):
   USER-interactive scheduled task (unregistered after the run) and did not restart WSL or
   any service. The boundary guard remains a **pure configuration check** (W1–W7/P1/P2);
   live WSL `statfs`/ACL/socket validation is P3.
+- The M1 core/adapter boundary guard is a **read-only static source/metadata scan**; it does
+  not execute core, does not prove runtime isolation, and does not scan `docs/`, `spec/`,
+  `bench/`, `migrate/` or `scripts/`. "Core runs without DSH installed" remains a separate
+  runtime check. Its exact-path v1-name exemptions are the three realm validators, the guard
+  itself and its negative tests; every suppression is reported on each run.
 - TLS test material (CA/leaf) is generated into a temporary directory at test/bench time and
   is never committed; no production key store, DPAPI or `.credentials.yaml` is read.
 - Mailbox content is untrusted input; nothing here executes message bodies.
