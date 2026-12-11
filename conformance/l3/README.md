@@ -1,8 +1,8 @@
-# L3 transport interop (P2 profile)
+# L3 transport interop and security (P2 profile)
 
 This is a P2 extension, not part of the frozen `mf/1.0.0` wire spec. The profile is
 `docs/transport-v0.md`; the harness is `conformance/l3/run-l3.mjs`; results are in
-`docs/transport-l3-round2-20261211.md`.
+`docs/l3-close-20261211.md`.
 
 ## What it runs
 
@@ -12,23 +12,36 @@ This is a P2 extension, not part of the frozen `mf/1.0.0` wire spec. The profile
 - A Node client and a Go client (`transport-send`) against both server implementations.
 - Go server + Go client over a Unix domain socket (AF_UNIX; Go supports this on Windows 10
   1803+ as well as POSIX). Node's Unix-socket path is POSIX-only and is not run on this host.
+- `transport-deliver` / `transport-outbox` / `transport-receipt-apply` state-machine cases
+  against both server implementations.
 - The Rust skeleton is checked for its explicit `NOT_IMPLEMENTED` status only; it does not
   participate in interop.
 - QUIC/WSS/TLS are checked for fail-closed `NOT_IMPLEMENTED` behavior; no transport runs.
 
-## Cases (52 total at commit `6b8bf81`)
+Every envelope is signed by an ephemeral SAK whose certificate is signed by an ephemeral
+realm RIK (`conformance/l3/fixtures.mjs`); each server is started with `--trust <file>`.
+`--public-key` is intentionally rejected by the CLI, so every case exercises the
+certificate/SAK chain, not a pinned raw key.
+
+## Cases (120 unique IDs on this host)
 
 | Group | Cases | Expectation |
 |---|---|---|
-| `status.node`, `status.go` | 2 | loopback + platform-local pipe/socket `IMPLEMENTED`; QUIC/WSS/TLS `NOT_IMPLEMENTED` + `skeleton` |
-| `status.rust` | 1 | every binding `NOT_IMPLEMENTED` |
-| Loopback (round-1 re-run) | 23 | hello, accepted/duplicate/rejected, Node/Go clients, spool, restart dedup, negative frames, cross-impl envelope |
-| Named pipe (Node + Go servers) | 16 | Node/Go clients, accepted/duplicate, spool count, `E_VERSION`, restart dedup |
-| Unix socket (Windows) | 2 | Go↔Go accepted/duplicate over AF_UNIX |
+| Shared baseline (round 1/2) | 26 | status, handshake, accepted/duplicate/tampered, Node/Go clients, spool, restart dedup, negative frames, cross-impl envelope |
+| Cert/SAK chain and time/replay | 32 | valid chain; self-signed, expired cert, subject/key-id mismatch, key swap, RIK fingerprint mismatch, revocation, unknown realm, clock skew, envelope expiry, nonce replay, strict duplicate-key/nested/depth/non-finite frame rejection |
+| Crash recovery | 10 | crash-before-append (no loss), crash-after-fsync (duplicate, no second record), partial-tail truncation with recovery report |
+| Ack outbox state machine | 8 | accepted, idempotent resume, rejected, retry after append crash (`duplicate`, attempts=2) |
+| Receipt state machine | 16 | accepted→delivered→consumed, duplicate no-op, terminal/backwards rejection, signature failure no-update, failed/expired, reply_to mismatch |
+| JCS float boundaries | 2 | one signed envelope with RFC 8785 number edge cases accepted by Node and Go |
+| Named pipe | 16 | Node/Go clients, accepted/duplicate, spool count, `E_VERSION`, restart dedup (win32 only) |
+| Unix socket | 2 | Go↔Go accepted/duplicate over AF_UNIX |
 | Skeletons | 8 | `quic://`/`wss://` serve, `--tls` serve, `wss://` send → non-zero + `NOT_IMPLEMENTED` |
 
 Ack and error frames are validated with the frozen schemas/semantics
-(`spec.schemas`/`conformance/lib/semantics.mjs`), not by string comparison.
+(`spec.schemas`/`conformance/lib/semantics.mjs`), not by string comparison. The harness
+asserts that all case IDs are unique before writing the report; on Windows the union is
+exactly 120 (94 l3-close cases + 26 transport pipe/unix/skeleton cases, sharing the 26-case
+baseline).
 
 ## Explicit non-claims
 
@@ -37,8 +50,8 @@ Ack and error frames are validated with the frozen schemas/semantics
   SYSTEM-account process); the Unix case on this host is Go↔Go.
 - 1000 named-pipe connections are **NOT_IMPLEMENTED** (Windows caps one pipe name at 255
   instances); the 1000-connection case is loopback IPC only.
-- Certificate/SAK chain, timestamp windows, ack/receipt state machines, policy and crash
-  recovery are later slices.
+- Peer/topic/principal/role policy and online revocation distribution are not in this slice.
+- Rust transport is a status-only skeleton; the JCS float case is not claimed for it.
 - The harness is a P2 interop driver, not the independent D3-A black-box CLI required before
   a broader "conformance green" claim.
 

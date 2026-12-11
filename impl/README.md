@@ -50,8 +50,13 @@ node impl/node/src/main.mjs conformance
 node impl/node/src/main.mjs boundary-check --config <config.json>
 node impl/node/src/main.mjs transport-status
 node impl/node/src/main.mjs transport-serve --listen tcp://127.0.0.1:0 `
-  --public-key <base64url-32-byte> --state-dir <dir> --realm wsl-b
+  --trust <trust.json> --state-dir <dir> --realm wsl-b
 # Windows: --listen pipe://<name>   POSIX: --listen unix:///tmp/mf.sock
+node impl/node/src/main.mjs transport-deliver --endpoint <endpoint> `
+  --envelope-file <file> --state-dir <dir>
+node impl/node/src/main.mjs transport-outbox --state-dir <dir>
+node impl/node/src/main.mjs transport-receipt-apply --state-dir <dir> `
+  --trust <trust.json> --receipt-file <file>
 
 # Go
 $env:PATH = 'C:\Program Files\Go\bin;' + $env:PATH

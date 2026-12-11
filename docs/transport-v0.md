@@ -1,10 +1,10 @@
 # Transport binding profile v0 (P2, not a frozen-spec change)
 
 **Status**: P2 implementation profile. The frozen release `mf/1.0.0` (wire `mf/0`) does
-not define transport bindings; this document records the minimal bindings used by the P2
-transport/L3 slice so the code and the harness agree. It is **not** a new protocol version
-and it does not change `spec/`. Certificate/SAK chain validation, the timestamp window,
-ack/receipt state machines, peer policy, TLS and QUIC remain later slices.
+not define transport bindings; this document records the bindings and the P2 hardening
+slice used by the transport/L3 code so the two agree. It is **not** a new protocol version
+and it does not change `spec/`. Peer/topic/principal policy, TLS, QUIC and WSS remain later
+slices.
 
 ## 1. Binding matrix
 
@@ -52,8 +52,8 @@ claimed PASS.
 | `quic` / `wss` / `tls` | any | `NOT_IMPLEMENTED` fail-closed skeletons. |
 
 `transport-serve` prints exactly one `MF_TRANSPORT_READY {json}` line with `impl`, `binding`,
-the actual `endpoint` and `pid`, then serves until SIGINT/SIGTERM. `transport-send` and
-`transport-spool` are unchanged apart from the endpoint schemes.
+the actual `endpoint`, `pid`, the trusted realm names and the journal recovery summary, then
+serves until SIGINT/SIGTERM.
 
 ## 3. State matrix (L3 slice, current host)
 
@@ -63,14 +63,17 @@ the actual `endpoint` and `pid`, then serves until SIGINT/SIGTERM. `transport-se
 | Go listen/connect | IMPLEMENTED | IMPLEMENTED (win32) | IMPLEMENTED (AF_UNIX) | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED |
 | Rust listen/connect | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED |
 | L3 interop on this host | Node↔Go, both directions | Node↔Go, both directions | Go↔Go; Linux/WSL NOT_RUN | — | — | — |
+| Cert/SAK chain + replay | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Go) | — | — | — |
+| Ack outbox / crash recovery | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Go) | — | — | — |
+| Receipt state machine | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Go) | — | — | — |
 | Bench on this host | 1/100/1000 connections | 1/100 connections; 1000 NOT_IMPLEMENTED (255-instance cap) | NOT_MEASURED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED |
-| Client authentication | envelope Ed25519 only | envelope Ed25519 only | envelope Ed25519 only | — | — | — |
+| Client authentication | envelope Ed25519 + cert/SAK chain | same | same | — | — | — |
 
 The matrix in `transport-status` carries the platform and a `skeleton` flag for the
 QUIC/WSS/TLS rows. Numbers exist only where the bench actually ran; see
 `bench/reports/20261211-transport-round2.md`.
 
-## 4. Frames
+## 4. Frames and strict JSON
 
 Exactly the frozen frame from `spec/protocol-v0.md` §4.1, unchanged for every binding:
 
@@ -79,10 +82,21 @@ Exactly the frozen frame from `spec/protocol-v0.md` §4.1, unchanged for every b
 - the body is exactly one JSON object; invalid JSON is rejected;
 - unknown top-level fields are ignored.
 
-Known gap, stated explicitly: the transport frame parser uses the runtime's standard JSON
-parser and does **not** add a strict duplicate-key rejection pass. Duplicate-key rejection
-is proven by the L1 canonical-JSON vectors; the transport/L2 slices inherit the standard
-parser behaviour (last key wins) and must not be cited as duplicate-key conforming.
+Node and Go now use a **strict JSON parser** for frames, journal lines, certificate JSON,
+trust files and local state files. It rejects:
+
+- duplicate object keys at any nesting level (the standard parsers keep the last value);
+- nesting deeper than 32 (`E_PROTO`);
+- a UTF-8 BOM, invalid UTF-8 and non-finite numbers (including `1e400`);
+- lone surrogate escapes and trailing non-whitespace data.
+
+The JCS canonicalizer is used for the signed field set and the SAK certificate body. Node
+uses ECMAScript `JSON.stringify` number formatting (already RFC 8785-compatible). Go uses a
+dedicated JCS encoder (`jcs.go`) with the ECMAScript shortest-round-trip layout, including
+`-0 → 0`, `1e+30`, `1e-7`, `0.002`, `9007199254740992`, `5e-324` and
+`1.7976931348623157e+308`. The L3 harness proves these boundaries through a real cross-
+implementation signature check; Rust's transport is still a status-only skeleton, so it is
+not claimed for transport float vectors.
 
 ## 5. Handshake
 
@@ -97,44 +111,59 @@ The server replies with a `hello` carrying the negotiated intersection:
 
 ```json
 { "type": "hello", "v": 0, "version": { "min": 0, "max": 0 },
-  "impl": "go", "capabilities": ["ack", "dedup", "spool"], "realm": "wsl-b" }
+  "impl": "go", "capabilities": ["ack", "dedup", "spool", "cert-chain", "replay-cache"],
+  "realm": "wsl-b" }
 ```
 
 - Only major version `0` is accepted; no intersection → `E_VERSION` error frame, then close.
 - A second `hello`, a non-hello first frame, or a malformed hello → `E_PROTO`.
-- The handshake carries no authentication. Envelope signatures are the identity proof in
-  this slice; ack frames are unsigned per frozen §6 and rely on the channel.
+- The handshake carries no authentication. The envelope certificate chain is the identity
+  proof; ack frames are unsigned per frozen §6 and rely on the channel.
 
-## 6. Envelope delivery
+## 6. Trust, certificate/SAK chain and admission
 
-After the handshake, a client sends:
+Trust is an out-of-band JSON file supplied by the caller; the broker never reads a Windows
+key store, DPAPI, `.credentials.yaml`, mailbox or role file.
 
 ```json
-{ "type": "envelope", "v": 0, "stream_id": 0, "envelope": { "...": "..." } }
+{
+  "v": 0,
+  "realms": {
+    "win-a": {
+      "rik_key_id": "rik-win-a-20261211",
+      "rik_pub": "<base64url 32-byte Ed25519 public key>",
+      "rik_fingerprint": "SHA256:<64 lower-case hex>",
+      "revoked_key_ids": ["sak-win-a-old"],
+      "revoked_sak_pubs": ["<base64url SAK public key>"]
+    }
+  }
+}
 ```
 
-Admission in this slice checks, in order:
-
-1. frame/JSON shape and size;
-2. `envelope.id` is a UUIDv7 (the frozen dedup key and the ack-schema requirement);
-3. `envelope.v == 0` (otherwise `ack.state=rejected`, code `E_VERSION`);
-4. `envelope.from.realm` / `from.id` presence and shape (`E_PROTO`);
-5. Ed25519 signature over RFC 8785 JCS of the frozen signed field set
-   (`spec/protocol-v0.md` §5.2); failure → `ack.state=rejected`, code `E_SIGNATURE`.
-
-**Not checked in this slice** (do not claim otherwise): `issued_at`/`expires_at` windows,
-`cert.sak_cert` chain to the RIK, key revocation, topic/principal/peer policy, body-size
-policy beyond the frame bound, and duplicate JSON keys.
-
-On success the server appends one journal record (see §8) and replies with an ack:
-
-- accepted: `ack.state=accepted`, `code=null`;
-- duplicate: `ack.state=duplicate`, `code=null`, no second journal append;
-- rejected: `ack.state=rejected`, `code` a non-retryable frozen error code.
-
-Malformed envelope shape/admission failures that leave no usable envelope id are returned
-as an error frame (an ack could not satisfy the frozen ack schema); a terminal error closes
-the connection.
+- `rik_fingerprint` is `SHA256(raw 32-byte RIK public key)`, lower-case hex with a `SHA256:`
+  prefix. It must match `rik_pub` exactly or the trust file is rejected.
+- The SAK certificate is base64url strict JSON with the frozen shape
+  (`spec/schemas/sak-cert.v0.schema.json`). Its signed body is the JCS of
+  `v,type,realm,subject,sak_pub,capabilities,valid_from,valid_until,rik_key_id`; `sig`
+  (Ed25519, `key_id == rik_key_id`) is outside the signed body.
+- `cert.rik_fingerprint` must equal the pinned trust entry; `cert.sak_cert` must verify
+  under the pinned RIK, not under its own `sak_pub`. A self-signed certificate (or
+  `sak_pub == rik_pub`) is rejected with `E_SIGNATURE`.
+- `cert.realm/subject.kind/subject.id` must equal `envelope.from`; `sig.key_id` must equal
+  `from.key_id`; the envelope signature must verify under `cert.sak_pub`. Key substitution
+  fails at one of these checks; revoked key ids/SAK keys fail with `E_KEY_REVOKED`.
+- The certificate `valid_from..valid_until` must cover `issued_at` and `now`; expired or
+  not-yet-valid certificates fail with `E_KEY_EXPIRED`.
+- Envelopes are accepted only when `abs(now - issued_at) <= 300 s`, `expires_at > now` and
+  `expires_at - issued_at <= 30 d` (`E_CLOCK`, `E_TTL_EXPIRED`, `E_PROTO`). Limits are
+  defaults in the trust profile and are not silently widened.
+- The replay cache key is `(from.realm, from.key_id, nonce)` with a 24 h TTL and a bounded
+  capacity. It is rebuilt from the durable journal at startup, so a restart does not forget
+  a nonce that was already accepted. A duplicate message id is checked first and returns
+  `ack.state=duplicate`; a different id with the same nonce returns `E_REPLAY`.
+- Unknown realm → `E_REALM_UNKNOWN`. Malformed frame/fields → `E_PROTO` / `E_TOO_LARGE`.
+  All chain/timestamp failures that have a usable envelope id are `ack.state=rejected` with
+  a non-retryable frozen code.
 
 ## 7. Ack and error frames
 
@@ -145,9 +174,11 @@ Ack frames use the frozen `spec/schemas/ack.v0.schema.json` shape: `type=ack`, `
 
 Error frames use the frozen `spec/schemas/error.v0.schema.json` shape with the
 code/num/retryable triple from `spec/errors.v0.json`. This slice can emit `E_PROTO`,
-`E_VERSION`, `E_UNSUPPORTED`, `E_TOO_LARGE`, `E_SIGNATURE`, `E_INTERNAL` and `E_SHUTDOWN`.
+`E_VERSION`, `E_UNSUPPORTED`, `E_TOO_LARGE`, `E_REALM_UNKNOWN`, `E_SIGNATURE`,
+`E_KEY_EXPIRED`, `E_KEY_REVOKED`, `E_REPLAY`, `E_CLOCK`, `E_POLICY`, `E_TTL_EXPIRED`,
+`E_DELIVERY_FAILED`, `E_INTERNAL`, `E_UNAVAILABLE` and `E_SHUTDOWN`.
 
-## 8. Dedup and spool: one journal record
+## 8. Dedup, spool, replay and crash recovery: one journal record
 
 The frozen §8.1.2 rule requires dedup and inbox/accepted state to be written in the same
 transaction before delivery. This slice uses one append-only file per state directory:
@@ -162,27 +193,93 @@ Each line is one accepted envelope:
   "received_at": "<UTC ms>", "envelope": { "...": "..." } }
 ```
 
-- The line is written with `O_APPEND`, fsynced, and only then is the ack sent.
+- The line is written with `O_APPEND`, fsynced, and only then is the ack sent. The journal
+  lock also covers the dedup and replay checks, so two concurrent same-nonce envelopes
+  cannot both append.
 - A duplicate key is never appended; the ack is `duplicate`.
-- On startup the journal is read; an incomplete trailing line, a duplicate key or a
-  malformed record is **fail-closed** (`E_INTERNAL`, no delivery guess).
-- `transport-spool --state-dir <dir>` returns the records in append order.
+- On startup the journal is read with the strict parser. A **complete** but malformed line,
+  a duplicate dedup key or a record whose `msg_id`/`origin_realm`/`envelope` disagree is
+  fail-closed (`E_INTERNAL`, no delivery guess).
+- An **incomplete trailing line** is not a committed record: it was never fsynced and never
+  acknowledged. Startup truncates exactly that tail (and fsyncs), reports
+  `journal.truncated_bytes` in the ready line, and continues. Committed lines are never
+  discarded.
+- The replay cache is rebuilt from the accepted records; no extra hot-path fsync is needed.
+- Test-only crash hooks: `MF_TRANSPORT_CRASH_BEFORE_APPEND=1` exits 98 before the append;
+  `MF_TRANSPORT_CRASH_AFTER_APPEND=1` exits 99 after the fsynced append and before the ack.
+  The L3 harness proves that a retry after either crash loses nothing and duplicates nothing.
+- `transport-spool --state-dir <dir>` returns the records in append order plus the recovery
+  summary.
 - Retention, rotation and cleanup are not implemented; this is test/P2 state under a
   caller-provided directory, never the real mailbox.
 
-## 9. CLI and control surface
+## 9. Sender ack state machine (outbox)
+
+Node and Go implement the same durable per-envelope outbox under `<state-dir>/outbox/`:
+
+| State | Meaning | Next |
+|---|---|---|
+| `pending` | prepared / retryable wait | `sending`, `timeout`, `expired`, `failed` |
+| `sending` | one attempt is in flight; persisted before the socket write | `accepted`, `duplicate`, `rejected`, `pending`, `timeout`, `expired`, `failed` |
+| `accepted` | ack.state=accepted, persisted | terminal success |
+| `duplicate` | ack.state=duplicate, dedup hit | terminal success (idempotent) |
+| `rejected` | terminal non-retryable ack/error | terminal |
+| `timeout` | retry deadline elapsed | terminal |
+| `expired` | envelope TTL elapsed | terminal |
+| `failed` | local invariant/ack-shape failure | terminal |
+
+- Each transition is written with tmp-file + fsync + atomic rename before the side effect it
+  describes. Retries reuse the exact same envelope id and stored envelope bytes, so a resend
+  after a lost ack returns `duplicate` and never creates a second journal record.
+- Retryable transport/error conditions use the frozen retry classification with exponential
+  backoff (default 1 s → 2 s → 5 s → 15 s → 60 s) until the outbox deadline. A non-retryable
+  `ack.state=rejected` is terminal and records the code.
+- Re-running `transport-deliver` for a terminal `accepted`/`duplicate` record is a no-op.
+  Reusing an envelope id with different bytes is rejected (`E_PROTO`).
+
+## 10. Receipt state machine (end-to-end)
+
+A receipt is a signed envelope with `topic=receipt`; Node and Go validate it through the
+same cert/SAK chain and time window as any other envelope before touching state. State is
+stored per message under `<state-dir>/receipts/<msg_id>.json`.
+
+| State | Allowed next states |
+|---|---|
+| `accepted` | `delivered`, `failed`, `expired`, `rejected`, `revoked` |
+| `delivered` | `consumed`, `failed`, `expired`, `revoked` |
+| `consumed` | terminal |
+| `failed` / `expired` / `rejected` / `revoked` | terminal |
+
+- `receipt_for` is a UUIDv7 and must equal both `reply_to` and the original envelope id;
+  `to` must be the original `from`; `expect` must be `none`.
+- `receipt_state` must be one of the seven frozen states; terminal states require a
+  `receipt_code` from the frozen table. A receipt whose `receipt_for` is itself a receipt is
+  ignored to stop receipt storms.
+- Duplicate receipt ids are idempotent no-ops (dedup by `(from.realm, id)`); a backwards or
+  illegal transition is rejected without changing the persisted state; a signature/chain
+  failure never updates state.
+- `transport-receipt-apply` and `transport-receipt-state` are test/P2 CLI surfaces.
+
+## 11. CLI and control surface
 
 Node and Go expose the same commands:
 
 ```text
 transport-serve --listen tcp://127.0.0.1:<port>|pipe://<name>|unix://<path>
-                --public-key <b64url> --state-dir <dir> [--realm <realm>] [--tls]
+                --trust <file> --state-dir <dir> [--realm <realm>] [--tls]
 transport-send  --endpoint tcp://127.0.0.1:<port>|pipe://<name>|unix://<path>
                 --envelope-file <file> [--handshake-only] [--tls]
+transport-deliver --endpoint <endpoint> --envelope-file <file> --state-dir <dir>
+                  [--max-attempts N] [--retry-window-ms N] [--backoff-ms 1,2,5]
+transport-outbox --state-dir <dir> [--id <envelope-id>]
+transport-receipt-apply --state-dir <dir> --trust <file> --receipt-file <file>
+transport-receipt-state --state-dir <dir> --msg-id <uuidv7>
 transport-status
 transport-spool --state-dir <dir>
 ```
 
+`--public-key` is intentionally removed: a raw pinned SAK without a chain would defeat the
+self-signed/key-substitution checks. `--trust` is required for serve/receipt operations.
 `--tls` is accepted only to fail closed with `NOT_IMPLEMENTED`. Control-channel additions
 (test-only, `spec/control-v0.md` channel):
 
@@ -194,7 +291,7 @@ transport-spool --state-dir <dir>
 Rust is a status-only skeleton: `transport-status` works; serve/send/spool print
 `NOT_IMPLEMENTED` and exit 3.
 
-## 10. Known limits and security boundaries
+## 12. Known limits and security boundaries
 
 - TCP binds only `127.0.0.1`; wildcard/public binds are refused.
 - Named pipe sets `PIPE_REJECT_REMOTE_CLIENTS` but uses the process default DACL; explicit
@@ -204,7 +301,11 @@ Rust is a status-only skeleton: `transport-status` works; serve/send/spool print
 - Unix-socket file cleanup is best-effort; a stale socket is removed only when it is a
   socket, a non-socket path is refused.
 - No TLS, QUIC, WSS, client certificate or transport authentication in this slice.
+- Peer/topic/principal/role policy is not implemented; a valid chain is authentication, not
+  authorization.
+- Revocation is a static trust-file list; there is no online revocation distribution.
 - No mailbox, `owner.json`, `roleOwners`, `.credentials.yaml`, DPAPI or key-store access.
 - No production deployment and no push from the implementation worktree.
-- L3 evidence is synthetic (test key, synthetic envelopes) and lives outside the repo;
-  `docs/transport-l3-round2-20261211.md` records the commands, counts and raw-data path.
+- L3 evidence is synthetic (ephemeral test RIK/SAK keys, synthetic envelopes) and lives
+  outside the repo; `docs/l3-close-20261211.md` records the commands, counts and raw-data
+  path.
