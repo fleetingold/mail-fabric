@@ -1,28 +1,44 @@
 {
-  "profile": "transport-loopback-ipc-round1",
+  "profile": "transport-round2",
   "protocol_release": "mf/1.0.0",
-  "transport": "loopback-ipc",
-  "tls": "off",
-  "connections": [1, 100],
-  "messages_per_connection": { "1": 200, "100": 10 },
+  "bindings": {
+    "loopback-ipc": {
+      "transport": "loopback-ipc",
+      "tls": "off",
+      "endpoint": "tcp://127.0.0.1:0",
+      "connections": [1, 100, 1000],
+      "messages_per_connection": { "1": 200, "100": 10, "1000": 1 }
+    },
+    "named-pipe": {
+      "transport": "named-pipe",
+      "tls": "off",
+      "endpoint": "pipe://<generated>",
+      "connections": [1, 100],
+      "messages_per_connection": { "1": 200, "100": 10 },
+      "not_measured": {
+        "1000": "NOT_IMPLEMENTED: Windows named pipes are capped at 255 concurrent instances per pipe name"
+      }
+    }
+  },
   "process_samples": 3,
   "warmup_messages": 50,
   "message_body_bytes": 1024,
   "implements": ["node", "go"],
-  "scope": "Same-host loopback TCP (127.0.0.1) with the mf/0 frame, hello handshake, Ed25519 envelope admission, ack and one-fsync dedup+spool journal. Node client drives both servers; the client is held constant so the server transport is compared.",
+  "scope": "Same-host local transport with the mf/0 frame, hello handshake, Ed25519 envelope admission, ack and one-fsync dedup+spool journal. The Node client drives both servers; the client is held constant so the server transport is compared. loopback-ipc runs 1/100/1000 connections; the Windows named pipe runs 1/100 because one pipe name is capped at 255 instances.",
   "not_implemented": [
     "QUIC: NOT_IMPLEMENTED (status only)",
     "WSS: NOT_IMPLEMENTED (status only)",
     "TLS on: NOT_IMPLEMENTED (no TLS stack wired)",
-    "Unix socket / Windows named pipe: NOT_IMPLEMENTED",
+    "Unix socket bench: NOT_MEASURED on this host (Node/libuv cannot drive AF_UNIX on Windows; WSL unavailable)",
     "Rust transport: NOT_IMPLEMENTED (status-only skeleton)",
-    "1000 connections: not measured in round 1 (deferred)"
+    "1000 named-pipe connections: NOT_IMPLEMENTED (255-instance Windows cap)"
   ],
-  "not_measured_reason": "Only the loopback IPC binding exists in this slice; inventing QUIC/WSS/TLS/1000-connection numbers would be fabrication.",
+  "not_measured_reason": "Only measured bindings and connection counts are listed; QUIC/WSS/TLS, the unix-socket bench and 1000 named-pipe connections have no numbers.",
   "caveats": [
     "Single host (Windows, same machine), test-only Ed25519 key, no production traffic.",
     "Ack RTT is client-observed send -> ack; it includes one fsynced journal append on the server.",
     "The server signs nothing; envelope signature verification is on the receive path.",
-    "This is not a Broker capacity result and selects no default implementation."
+    "This is not a Broker capacity result and selects no default implementation.",
+    "Named-pipe deadlines are not enforced by the Go binding in this slice; the bench does not rely on them."
   ]
 }

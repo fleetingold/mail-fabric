@@ -2,12 +2,11 @@ package transport
 
 import (
 	"encoding/json"
-	"fmt"
 	"net"
 	"time"
 )
 
-// Client is a minimal loopback transport client.
+// Client is a minimal local transport client.
 type Client struct {
 	conn  net.Conn
 	Hello map[string]any
@@ -16,11 +15,7 @@ type Client struct {
 // ConnectClient dials endpoint, performs the hello handshake and returns a
 // client ready to send envelopes.
 func ConnectClient(endpoint string, versionMin, versionMax int, timeout time.Duration) (*Client, error) {
-	host, port, err := parseEndpoint(endpoint)
-	if err != nil {
-		return nil, err
-	}
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, fmt.Sprintf("%d", port)), timeout)
+	conn, err := dialEndpoint(endpoint, timeout)
 	if err != nil {
 		return nil, err
 	}

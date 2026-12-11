@@ -8,5 +8,5 @@
   "build": "go build -trimpath -o bin/mf-broker.exe ./cmd/mf-broker",
   "toolchain": { "command": "go", "version_args": ["version"] },
   "capabilities": ["boundary-guard", "local-ipc"],
-  "notes": "P2 skeleton: L2 Ed25519/dedup/spool plus a loopback-IPC transport (Go<->Node L3). QUIC/WSS/TLS remain NOT_IMPLEMENTED. Build with Go 1.22+; no production key/store, no mailbox or credential access."
+  "notes": "P2 skeleton: L2 Ed25519/dedup/spool plus local transports (loopback TCP, Windows named pipe, unix socket/AF_UNIX) with Go<->Node L3 interop. QUIC/WSS/TLS remain NOT_IMPLEMENTED skeletons. Build with Go 1.22+; no production key/store, no mailbox or credential access."
 }

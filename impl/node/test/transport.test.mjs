@@ -13,6 +13,7 @@ import { encodeFrame, FrameDecoder, MAX_FRAME_BYTES } from "../src/transport/fra
 import { Journal, JournalError, JOURNAL_FILE } from "../src/transport/journal.mjs";
 import { startServer } from "../src/transport/server.mjs";
 import { createServer, TransportNotImplementedError } from "../src/transport/bindings.mjs";
+import { parseEndpoint } from "../src/transport/endpoints.mjs";
 import { TransportClient } from "../src/transport/client.mjs";
 import { uuidv7 } from "../src/transport/uuid.mjs";
 import { transportStatus } from "../src/transport/status.mjs";
@@ -155,26 +156,115 @@ test("loopback server accepts, dedups and rejects a tampered envelope", async ()
   }
 });
 
-test("transport status is explicit about unimplemented bindings", () => {
+test("transport status is explicit and platform-aware", () => {
   const status = transportStatus();
   assert.equal(status.bindings["loopback-ipc"].status, "IMPLEMENTED");
-  for (const binding of ["unix-socket", "named-pipe", "quic", "wss", "tls"]) {
+  if (process.platform === "win32") {
+    assert.equal(status.bindings["named-pipe"].status, "IMPLEMENTED");
+    assert.equal(status.bindings["unix-socket"].status, "NOT_IMPLEMENTED");
+  } else {
+    assert.equal(status.bindings["unix-socket"].status, "IMPLEMENTED");
+    assert.equal(status.bindings["named-pipe"].status, "NOT_IMPLEMENTED");
+  }
+  for (const binding of ["quic", "wss", "tls"]) {
     assert.equal(status.bindings[binding].status, "NOT_IMPLEMENTED");
+    assert.equal(status.bindings[binding].skeleton, true);
   }
 });
 
-test("transport factory resolves loopback and fails closed for QUIC/WSS", async () => {
+test("endpoint parser accepts local bindings and fails closed for QUIC/WSS/TLS", () => {
+  assert.equal(parseEndpoint("tcp://127.0.0.1:0").binding, "loopback-ipc");
+  assert.throws(() => parseEndpoint("tcp://0.0.0.0:1"), /127\.0\.0\.1/);
+  for (const binding of ["quic", "wss", "tls"]) {
+    assert.throws(
+      () => parseEndpoint(`${binding}://example`),
+      (err) => err instanceof TransportNotImplementedError && err.binding === binding
+    );
+  }
+  if (process.platform === "win32") {
+    assert.equal(parseEndpoint("pipe://mf-test").path, "\\\\.\\pipe\\mf-test");
+    assert.throws(() => parseEndpoint("unix:///tmp/mf.sock"), TransportNotImplementedError);
+  } else {
+    assert.equal(parseEndpoint("unix:///tmp/mf.sock").path, "/tmp/mf.sock");
+    assert.throws(() => parseEndpoint("pipe://mf-test"), TransportNotImplementedError);
+  }
+});
+
+test("transport factory resolves implemented local bindings and fails closed for QUIC/WSS/TLS", async () => {
   const keyPair = makeKeyPair();
   const dir = tempDir("factory");
   let server = null;
+  let pipeServer = null;
   try {
     server = await createServer("loopback-ipc", { stateDir: dir, publicKeyB64: keyPair.publicKeyB64, realm: "wsl-b" });
     assert.match(server.endpoint, /^tcp:\/\/127\.0\.0\.1:\d+$/);
-    for (const binding of ["quic", "wss", "unix-socket", "named-pipe"]) {
+    if (process.platform === "win32") {
+      pipeServer = await createServer("named-pipe", {
+        listen: `pipe://mf-node-factory-${process.pid}`,
+        stateDir: dir,
+        publicKeyB64: keyPair.publicKeyB64,
+        realm: "wsl-b",
+      });
+      assert.match(pipeServer.endpoint, /^pipe:\/\//);
+    }
+    for (const binding of ["quic", "wss", "tls"]) {
       await assert.rejects(
         createServer(binding, {}),
         (err) => err instanceof TransportNotImplementedError && err.status === "NOT_IMPLEMENTED" && err.binding === binding
       );
+    }
+  } finally {
+    if (pipeServer) await pipeServer.close();
+    if (server) await server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("TLS fails closed as NOT_IMPLEMENTED", async () => {
+  const keyPair = makeKeyPair();
+  await assert.rejects(
+    startServer({ tls: true, publicKeyB64: keyPair.publicKeyB64, stateDir: tempDir("tls") }),
+    TransportNotImplementedError
+  );
+});
+
+test("named pipe server accepts, dedups and stops cleanly", { skip: process.platform !== "win32" }, async () => {
+  const keyPair = makeKeyPair();
+  const dir = tempDir("pipe");
+  const name = `mf-node-test-${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
+  let server = null;
+  try {
+    server = await startServer({ listen: `pipe://${name}`, stateDir: dir, publicKeyB64: keyPair.publicKeyB64, realm: "wsl-b" });
+    assert.equal(server.binding, "named-pipe");
+    const envelope = envelopeFor(keyPair, "named pipe");
+    const client = await TransportClient.connect({ endpoint: server.endpoint });
+    try {
+      assert.equal((await client.sendEnvelope(envelope)).payload.state, "accepted");
+      assert.equal((await client.sendEnvelope(envelope)).payload.state, "duplicate");
+    } finally {
+      client.close();
+    }
+  } finally {
+    if (server) await server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("unix socket server accepts, dedups and stops cleanly", { skip: process.platform === "win32" }, async () => {
+  const keyPair = makeKeyPair();
+  const dir = tempDir("unix");
+  const socketPath = path.join(dir, "transport.sock");
+  let server = null;
+  try {
+    server = await startServer({ listen: `unix://${socketPath}`, stateDir: dir, publicKeyB64: keyPair.publicKeyB64, realm: "wsl-b" });
+    assert.equal(server.binding, "unix-socket");
+    const envelope = envelopeFor(keyPair, "unix socket");
+    const client = await TransportClient.connect({ endpoint: server.endpoint });
+    try {
+      assert.equal((await client.sendEnvelope(envelope)).payload.state, "accepted");
+      assert.equal((await client.sendEnvelope(envelope)).payload.state, "duplicate");
+    } finally {
+      client.close();
     }
   } finally {
     if (server) await server.close();

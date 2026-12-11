@@ -19,8 +19,8 @@ func usage() {
   manifest
   conformance
   boundary-check --config <file>
-  transport-serve --listen tcp://127.0.0.1:<port> --public-key <b64url> --state-dir <dir> [--realm <realm>]
-  transport-send --endpoint tcp://127.0.0.1:<port> --envelope-file <file> [--handshake-only]
+  transport-serve --listen tcp://127.0.0.1:<port>|pipe://<name>|unix://<path> --public-key <b64url> --state-dir <dir> [--realm <realm>] [--tls]
+  transport-send --endpoint tcp://127.0.0.1:<port>|pipe://<name>|unix://<path> --envelope-file <file> [--handshake-only] [--tls]
   transport-status
   transport-spool --state-dir <dir>
   --version`)
@@ -121,6 +121,7 @@ func serve(args []string) {
 		PublicKeyB64: argValue(args, "--public-key", ""),
 		StateDir:     argValue(args, "--state-dir", ""),
 		Realm:        argValue(args, "--realm", "local"),
+		TLS:          hasFlag(args, "--tls"),
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "transport-serve: %v\n", err)
@@ -139,6 +140,10 @@ func send(args []string) {
 	envelopeFile := argValue(args, "--envelope-file", "")
 	if endpoint == "" {
 		fmt.Fprintln(os.Stderr, "transport-send requires --endpoint")
+		os.Exit(3)
+	}
+	if hasFlag(args, "--tls") {
+		fmt.Fprintln(os.Stderr, "transport-send: tls is NOT_IMPLEMENTED in this slice")
 		os.Exit(3)
 	}
 	var envelope json.RawMessage

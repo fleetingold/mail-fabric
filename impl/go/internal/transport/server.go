@@ -6,22 +6,22 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/url"
-	"strconv"
 	"sync"
 	"time"
 )
 
-// ServerOptions configures the loopback transport server.
+// ServerOptions configures the local transport server. Listen accepts tcp://,
+// pipe:// (Windows) and unix:// endpoints; TLS is a fail-closed skeleton.
 type ServerOptions struct {
 	Listen       string
 	PublicKeyB64 string
 	StateDir     string
 	Realm        string
 	Broker       string
+	TLS          bool
 }
 
-// Server is a running loopback listener.
+// Server is a running local transport listener.
 type Server struct {
 	ln      net.Listener
 	journal *Journal
@@ -31,24 +31,6 @@ type Server struct {
 	conns   map[net.Conn]struct{}
 	done    chan struct{}
 	once    sync.Once
-}
-
-func parseEndpoint(endpoint string) (host string, port int, err error) {
-	parsed, err := url.Parse(endpoint)
-	if err != nil {
-		return "", 0, fmt.Errorf("invalid listen endpoint: %s", endpoint)
-	}
-	if parsed.Scheme != "tcp" {
-		return "", 0, errors.New("only tcp:// endpoints are implemented")
-	}
-	if parsed.Hostname() != "127.0.0.1" {
-		return "", 0, errors.New("loopback binding must be 127.0.0.1 (refusing wildcard/public bind)")
-	}
-	port, err = strconv.Atoi(parsed.Port())
-	if err != nil || port < 0 || port > 65535 {
-		return "", 0, errors.New("invalid port")
-	}
-	return "127.0.0.1", port, nil
 }
 
 func decodePublicKey(text string) error {
@@ -65,11 +47,14 @@ func decodePublicKey(text string) error {
 	return nil
 }
 
-// StartServer opens the journal and starts the loopback listener. The returned
-// endpoint carries the actual port (port 0 is allowed).
+// StartServer opens the journal and starts the local listener. The returned
+// endpoint is canonical (an actual TCP port for tcp:// endpoints).
 func StartServer(opts ServerOptions) (*Server, string, error) {
 	if opts.Listen == "" {
 		opts.Listen = "tcp://127.0.0.1:0"
+	}
+	if opts.TLS {
+		return nil, "", notImplemented("tls", "is not implemented in this slice")
 	}
 	if opts.PublicKeyB64 == "" {
 		return nil, "", errors.New("--public-key is required")
@@ -86,26 +71,16 @@ func StartServer(opts ServerOptions) (*Server, string, error) {
 	if opts.Broker == "" {
 		opts.Broker = "mf-go"
 	}
-	host, port, err := parseEndpoint(opts.Listen)
-	if err != nil {
-		return nil, "", err
-	}
 	journal, err := OpenJournal(opts.StateDir)
 	if err != nil {
 		return nil, "", err
 	}
-	listener, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	listener, endpoint, err := openListener(opts.Listen)
 	if err != nil {
 		return nil, "", err
 	}
-	tcpAddr, ok := listener.Addr().(*net.TCPAddr)
-	if !ok || tcpAddr.IP == nil || !tcpAddr.IP.IsLoopback() {
-		_ = listener.Close()
-		return nil, "", errors.New("listener is not loopback")
-	}
 	server := &Server{ln: listener, journal: journal, opts: opts, conns: make(map[net.Conn]struct{}), done: make(chan struct{})}
 	go server.acceptLoop()
-	endpoint := fmt.Sprintf("tcp://127.0.0.1:%d", tcpAddr.Port)
 	return server, endpoint, nil
 }
 

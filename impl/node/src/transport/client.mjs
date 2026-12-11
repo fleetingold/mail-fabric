@@ -1,8 +1,10 @@
-// Minimal loopback transport client for the P2 profile. One connection carries
-// one hello handshake and then sequential request/ack exchanges.
+// Minimal local transport client for the P2 profile. One connection carries one
+// hello handshake and then sequential request/ack exchanges, over loopback TCP,
+// a Windows named pipe or a POSIX AF_UNIX socket.
 
 import net from "node:net";
 import { FrameDecoder, encodeFrame } from "./frame.mjs";
+import { parseEndpoint } from "./endpoints.mjs";
 
 export class TransportError extends Error {
   constructor(code, message, frame = null) {
@@ -11,21 +13,6 @@ export class TransportError extends Error {
     this.code = code;
     this.frame = frame;
   }
-}
-
-function parseEndpoint(endpoint) {
-  let url;
-  try {
-    url = new URL(endpoint);
-  } catch {
-    throw new TransportError("E_PROTO", `invalid endpoint: ${endpoint}`);
-  }
-  if (url.protocol !== "tcp:") throw new TransportError("E_PROTO", "only tcp:// endpoints are implemented");
-  const port = Number(url.port);
-  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
-    throw new TransportError("E_PROTO", "endpoint must carry a port");
-  }
-  return { host: url.hostname, port };
 }
 
 export class TransportClient {
@@ -47,8 +34,11 @@ export class TransportClient {
   }
 
   static async connect({ endpoint, version = { min: 0, max: 0 }, timeoutMs = 10000 } = {}) {
-    const { host, port } = parseEndpoint(endpoint);
-    const socket = net.createConnection({ host, port });
+    const parsed = parseEndpoint(endpoint, { role: "connect" });
+    const socket =
+      parsed.kind === "tcp"
+        ? net.createConnection({ host: parsed.host, port: parsed.port })
+        : net.createConnection(parsed.path);
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new TransportError("E_INTERNAL", "connect timeout")), timeoutMs);
       socket.once("connect", () => {
@@ -60,7 +50,7 @@ export class TransportClient {
         reject(new TransportError("E_INTERNAL", `connect failed: ${err.message}`));
       });
     });
-    socket.setNoDelay(true);
+    if (parsed.kind === "tcp") socket.setNoDelay(true);
     const client = new TransportClient(socket);
     await client.#handshake(version, timeoutMs);
     return client;

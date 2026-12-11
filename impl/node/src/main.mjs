@@ -13,8 +13,8 @@ function usage() {
   manifest
   conformance                 test-only JSON-lines control channel
   boundary-check --config <file>
-  transport-serve --listen tcp://127.0.0.1:<port> --public-key <b64url> --state-dir <dir> [--realm <realm>]
-  transport-send --endpoint tcp://127.0.0.1:<port> --envelope-file <file> [--handshake-only]
+  transport-serve --listen tcp://127.0.0.1:<port>|pipe://<name>|unix://<path> --public-key <b64url> --state-dir <dir> [--realm <realm>]
+  transport-send --endpoint tcp://127.0.0.1:<port>|pipe://<name>|unix://<path> --envelope-file <file> [--handshake-only]
   transport-status
   transport-spool --state-dir <dir>
   --version`);

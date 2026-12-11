@@ -8,5 +8,5 @@
   "build": null,
   "toolchain": { "command": "node", "version_args": ["--version"] },
   "capabilities": ["boundary-guard", "local-ipc"],
-  "notes": "P2 skeleton: L2 Ed25519/dedup/spool plus a loopback-IPC transport (Node<->Go L3). QUIC/WSS/TLS remain NOT_IMPLEMENTED. No production key/store, no mailbox or credential access; control channel is test-only."
+  "notes": "P2 skeleton: L2 Ed25519/dedup/spool plus local transports (loopback TCP, Windows named pipe; POSIX unix-socket code path) with Node<->Go L3 interop. QUIC/WSS/TLS remain NOT_IMPLEMENTED skeletons. No production key/store, no mailbox or credential access; control channel is test-only."
 }

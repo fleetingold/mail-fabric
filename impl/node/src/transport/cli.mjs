@@ -8,6 +8,7 @@ import { startServer } from "./server.mjs";
 import { TransportClient, TransportError } from "./client.mjs";
 import { transportStatus } from "./status.mjs";
 import { Journal } from "./journal.mjs";
+import { TransportNotImplementedError } from "./bindings.mjs";
 
 function option(args, name, fallback = null) {
   const index = args.indexOf(name);
@@ -23,15 +24,21 @@ function writeJson(value) {
 }
 
 async function serve(args) {
-  const listen = option(args, "--listen", "tcp://127.0.0.1:0");
+  const listen = option(args, "--listen", null);
   const publicKey = option(args, "--public-key");
   const stateDir = option(args, "--state-dir");
   const realm = option(args, "--realm", "local");
+  const tls = hasFlag(args, "--tls");
   if (!publicKey) throw new Error("transport-serve requires --public-key <base64url>");
   if (!stateDir) throw new Error("transport-serve requires --state-dir <dir>");
-  const instance = await startServer({ listen, publicKeyB64: publicKey, stateDir, realm });
+  const instance = await startServer({ listen, publicKeyB64: publicKey, stateDir, realm, tls });
   process.stdout.write(
-    `MF_TRANSPORT_READY ${JSON.stringify({ impl: "node", endpoint: instance.endpoint, pid: process.pid })}\n`
+    `MF_TRANSPORT_READY ${JSON.stringify({
+      impl: "node",
+      binding: instance.binding,
+      endpoint: instance.endpoint,
+      pid: process.pid,
+    })}\n`
   );
   await new Promise((resolve) => {
     const stop = () => resolve();
@@ -46,6 +53,9 @@ async function send(args) {
   const endpoint = option(args, "--endpoint");
   const envelopeFile = option(args, "--envelope-file");
   if (!endpoint) throw new Error("transport-send requires --endpoint");
+  if (hasFlag(args, "--tls")) {
+    throw new TransportNotImplementedError("tls", "transport-send --tls is not implemented in this slice");
+  }
   let envelope = null;
   if (!hasFlag(args, "--handshake-only")) {
     if (!envelopeFile) throw new Error("transport-send requires --envelope-file or --handshake-only");
@@ -102,6 +112,10 @@ export async function runTransportCli(args) {
     if (err instanceof TransportError) {
       writeJson({ ok: false, error: { code: err.code, message: err.message } });
       return 2;
+    }
+    if (err instanceof TransportNotImplementedError) {
+      process.stderr.write(`transport: ${err.message}\n`);
+      return 3;
     }
     process.stderr.write(`transport: ${err.message}\n`);
     return 3;

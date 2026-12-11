@@ -1,14 +1,13 @@
 #!/usr/bin/env node
-// Transport benchmark round 1 (P2): loopback IPC only.
-//
-// Measures 1 and 100 concurrent connections against the Node and Go servers:
-// connect+hello latency, ack round-trip latency and steady-state throughput at
-// a fixed 1 KiB body. TLS is off (the binding has no TLS). QUIC/WSS/TLS-on and
-// 1000 connections are reported as NOT_IMPLEMENTED / not measured; no numbers
-// are invented for them.
+// Transport benchmark round 2 (P2): local bindings and connection counts that
+// actually exist. Measured: loopback IPC 1/100/1000 connections; Windows named
+// pipe 1/100 connections. Not measured: QUIC, WSS, TLS-on, unix-socket bench on
+// this host, 1000 named-pipe connections (Windows caps one pipe name at 255
+// instances). No numbers are invented for the not-measured rows.
 //
 // Usage:
-//   node bench/transport-harness.mjs [--impl all|node|go] [--out <json>] [--report <md>]
+//   node bench/transport-harness.mjs [--impl all|node|go] [--binding all|loopback-ipc|named-pipe]
+//                                    [--out <json>] [--report <md>]
 
 import fs from "node:fs";
 import os from "node:os";
@@ -31,6 +30,7 @@ function option(name, fallback = null) {
 }
 
 const implFilter = option("--impl", "all");
+const bindingFilter = option("--binding", "all");
 const outPath = option("--out");
 const reportPath = option("--report");
 
@@ -47,7 +47,7 @@ function makeKeyPair() {
   };
 }
 
-function envelopeFor(keyPair, idle, bodyBytes) {
+function envelopeFor(keyPair, seq, bodyBytes) {
   const env = {
     v: 0,
     id: uuidv7(),
@@ -65,7 +65,7 @@ function envelopeFor(keyPair, idle, bodyBytes) {
     body_type: "text/plain",
     reply_to: null,
     expect: "ack",
-    seq: idle,
+    seq,
     nonce: "AAAAAAAAAAAAAAAAAAAAAA",
     headers: { classification: "internal" },
     ext: {},
@@ -81,7 +81,22 @@ function envelopeFor(keyPair, idle, bodyBytes) {
   return env;
 }
 
-function startServer(impl, publicKeyB64, stateDir) {
+function bindingConfig(name) {
+  const config = profile.bindings[name];
+  if (!config) throw new Error(`unknown bench binding: ${name}`);
+  return config;
+}
+
+function serverEndpoint(binding, implId, sample) {
+  if (binding === "loopback-ipc") return "tcp://127.0.0.1:0";
+  if (binding === "named-pipe") {
+    const suffix = crypto.randomBytes(4).toString("hex");
+    return `pipe://mf-bench-${implId}-${sample}-${process.pid}-${suffix}`;
+  }
+  throw new Error(`no bench endpoint for binding: ${binding}`);
+}
+
+function startServer(impl, publicKeyB64, stateDir, listen) {
   let command;
   let args;
   let cwd;
@@ -95,7 +110,7 @@ function startServer(impl, publicKeyB64, stateDir) {
     args = ["transport-serve"];
     cwd = path.resolve(root, impl.cwd);
   }
-  args.push("--listen", "tcp://127.0.0.1:0", "--public-key", publicKeyB64, "--state-dir", stateDir, "--realm", "wsl-b");
+  args.push("--listen", listen, "--public-key", publicKeyB64, "--state-dir", stateDir, "--realm", "wsl-b");
   const proc = spawn(command, args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   let stderr = "";
   proc.stderr.setEncoding("utf8");
@@ -177,6 +192,8 @@ async function warmup(endpoint, keyPair) {
 }
 
 async function runLoad(endpoint, keyPair, connections, perConnection) {
+  const connectTimeoutMs = connections >= 1000 ? 60000 : 10000;
+  const ackTimeoutMs = connections >= 1000 ? 120000 : 30000;
   const connectTimes = [];
   const ackTimes = [];
   const clients = [];
@@ -185,7 +202,7 @@ async function runLoad(endpoint, keyPair, connections, perConnection) {
     const opened = await Promise.all(
       Array.from({ length: connections }, async () => {
         const t = performance.now();
-        const client = await TransportClient.connect({ endpoint });
+        const client = await TransportClient.connect({ endpoint, timeoutMs: connectTimeoutMs });
         connectTimes.push(performance.now() - t);
         return client;
       })
@@ -197,10 +214,9 @@ async function runLoad(endpoint, keyPair, connections, perConnection) {
     await Promise.all(
       opened.map(async (client) => {
         for (let i = 0; i < perConnection; i++) {
-          const seq = i + 1;
-          const env = envelopeFor(keyPair, seq, profile.message_body_bytes);
+          const env = envelopeFor(keyPair, i + 1, profile.message_body_bytes);
           const t = performance.now();
-          const ack = await client.sendEnvelope(env);
+          const ack = await client.sendEnvelope(env, { timeoutMs: ackTimeoutMs });
           ackTimes.push(performance.now() - t);
           if (ack.payload.state !== "accepted") {
             throw new Error(`ack state ${ack.payload.state} for ${env.id}`);
@@ -231,41 +247,41 @@ function journalLines(stateDir) {
   return text.split("\n").filter(Boolean).length;
 }
 
-async function runImpl(impl, keyPair) {
-  const results = [];
+async function runBinding(impl, keyPair, bindingName) {
+  const config = bindingConfig(bindingName);
   const samples = [];
   for (let sample = 0; sample < profile.process_samples; sample++) {
-    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), `mf-bench-${impl.id}-`));
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), `mf-bench-${impl.id}-${bindingName}-`));
     let server = null;
     try {
-      server = startServer(impl, keyPair.publicKeyB64, stateDir);
+      server = startServer(impl, keyPair.publicKeyB64, stateDir, serverEndpoint(bindingName, impl.id, sample));
       const endpoint = await server.endpoint;
       await warmup(endpoint, keyPair);
       const sampleResult = { sample, connections: [] };
-      for (const connections of profile.connections) {
-        const perConnection = profile.messages_per_connection[String(connections)];
-        const measured = await runLoad(endpoint, keyPair, connections, perConnection);
-        sampleResult.connections.push(measured);
-        results.push(measured);
+      for (const connections of config.connections) {
+        const perConnection = config.messages_per_connection[String(connections)];
+        sampleResult.connections.push(await runLoad(endpoint, keyPair, connections, perConnection));
       }
       const expected = profile.warmup_messages
-        + profile.connections.reduce((sum, c) => sum + c * profile.messages_per_connection[String(c)], 0);
+        + config.connections.reduce((sum, c) => sum + c * config.messages_per_connection[String(c)], 0);
       const actual = journalLines(stateDir);
-      if (actual !== expected) throw new Error(`${impl.id}: journal ${actual} != expected ${expected}`);
+      if (actual !== expected) throw new Error(`${impl.id}/${bindingName}: journal ${actual} != expected ${expected}`);
       sampleResult.journal_records = actual;
       samples.push(sampleResult);
-      process.stderr.write(`bench-transport: ${impl.id} sample ${sample + 1}/${profile.process_samples} ok\n`);
+      process.stderr.write(
+        `bench-transport: ${impl.id}/${bindingName} sample ${sample + 1}/${profile.process_samples} ok\n`
+      );
     } finally {
       await stopServer(server);
       fs.rmSync(stateDir, { recursive: true, force: true });
     }
   }
 
-  const byConnections = profile.connections.map((connections) => {
+  const byConnections = config.connections.map((connections) => {
     const perSample = samples.map((sample) => sample.connections.find((c) => c.connections === connections));
     return {
       connections,
-      messages_per_connection: profile.messages_per_connection[String(connections)],
+      messages_per_connection: config.messages_per_connection[String(connections)],
       samples: perSample,
       summary: {
         connect_p50_ms: median(perSample.map((s) => s.connect.p50_ms)),
@@ -278,7 +294,26 @@ async function runImpl(impl, keyPair) {
       },
     };
   });
-  return { id: impl.id, language: impl.language, by_connections: byConnections, journal_records_per_sample: samples.map((s) => s.journal_records) };
+  return {
+    binding: bindingName,
+    connections: config.connections,
+    messages_per_connection: config.messages_per_connection,
+    by_connections: byConnections,
+    journal_records_per_sample: samples.map((s) => s.journal_records),
+  };
+}
+
+async function runImpl(impl, keyPair) {
+  const bindingNames = Object.keys(profile.bindings)
+    .filter((name) => bindingFilter === "all" || name === bindingFilter)
+    .filter((name) => name !== "named-pipe" || process.platform === "win32");
+  if (bindingNames.length === 0) throw new Error(`no bench binding matched --binding ${bindingFilter}`);
+  const bindings = [];
+  for (const name of bindingNames) {
+    process.stderr.write(`bench-transport: ${impl.id}/${name}\n`);
+    bindings.push(await runBinding(impl, keyPair, name));
+  }
+  return { id: impl.id, language: impl.language, bindings };
 }
 
 function git(args) {
@@ -295,23 +330,25 @@ function fmt(value, digits = 3) {
 
 function markdown(result) {
   const lines = [];
-  lines.push("# Transport loopback-IPC benchmark — round 1 (P2)");
+  lines.push("# Transport local-binding benchmark — round 2 (P2)");
   lines.push("");
   lines.push(`- **Captured**: ${result.environment.captured_at}`);
   lines.push(`- **Release**: \`mf/1.0.0\` (wire \`mf/0\`), profile \`bench/transport-path.v0.json\``);
   lines.push(`- **Commit**: \`${result.environment.commit}\` (${result.environment.describe})`);
   lines.push(`- **Freeze tag**: \`${result.environment.freeze_tag}\` @ \`${result.environment.freeze_commit}\``);
-  lines.push(`- **Binding**: ${profile.transport}, TLS **off**; ${profile.process_samples} process samples; ${profile.warmup_messages} warmup messages; body ${profile.message_body_bytes} B.`);
+  lines.push(`- **Bindings**: loopback IPC (TLS off) 1/100/1000; Windows named pipe (TLS off) 1/100; ${profile.process_samples} process samples; ${profile.warmup_messages} warmup messages; body ${profile.message_body_bytes} B.`);
   lines.push(`- **Environment**: ${result.environment.platform} ${result.environment.release} ${result.environment.arch}; ${result.environment.cpu}; ${result.environment.cpu_count} logical CPUs; ${result.environment.total_mem_gb} GiB RAM; Node ${result.environment.node}.`);
   lines.push("");
-  lines.push("## Measured — loopback IPC, TLS off");
+  lines.push("## Measured");
   lines.push("");
-  lines.push("| Impl | Connections | Msgs/conn | Connect p50 (ms) | Connect p95 (ms) | Ack p50 (ms) | Ack p95 (ms) | Ack p99 (ms) | Throughput (msg/s) |");
-  lines.push("|---|---:|---:|---:|---:|---:|---:|---:|---:|");
+  lines.push("| Impl | Binding | Connections | Msgs/conn | Connect p50 (ms) | Connect p95 (ms) | Ack p50 (ms) | Ack p95 (ms) | Ack p99 (ms) | Throughput (msg/s) |");
+  lines.push("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|");
   for (const impl of result.impls) {
-    for (const row of impl.by_connections) {
-      const s = row.summary;
-      lines.push(`| ${impl.id} | ${row.connections} | ${row.messages_per_connection} | ${fmt(s.connect_p50_ms)} | ${fmt(s.connect_p95_ms)} | ${fmt(s.ack_p50_ms)} | ${fmt(s.ack_p95_ms)} | ${fmt(s.ack_p99_ms)} | ${fmt(s.throughput_msg_s, 1)} |`);
+    for (const binding of impl.bindings) {
+      for (const row of binding.by_connections) {
+        const s = row.summary;
+        lines.push(`| ${impl.id} | ${binding.binding} | ${row.connections} | ${row.messages_per_connection} | ${fmt(s.connect_p50_ms)} | ${fmt(s.connect_p95_ms)} | ${fmt(s.ack_p50_ms)} | ${fmt(s.ack_p95_ms)} | ${fmt(s.ack_p99_ms)} | ${fmt(s.throughput_msg_s, 1)} |`);
+      }
     }
   }
   lines.push("");
@@ -333,7 +370,7 @@ function markdown(result) {
   lines.push("");
   lines.push("## Raw data");
   lines.push("");
-  lines.push("Raw JSON is written outside the repository; see the evidence directory for `bench-transport-round1.json` and its SHA256 in `MANIFEST.md`.");
+  lines.push("Raw JSON is written outside the repository; see the evidence directory for `bench-transport-round2.json` and its SHA256 in `MANIFEST.md`.");
   lines.push("");
   return `${lines.join("\n")}\n`;
 }
@@ -345,10 +382,7 @@ async function main() {
   if (impls.length === 0) throw new Error(`no implementation matched --impl ${implFilter}`);
   const keyPair = makeKeyPair();
   const captured = [];
-  for (const impl of impls) {
-    process.stderr.write(`bench-transport: ${impl.id}\n`);
-    captured.push(await runImpl(impl, keyPair));
-  }
+  for (const impl of impls) captured.push(await runImpl(impl, keyPair));
   const environment = {
     captured_at: new Date().toISOString(),
     host: os.hostname(),
@@ -369,10 +403,7 @@ async function main() {
     protocol_release: profile.protocol_release,
     environment,
     config: {
-      transport: profile.transport,
-      tls: profile.tls,
-      connections: profile.connections,
-      messages_per_connection: profile.messages_per_connection,
+      bindings: profile.bindings,
       process_samples: profile.process_samples,
       warmup_messages: profile.warmup_messages,
       message_body_bytes: profile.message_body_bytes,

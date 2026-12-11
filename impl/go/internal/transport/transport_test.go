@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -199,25 +200,87 @@ func TestServerClientAcceptedDuplicateRejected(t *testing.T) {
 
 func TestStatusIsExplicit(t *testing.T) {
 	status := Status()
+	if status["platform"] == "" {
+		t.Fatal("status must carry the platform")
+	}
 	bindings := status["bindings"].(map[string]any)
 	loopback := bindings["loopback-ipc"].(map[string]any)
 	if loopback["status"] != "IMPLEMENTED" {
 		t.Fatalf("loopback status: %v", loopback["status"])
 	}
-	for _, name := range []string{"unix-socket", "named-pipe", "quic", "wss", "tls"} {
+	unix := bindings["unix-socket"].(map[string]any)
+	if unix["status"] != "IMPLEMENTED" {
+		t.Fatalf("unix-socket status: %v", unix["status"])
+	}
+	pipe := bindings["named-pipe"].(map[string]any)
+	wantPipe := "NOT_IMPLEMENTED"
+	if runtime.GOOS == "windows" {
+		wantPipe = "IMPLEMENTED"
+	}
+	if pipe["status"] != wantPipe {
+		t.Fatalf("named-pipe status: %v, want %s", pipe["status"], wantPipe)
+	}
+	for _, name := range []string{"quic", "wss", "tls"} {
 		binding := bindings[name].(map[string]any)
 		if binding["status"] != "NOT_IMPLEMENTED" {
 			t.Fatalf("%s status: %v", name, binding["status"])
+		}
+		if binding["skeleton"] != true {
+			t.Fatalf("%s must be marked as a skeleton", name)
 		}
 	}
 }
 
 func TestFactoryRejectsUnimplementedBindings(t *testing.T) {
-	for _, binding := range []string{"quic", "wss", "unix-socket", "named-pipe"} {
+	for _, binding := range []string{"quic", "wss", "unknown"} {
 		_, _, err := NewServer(binding, ServerOptions{})
 		if !errors.Is(err, ErrNotImplemented) {
 			t.Fatalf("%s: expected ErrNotImplemented, got %v", binding, err)
 		}
+	}
+	_, _, err := StartServer(ServerOptions{TLS: true})
+	if !errors.Is(err, ErrNotImplemented) {
+		t.Fatalf("TLS: expected ErrNotImplemented, got %v", err)
+	}
+}
+
+func TestUnixSocketServerClient(t *testing.T) {
+	_, privateKey, publicKeyB64 := testKey(t)
+	socketPath := filepath.Join(t.TempDir(), "mf-transport.sock")
+	endpoint := "unix://" + filepath.ToSlash(socketPath)
+	server, actualEndpoint, err := StartServer(ServerOptions{
+		Listen:       endpoint,
+		PublicKeyB64: publicKeyB64,
+		StateDir:     t.TempDir(),
+		Realm:        "wsl-b",
+	})
+	if err != nil {
+		t.Fatalf("start unix server: %v", err)
+	}
+	if actualEndpoint != endpoint {
+		t.Fatalf("endpoint %q != %q", actualEndpoint, endpoint)
+	}
+	defer server.Close()
+
+	client, err := ConnectClient(endpoint, 0, 0, 5*time.Second)
+	if err != nil {
+		t.Fatalf("connect unix: %v", err)
+	}
+	defer client.Close()
+	envelope := testEnvelope(t, privateKey, "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71")
+	ack, err := client.SendEnvelope(envelope)
+	if err != nil {
+		t.Fatalf("unix accepted: %v", err)
+	}
+	if ack["payload"].(map[string]any)["state"] != "accepted" {
+		t.Fatalf("unexpected unix ack: %v", ack)
+	}
+	duplicate, err := client.SendEnvelope(envelope)
+	if err != nil {
+		t.Fatalf("unix duplicate: %v", err)
+	}
+	if duplicate["payload"].(map[string]any)["state"] != "duplicate" {
+		t.Fatalf("expected unix duplicate: %v", duplicate)
 	}
 }
 
