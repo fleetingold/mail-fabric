@@ -55,8 +55,8 @@ At the P1 skeleton commit (see `docs/p1-status.md` for the evidence run):
 
 ## Boundaries
 
-- No production deployment, no Windows service/systemd unit, no real mailbox or
-  `.credentials.yaml` access.
+- No production deployment, no Windows service/systemd unit; the implementation and guard
+  do not access the real mailbox, `.credentials.yaml` or key stores.
 - The boundary guard is a **pure configuration check** (W1–W7/P1/P2). Live WSL `statfs`/
   ACL/socket validation is P3; this DSH process runs as `nt authority\system`, where WSL
   is unavailable (`WSL_E_LOCAL_SYSTEM_NOT_SUPPORTED`).
