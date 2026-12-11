@@ -1,0 +1,67 @@
+name: Feature request
+description: Propose a change within the project boundary (message fabric for agents, not email/MTA/DSH plugin).
+title: "[feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This project is a message fabric for agent/session messaging. It is **not** an email
+        system or MTA, **not** a DSH plugin, and **not** a `.session-mailbox` implementation.
+        Read `README.md` and `CONTRIBUTING.md` first.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What problem does this solve for agent/session messaging?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What should change? Include protocol, transport or implementation impact.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - protocol / spec (frozen; requires a new release)
+        - conformance harness
+        - transport / delivery semantics
+        - Node implementation
+        - Go implementation
+        - Rust implementation
+        - adapter / migration
+        - docs / tooling / CI
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other approaches, and why they are worse.
+    validations:
+      required: false
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: Compatibility and boundary impact
+      description: Does this change the frozen protocol, an adapter, keys, storage or existing behavior?
+    validations:
+      required: true
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirmations
+      options:
+        - label: This is within the message-fabric scope, not an email/MTA or DSH-plugin feature.
+          required: true
+        - label: This does not require DSH-specific code in the core.
+          required: true
+        - label: This does not require reading a live mailbox, role roster or credential store.
+          required: true
+        - label: I am willing to help implement or test this.
+          required: false

@@ -3,3 +3,18 @@ out/
 packages/core/impl/go/bin/
 packages/core/impl/rust/target/
 *.log
+
+# Local secrets and generated TLS material. Tests create certificates and keys in
+# temporary directories outside the tree; nothing here should be committed.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.kdbx
+id_rsa*
+id_ed25519*
+.npmrc
+.credentials*

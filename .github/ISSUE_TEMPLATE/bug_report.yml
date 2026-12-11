@@ -1,0 +1,81 @@
+name: Bug report
+description: Report a reproducible defect in the protocol, conformance harness, implementations or tooling.
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. **Do not report security vulnerabilities here** — follow the
+        security policy in `SECURITY.md` instead.
+        Remove credentials, tokens, mailbox content and personal/local paths from logs.
+        Use synthetic fixtures only; never attach live mailbox or production data.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What happened, and what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Minimal steps or commands. Synthetic input only.
+      placeholder: |
+        1. ...
+        2. ...
+        3. Observed: ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version / commit
+      description: "`git rev-parse HEAD`, implementation and protocol version."
+      placeholder: "commit ..., protocol mf/1.0.0 (wire mf/0), impl node"
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - spec / protocol
+        - conformance harness
+        - Node implementation
+        - Go implementation
+        - Rust implementation
+        - adapter / migration
+        - CI / tooling / docs
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS and version, Node/Go/Rust version, transport/binding and endpoint class.
+      placeholder: "Windows 11, Node 24.14.0, named pipe; or Ubuntu 24.04, Go 1.22, loopback TLS"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized logs
+      description: Relevant output with secrets, mailbox content and personal paths removed.
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirmations
+      options:
+        - label: I searched existing issues and pull requests.
+          required: true
+        - label: This is not an email/MTA issue and not a security vulnerability.
+          required: true
+        - label: I removed credentials, tokens, mailbox content and personal paths from the report.
+          required: true
+        - label: I did not access a live mailbox, role roster, `.credentials.yaml` or key store.
+          required: true
