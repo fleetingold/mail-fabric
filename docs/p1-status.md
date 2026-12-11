@@ -97,10 +97,12 @@ No `--allow-unavailable` is used in the current run.
   binary size, report `bench/reports/20261211-round1.md`.
 - **L2 local verify** (`bench/l2-path.v0.json`): Ed25519 verification at 1 KB/64 KB/1 MB-lab,
   plus a 100-pipelined-control-request proxy; report `bench/reports/20261211-l2-round1.md`.
-- **NOT_IMPLEMENTED**: QUIC, Rust transport, 1000 named-pipe connections, Unix-socket bench.
-  The round 3 matrix in `bench/reports/20261211-transport-round3.md` carries transport
-  numbers; no QUIC/Rust number is invented. Go is the recommended local transport server;
-  this is not a Broker capacity result (D2/D18-A review still applies).
+- **NOT_IMPLEMENTED**: QUIC, Rust transport, 1000 named-pipe connections, 1000 Unix
+  connections. The round 3 matrix in `bench/reports/20261211-transport-round3.md` carries
+  the Windows transport numbers, and the WSL/Linux Unix follow-up (1/100; 1 KB/64 KB) is in
+  `bench/reports/20261211-transport-wsl-unix.md`; no QUIC/Rust/1000 number is invented. Go
+  is the recommended local transport server; this is not a Broker capacity result
+  (D2/D18-A review still applies).
 
 ## Not done / limits (not hidden as PASS)
 

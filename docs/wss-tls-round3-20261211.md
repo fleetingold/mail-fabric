@@ -2,7 +2,10 @@
 
 - **Status**: WSS/TLS implemented for Node and Go; L3 **162/162 pass, 0 fail** on this host;
   the round 3 transport matrix is measured. QUIC and the Rust transport are explicit
-  `NOT_IMPLEMENTED`; no numbers are assigned to them.
+  `NOT_IMPLEMENTED`; no numbers are assigned to them. A follow-up WSL/Linux Unix-socket bench
+  adds 8 measured rows at 1/100 connections and 1 KB/64 KB (1000 NOT_RUN;
+  `bench/reports/20261211-transport-wsl-unix.md`, `docs/wsl-unix-bench-20261211.md`); it does
+  not change the Windows 42-row counts or the Go recommendation.
 - **Branch/worktree**: `feat/wss-tls` in
   `C:\Users\USER\source\repos\mail-fabric-wss-tls` (independent worktree, no push).
 - **Code commit**: `84d75de` (`feat(transport): add WSS/TLS bindings and round 3 matrix`),
@@ -110,9 +113,13 @@ node conformance/l3/run-l3.mjs --json <evidence>\l3.json --junit <evidence>\l3-j
 
 | Impl | loopback / TLS | ws / wss | named pipe | Unix socket | QUIC | Measured rows |
 |---|---|---|---|---|---|---|
-| Node | measured (TLS off/on) | measured (TLS off/on) | measured (win32) | NOT_MEASURED on win32 | NOT_IMPLEMENTED | 42 |
-| Go | measured (TLS off/on) | measured (TLS off/on) | measured (win32) | NOT_MEASURED on this host | NOT_IMPLEMENTED | 42 |
+| Node | measured (TLS off/on) | measured (TLS off/on) | measured (win32) | measured on WSL/Linux (1/100, 1 KB/64 KB; 1000 NOT_RUN); NOT_MEASURED on win32 | NOT_IMPLEMENTED | 42 + 8 follow-up |
+| Go | measured (TLS off/on) | measured (TLS off/on) | measured (win32) | measured on WSL/Linux (1/100, 1 KB/64 KB; 1000 NOT_RUN); NOT_MEASURED on win32 | NOT_IMPLEMENTED | 42 + 8 follow-up |
 | Rust | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | 0 |
+
+The Unix follow-up measured 8 rows (2 impls × 2 sizes × 1/100 connections, 2 samples) with
+the Node client held constant; it is reported separately in
+`bench/reports/20261211-transport-wsl-unix.md` and is not part of the 42-row Windows counts.
 
 Rust has no transport listener/client in this repo, so its matrix row is explicit
 `NOT_IMPLEMENTED` and no Rust throughput/RSS number is inferred.
@@ -149,7 +156,10 @@ non-lab medians, not a protocol difference.
   status-only. No Rust performance/resource number exists.
 - **1000 named-pipe connections: NOT_IMPLEMENTED** (Windows caps one pipe name at 255
   instances).
-- **Unix-socket bench: NOT_MEASURED**; WSL Node↔Go interop is an interop test, not a bench.
+- **Unix-socket bench: measured on WSL/Linux** at 1/100 connections (1 KB/64 KB; 1000
+  NOT_RUN); Windows AF_UNIX is Go↔Go only and is not bench-comparable. The focused Unix
+  medians are Go 325.4 msg/s / ack p50 127.280 ms and Node 239.6 / 138.500; see
+  `bench/reports/20261211-transport-wsl-unix.md`.
 - **No mTLS / client certificate**; no peer/topic/role authorization; revocation is a static
   trust-file list; no rotation/retention; this is not a production deployment or a Broker
   capacity result.

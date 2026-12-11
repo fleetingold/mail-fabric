@@ -4,8 +4,11 @@
 checks** in both directions: Go server ← Node client and Node server ← Go client, each with
 `ack.state=accepted` on the first send, `ack.state=duplicate` on an identical resend, and
 exactly one journal record per direction. This supersedes the earlier `NOT_RUN` statement
-for Linux/WSL Unix-socket interop; the Windows `L3` result (120/120, with Windows Unix as
-Go↔Go) is unchanged.
+for Linux/WSL Unix-socket interop; the Windows `L3` result (120/120 at the L3 close-out,
+162/162 after round 3, with Windows Unix as Go↔Go) is unchanged. A follow-up bench adds the
+WSL/Linux Unix-socket rows to the transport
+matrix at 1/100 connections and 1 KB/64 KB (1000 NOT_RUN, Node client constant):
+`docs/wsl-unix-bench-20261211.md` and `bench/reports/20261211-transport-wsl-unix.md`.
 
 - **Branch/worktree**: `test/wsl-unix-interop` in
   `C:\Users\USER\source\repos\mail-fabric-wsl-interop`; parent `24afc59` (main tree untouched).
@@ -75,8 +78,10 @@ Concrete frames from the run:
   `unix-socket=IMPLEMENTED`.
 - `summary.json`: **67 pass / 0 fail / ok=true**; both directions accepted and duplicate.
 
-This is an interop test, not a benchmark: it claims no connection count, throughput or
-latency number, and the Unix-socket bench remains **NOT_MEASURED**.
+This is an interop test, not a benchmark: it claims no throughput or latency number. The
+Unix-socket bench was run separately at 1/100 connections and 1 KB/64 KB (1000 NOT_RUN,
+Node client constant); see `docs/wsl-unix-bench-20261211.md` and
+`bench/reports/20261211-transport-wsl-unix.md`.
 
 ## How to re-run
 

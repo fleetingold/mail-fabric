@@ -77,7 +77,7 @@ until SIGINT/SIGTERM.
 | Cert/SAK chain + replay | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Go) | — |
 | Ack outbox / crash recovery | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Go) | — |
 | Receipt state machine | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Go) | — |
-| Bench on this host | 1/100/1000 connections | 1/100/1000 connections | 1/100/1000 connections | 1/100/1000 connections | 1/100 connections; 1000 NOT_IMPLEMENTED (255-instance cap) | NOT_MEASURED | NOT_IMPLEMENTED |
+| Bench on this host | 1/100/1000 connections | 1/100/1000 connections | 1/100/1000 connections | 1/100/1000 connections | 1/100 connections; 1000 NOT_IMPLEMENTED (255-instance cap) | 1/100 connections at 1 KB/64 KB (WSL/Linux); 1000 NOT_RUN; Windows NOT_MEASURED | NOT_IMPLEMENTED |
 | Client authentication | envelope Ed25519 + cert/SAK chain | same + pinned server cert | same | same + pinned server cert | same | same | — |
 
 The matrix in `transport-status` carries the platform and a `skeleton` flag for the QUIC
@@ -318,8 +318,10 @@ Rust is a status-only skeleton: `transport-status` works; serve/send/spool print
   cancelled by a deadline); the bench and L3 cases do not depend on them.
 - Unix-socket file cleanup is best-effort; a stale socket is removed only when it is a
   socket, a non-socket path is refused.
-- The Unix-socket bench is still **NOT_MEASURED**; the 2026-12-11 WSL run is an interop test,
-  not a bench (`docs/wsl-unix-interop-20261211.md`).
+- The Unix-socket bench is measured on WSL/Linux at 1/100 connections (1 KB/64 KB; Node
+  client constant; 2 samples). 1000 is **NOT_RUN** and Windows AF_UNIX is Go↔Go only, so
+  the Windows rows are not bench-comparable; see
+  `bench/reports/20261211-transport-wsl-unix.md` and `docs/wsl-unix-bench-20261211.md`.
 - TLS is **server-authenticated only**: there is no client certificate/mTLS. The envelope
   Ed25519 certificate/SAK chain remains the client identity proof; TLS is channel
   protection, not authorization.

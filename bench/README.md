@@ -2,11 +2,12 @@
 
 **No full Broker benchmark exists yet.** Control-path and L2-local rounds are measured, and
 P2 has a **local-transport** series: the round 2 historical bench (loopback 1/100/1000 and
-named pipe 1/100, TLS off) and the **round 3 WSS/TLS matrix** (loopback TLS off/on, `ws`,
-`wss`, named pipe; 1/100/1000 connections; 1 KB/64 KB/1 MB-lab; server RSS/peak/CPU).
-QUIC, the Unix-socket bench, 1000 named-pipe connections and the Rust transport remain
-unimplemented or unmeasured; those rows are explicit `NOT_IMPLEMENTED`/`NOT_MEASURED`, not
-fabricated numbers.
+named pipe 1/100, TLS off), the **round 3 WSS/TLS matrix** (loopback TLS off/on, `ws`,
+`wss`, named pipe; 1/100/1000 connections; 1 KB/64 KB/1 MB-lab; server RSS/peak/CPU), and
+the **WSL/Linux Unix-socket follow-up** (1/100 connections; 1 KB/64 KB; 1000 NOT_RUN).
+QUIC, 1000 named-pipe connections, 1000 Unix connections and the Rust transport remain
+unimplemented or unmeasured; those rows are explicit `NOT_IMPLEMENTED`/`NOT_RUN`/
+`NOT_MEASURED`, not fabricated numbers.
 
 ## Round 1 (2026-12-11) — control path
 
@@ -56,9 +57,10 @@ fabricated numbers.
   1000/1 messages per connection).
 - Measures connect+hello p50/p95, ack RTT p50/p95/p99, steady-state throughput, and checks
   the journal record count per sample.
-- **NOT_IMPLEMENTED / not measured**: QUIC, WSS, TLS-on, the Unix-socket bench on this host,
-  Rust transport, and **1000 named-pipe connections** (Windows caps one pipe name at 255
-  concurrent instances). No numbers are assigned to those rows.
+- **NOT_IMPLEMENTED / not measured**: QUIC, WSS, TLS-on, the Unix-socket bench on this host
+  (superseded by the Round 6 WSL/Linux run), Rust transport, and **1000 named-pipe
+  connections** (Windows caps one pipe name at 255 concurrent instances). No numbers are
+  assigned to those rows.
 - Node client drives both the Node and Go servers (client held constant); this is not a
   Broker capacity result and selects no default implementation.
 
@@ -72,14 +74,30 @@ fabricated numbers.
 - TLS uses a test CA + leaf generated in a temp dir; the Node client pins the CA. Node and
   Go servers implement the same trust rules (TLS 1.2 floor, hostname/IP check, no mTLS).
 - Measures connect+hello p50/p95, ack RTT p50/p95/p99, throughput, server RSS/peak/private/
-  CPU and journal bytes per row; checks journal record count where the file is small enough
-  to count.
+  CPU and journal bytes per row; checks journal record count per sample (streaming count,
+  no file-size cutoff).
 - Node is the constant client; Go-client acceptance over TLS/WSS is proven in L3, not timed.
 - **Default recommendation: Go server** (non-lab medians: 572.1 vs 300.3 msg/s, ack p50
   146.0 vs 229.3 ms, RSS@1000 120.7 vs 229.1 MiB). Suggested cap: **1536 MiB** server RSS,
   **1000 soft / 2000 hard** connections, frozen 1 MiB frame, 10 s TLS handshake timeout.
 - **NOT_IMPLEMENTED / not measured**: QUIC, Rust transport, 1000 named-pipe connections,
-  Unix-socket bench, mTLS. No numbers are assigned to those rows.
+  mTLS; Unix socket is measured separately in Round 6 (1000 NOT_RUN).
+
+## Round 6 (2026-12-11) — WSL/Linux Unix socket, 1/100 × 1 KB/64 KB
+
+- Profile: `bench/transport-matrix.v0.json`; harness: `bench/transport-matrix.mjs`;
+  report: `bench/reports/20261211-transport-wsl-unix.md`; raw JSON outside the repo.
+- Binding: Unix socket under `/tmp` in WSL2 Ubuntu 24.04 (POSIX AF_UNIX), TLS off;
+  **1/100** connections; **1 KB / 64 KB** bodies; 2 process samples; Node client held
+  constant against both the Linux Node and Go servers.
+- 8 measured rows; every sample's journal count matched (`220`, `1020`, `120`, `520`);
+  **1000 connections NOT_RUN** (no number is invented).
+- Focused medians: Go 325.4 msg/s / ack p50 127.280 ms; Node 239.6 msg/s / ack p50
+  138.500 ms. This is a focused Unix subset, not a global default decision. Go-client
+  timing is NOT_RUN; cross-client acceptance is in `docs/wsl-unix-interop-20261211.md`.
+- Limits: WSL 4 vCPU/5.79 GiB, one machine, 2 samples; POSIX CPU time has 1 s resolution
+  and peak/private memory is n/a; Windows AF_UNIX is Go↔Go only and is not bench-comparable.
+  See `docs/wsl-unix-bench-20261211.md`.
 
 ## Planned full matrix (from ADR-002 §6)
 
@@ -113,17 +131,28 @@ node bench/harness.mjs --impl all --out <evidence>/bench-round1.json --report <e
 node bench/l2-harness.mjs --impl all --out <evidence>/bench-l2-round1.json --report <evidence>/bench-l2-round1.md
 node bench/transport-harness.mjs --impl all --out <evidence>/bench-transport-round2.json --report <evidence>/bench-transport-round2.md
 node bench/transport-matrix.mjs --impl all --out <evidence>/bench-transport-matrix-round3.json --report <evidence>/bench-transport-round3.md
+
+# WSL/Linux Unix socket (from the USER session; see docs/wsl-unix-bench-20261211.md for
+# the GIT_DIR/GIT_WORK_TREE note when running from a Windows-path worktree):
+MF_GO_BIN=<linux>/mf-broker node bench/transport-matrix.mjs \
+  --impl all --binding unix-socket --size 1kb,64kb \
+  --out <evidence>/bench-transport-matrix-wsl-unix.json \
+  --report bench/reports/20261211-transport-wsl-unix.md \
+  --raw-label bench-transport-matrix-wsl-unix.json
 ```
 
 `transport-harness.mjs` also accepts `--binding all|loopback-ipc|named-pipe`;
-`transport-matrix.mjs` accepts `--impl`, `--binding`, `--size`, `--connections`,
-`--samples` and `--quick` for scoped reruns. On non-Windows hosts the named-pipe binding is
-skipped (NOT_IMPLEMENTED, no numbers).
+`transport-matrix.mjs` accepts `--impl`, `--binding`, `--size` (comma-separated),
+`--connections`, `--samples`, `--raw-label` and `--quick` for scoped reruns. On non-Windows
+hosts the named-pipe binding is skipped (NOT_IMPLEMENTED, no numbers); on Windows the
+Unix-socket binding is skipped (Node/libuv cannot AF_UNIX) and is measured on WSL/Linux
+instead.
 
 ## P2 deliverables (local transport matrix done; WSS/TLS round 3)
 
 - A message-path harness with adapters for the three `mf-impl` binaries; no protocol changes
-  for measurement. (Loopback + named pipe Node/Go done; Unix Go↔Go done; QUIC/WSS pending.)
+  for measurement. (Loopback, named pipe, WSS/TLS and WSL/Linux Unix Node/Go measured;
+  1000 Unix NOT_RUN; QUIC pending.)
 - Raw JSONL/CSV + environment fingerprint + run manifest, stored outside the repository.
 - Markdown report with quantiles/variance and per-environment recommendations.
 - Resource-limit proposal (RSS/queue/connections/CPU) after data review.

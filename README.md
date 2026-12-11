@@ -19,7 +19,9 @@ Node and Go with one pinned-CA/hostname verification model (TLS 1.2 floor, no mT
 extends L3 to **162/162** (TLS/WSS interop both directions, wrong CA, hostname mismatch,
 expired certificate, missing CA, pipe+TLS refusal, 1 MiB frame over WSS). A follow-up
 WSL/Linux run on 2026-12-11 proves **Node↔Go Unix-socket interop in both directions** on
-WSL Ubuntu 24.04 (67/67 checks; `docs/wsl-unix-interop-20261211.md`). QUIC and the Rust
+WSL Ubuntu 24.04 (67/67 checks; `docs/wsl-unix-interop-20261211.md`), and the transport
+matrix now includes **WSL/Linux Unix-socket bench rows** at 1/100 connections and 1 KB/64 KB
+bodies (1000 NOT_RUN; `bench/reports/20261211-transport-wsl-unix.md`). QUIC and the Rust
 transport remain explicit **NOT_IMPLEMENTED**; peer/topic/role policy, online revocation and
 the local realm/Windows client remain later slices. The transport profile is
 `docs/transport-v0.md`; the round 3 record is `docs/wss-tls-round3-20261211.md` and the
@@ -40,12 +42,13 @@ transport server; Rust has no transport row).
 | `impl/node/` | Node reference: control/boundary/L2 plus the transport server/client (TCP, TLS, ws/wss, named pipe, POSIX Unix), cert/SAK chain, outbox/receipt state machines and crash recovery. |
 | `impl/go/` | Go skeleton: builds with Go 1.27.5, passes L1/L2 and implements loopback, raw TLS, ws/wss, named pipe and Unix socket with the same cert/SAK/outbox/receipt slice. |
 | `impl/rust/` | Rust skeleton: builds with Rust 1.99.1, passes L1/L2; transport is status-only (all bindings NOT_IMPLEMENTED). |
-| `bench/` | Control/L2 benches plus the round 3 transport matrix (TLS off/on, loopback/pipe/ws/wss, 1/100/1000 connections, 1 KB/64 KB/1 MB-lab, server RSS/CPU). |
+| `bench/` | Control/L2 benches plus the round 3 transport matrix (TLS off/on, loopback/pipe/ws/wss, 1/100/1000 connections, 1 KB/64 KB/1 MB-lab, server RSS/CPU) and the WSL/Linux Unix-socket follow-up (1/100 connections, 1 KB/64 KB; 1000 NOT_RUN). |
 | `migrate/` | Synthetic v1→v2 importer skeleton (unsigned staging; no mailbox access). |
 | `docs/transport-v0.md` | P2 transport binding profile + state matrix + cert/SAK/replay/outbox/receipt/crash + TLS/WebSocket semantics (not a frozen-spec change). |
 | `docs/l3-close-20261211.md` | L3 close-out results (historical 120/120); round 3 extends the suite to 162/162. |
 | `docs/wss-tls-round3-20261211.md` | Round 3 WSS/TLS implementation, trust semantics, 162-case evidence and matrix pointer. |
 | `docs/wsl-unix-interop-20261211.md` | Follow-up WSL/Linux Node↔Go AF_UNIX interop: 67/67 checks, both directions, accepted + duplicate, evidence and limits. |
+| `docs/wsl-unix-bench-20261211.md` | WSL/Linux Unix-socket bench: 1/100 connections, 1 KB/64 KB, 2 samples, journal counts, 1000 NOT_RUN and evidence. |
 | `docs/` | Freeze record, P1/P2 status, realm boundary, worktree plan, P0 baseline. |
 
 ## Quick start
@@ -102,6 +105,10 @@ external evidence):
 - WSL/Linux Unix-socket interop (follow-up): **67/67 checks** on WSL Ubuntu 24.04 —
   Node↔Go both directions, accepted + duplicate, one journal record per direction;
   `docs/wsl-unix-interop-20261211.md`.
+- WSL/Linux Unix-socket bench (follow-up): **8 measured rows** at 1/100 connections ×
+  1 KB/64 KB, Node/Go servers, 2 samples; journal counts verified (`220/1020/120/520` per
+  sample); **1000 NOT_RUN**; `bench/reports/20261211-transport-wsl-unix.md` and
+  `docs/wsl-unix-bench-20261211.md`.
 - Transport matrix round 3 (WSS/TLS): loopback IPC (TLS off/on), `ws`/`wss`, and the Windows
   named pipe; 1/100/1000 connections; 1 KB/64 KB and a 1 MB-lab body; server RSS/peak/CPU/
   journal sampled. Node and Go measured; Rust/QUIC are explicit `NOT_IMPLEMENTED`. **Go is

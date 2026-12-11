@@ -4,7 +4,7 @@
 - **Release**: `mf/1.0.0` (wire `mf/0`), profile `bench/transport-matrix.v0.json`
 - **Commit**: `84d75de3629a76419417f3aa2b7b6559e3ae6cad` (`feat(transport): add WSS/TLS bindings and round 3 matrix`)
 - **Freeze tag**: `mf/1.0.0` @ `43a76af9d0d52196a5a52e8918adf8ce0d83932e`
-- **Matrix**: loopback IPC (TLS off/on), WebSocket (ws/wss), Windows named pipe; 1/100/1000 connections; 1 KB / 64 KB / 1 MB-lab bodies; 2 process samples (1 MB × 1000 connections: 1 lab sample).
+- **Matrix**: loopback IPC (TLS off/on), WebSocket (ws/wss), Windows named pipe; 1/100/1000 connections; 1 KB / 64 KB / 1 MB-lab bodies; 2 process samples (1 MB × 1000 connections: 1 lab sample). Follow-up: WSL/Linux Unix socket at 1/100 connections and 1 KB/64 KB, 2 samples, 1000 NOT_RUN.
 - **Environment**: win32 10.0.19044 x64; Intel(R) Core(TM) Ultra 7 255H; 16 logical CPUs; 31.5 GiB RAM; Node v24.14.0.
 
 ## Measured
@@ -98,12 +98,36 @@
 
 Per-sample raw values and server baseline/after RSS/CPU are in the JSON; table values are medians across process samples. The 1 MB-lab rows are lab-only (a single sample at 1000 connections) and are excluded from the default recommendation and the RSS cap.
 
+## WSL/Linux Unix socket follow-up (2026-12-11)
+
+Focused matrix run on WSL2 Ubuntu 24.04 (Node v24.21.0; Go 1.27.5 linux/amd64), Node client
+held constant, 2 process samples. 8/8 rows measured; every sample's journal count matched
+(`220/1020/120/520`). **1000 connections are NOT_RUN.** Harness commit `1961439`; full
+generated report `bench/reports/20261211-transport-wsl-unix.md`; summary and evidence in
+`docs/wsl-unix-bench-20261211.md`.
+
+| Impl | Binding | TLS | Size | Conns | Msgs/conn | Connect p50 (ms) | Ack p50 (ms) | Ack p95 (ms) | Ack p99 (ms) | Throughput (msg/s) | Server RSS (MiB) | Journal (MiB) |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| go | unix-socket | off | 1kb | 1 | 200 | 2.625 | 2.703 | 6.228 | 10.998 | 287.3 | 12.0 | 0.6 |
+| go | unix-socket | off | 1kb | 100 | 10 | 9.213 | 249.786 | 371.235 | 392.356 | 368.6 | 16.2 | 2.6 |
+| go | unix-socket | off | 64kb | 1 | 100 | 1.236 | 4.774 | 9.317 | 13.588 | 165.8 | 24.3 | 6.5 |
+| go | unix-socket | off | 64kb | 100 | 5 | 6.925 | 254.700 | 324.459 | 342.742 | 363.4 | 79.3 | 32.1 |
+| node | unix-socket | off | 1kb | 1 | 200 | 2.296 | 2.901 | 6.120 | 15.404 | 268.6 | 70.1 | 0.6 |
+| node | unix-socket | off | 1kb | 100 | 10 | 20.735 | 272.771 | 415.312 | 442.498 | 334.4 | 87.9 | 2.6 |
+| node | unix-socket | off | 64kb | 1 | 100 | 1.632 | 4.229 | 6.518 | 10.808 | 185.5 | 104.4 | 6.5 |
+| node | unix-socket | off | 64kb | 100 | 5 | 19.006 | 448.636 | 635.198 | 772.312 | 210.6 | 265.2 | 32.1 |
+
+Focused medians across the four non-lab rows: **Go 325.4 msg/s / ack p50 127.280 ms**;
+**Node 239.6 msg/s / ack p50 138.500 ms**. This is a focused Unix-socket subset, not a
+global default; the Node client is held constant and Go-client timing is NOT_RUN. POSIX CPU
+time has 1 s resolution and peak/private memory is n/a; see the generated report for limits.
+
 ## Three-implementation coverage
 
 | Impl | loopback / TLS | ws / wss | named pipe | Unix socket | QUIC | Measured rows | Resource row |
 |---|---|---|---|---|---|---|---|
-| Node | measured (TLS off/on) | measured (TLS off/on) | measured (win32) | NOT_MEASURED on win32 (WSL interop only) | NOT_IMPLEMENTED | 42 | present |
-| Go | measured (TLS off/on) | measured (TLS off/on) | measured (win32) | NOT_MEASURED on this host (Go↔Go L3 only) | NOT_IMPLEMENTED | 42 | present |
+| Node | measured (TLS off/on) | measured (TLS off/on) | measured (win32) | measured on WSL/Linux (1/100, 1 KB/64 KB; 1000 NOT_RUN); NOT_MEASURED on win32 | NOT_IMPLEMENTED | 42 + 8 follow-up | present |
+| Go | measured (TLS off/on) | measured (TLS off/on) | measured (win32) | measured on WSL/Linux (1/100, 1 KB/64 KB; 1000 NOT_RUN); NOT_MEASURED on win32 | NOT_IMPLEMENTED | 42 + 8 follow-up | present |
 | Rust | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | 0 | NOT_IMPLEMENTED |
 
 Rust is a status-only skeleton in this repo: it has no transport listener/client, so no
@@ -117,7 +141,7 @@ admission and journal path; the measured difference is implementation/resource b
 | rust | all | all | NOT_IMPLEMENTED | Rust transport is a status-only skeleton (WSS/TLS are Node/Go only) |
 | node/go | quic | all | NOT_IMPLEMENTED | No QUIC stack is wired; quic:// fails closed |
 | node/go | named-pipe | 1000 | NOT_IMPLEMENTED | Windows caps one pipe name at 255 concurrent instances |
-| node/go | unix-socket | all | NOT_MEASURED | No POSIX host/WSL for Node↔Go AF_UNIX; Go↔Go only in L3 |
+| node/go | unix-socket | 1000 | NOT_RUN | Focused WSL/Linux run measured 1/100 connections only; Windows AF_UNIX is Go↔Go and not bench-comparable |
 
 ## Default implementation recommendation
 
