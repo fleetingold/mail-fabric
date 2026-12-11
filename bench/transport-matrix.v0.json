@@ -1,7 +1,7 @@
 {
   "profile": "transport-matrix-round3",
   "protocol_release": "mf/1.0.0",
-  "implements": ["node", "go"],
+  "implements": ["node", "go", "rust"],
   "bindings": {
     "loopback-ipc": {
       "transport": "loopback-ipc",
@@ -65,16 +65,17 @@
   },
   "process_samples": 2,
   "warmup_messages": 20,
-  "scope": "Same-host local transport with the mf/0 frame, hello handshake, Ed25519 envelope admission, ack and one-fsync dedup+spool journal. The Node client drives both servers so the server transport is compared; WSS/TLS use a test CA generated outside the repo and verified by both implementations. The Windows named pipe runs on win32; the Unix socket rows run on WSL/Linux. 1 MB rows use the largest envelope body that fits the frozen 1 MiB frame (lab, one process sample at 1000 connections).",
+  "scope": "Same-host local transport with the mf/0 frame, hello handshake, Ed25519 envelope admission, ack and one-fsync dedup+spool journal. The Node client drives the Node, Go and Rust servers so the server transport is compared; WSS/TLS use a test CA generated outside the repo and verified by all three implementations. Rust TLS uses rustls with the pure-Rust RustCrypto provider. The Windows named pipe runs on win32; the Unix socket rows run on WSL/Linux. 1 MB rows use the largest envelope body that fits the frozen 1 MiB frame (lab, one process sample at 1000 connections).",
   "not_implemented": [
     "QUIC: NOT_IMPLEMENTED (status only; no QUIC stack)",
-    "Rust transport: NOT_IMPLEMENTED (status-only skeleton; WSS/TLS are Node/Go only)",
+    "Rust named pipe / Unix socket: NOT_IMPLEMENTED in the Rust transport",
+    "Rust sender outbox / receipt state machine: NOT_IMPLEMENTED in the Rust transport",
     "1000 named-pipe connections: NOT_IMPLEMENTED (255-instance Windows cap)",
     "Unix-socket bench: WSL/Linux measured 1/100 connections at 1 KB/64 KB; 1000 NOT_RUN; Windows NOT_MEASURED (Node/libuv cannot drive AF_UNIX)",
     "TLS client certificate / mTLS: NOT_IMPLEMENTED (server certificate only)",
     "peer/topic/principal/role policy: not in this slice"
   ],
-  "not_measured_reason": "Only measured bindings, sizes and connection counts carry numbers. Rust/QUIC have no transport; 1000 named-pipe connections hit the Windows 255-instance cap; the Unix-socket rows were measured on WSL/Linux at 1/100 connections, and 1000 was not run.",
+  "not_measured_reason": "Only measured bindings, sizes and connection counts carry numbers. Rust named pipe/unix/QUIC have no transport; 1000 named-pipe connections hit the Windows 255-instance cap; the Unix-socket rows were measured on WSL/Linux at 1/100 connections, and 1000 was not run.",
   "caveats": [
     "Single host (Windows or WSL/Linux, same machine), test-only Ed25519/ECDSA material, no production traffic.",
     "Ack RTT is client-observed send -> ack; it includes one fsynced journal append on the server.",

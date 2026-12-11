@@ -1,0 +1,390 @@
+// Frozen mf/0 frame codec, error/ack frames and endpoint grammar for the Rust
+// transport. The frame shape and limits are unchanged from protocol-v0.md §4.1.
+
+use std::io::{Read, Write};
+
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use super::json::now_ms;
+use super::{Error, Result};
+
+pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
+
+pub fn write_frame(writer: &mut dyn Write, value: &Value) -> Result<()> {
+    let body = serde_json::to_vec(value)
+        .map_err(|err| Error::new("E_INTERNAL", format!("cannot encode frame: {err}")))?;
+    if body.is_empty() {
+        return Err(Error::proto("frame payload is empty"));
+    }
+    if body.len() > MAX_FRAME_BYTES {
+        return Err(Error::new(
+            "E_TOO_LARGE",
+            format!(
+                "frame payload is {} bytes, limit {MAX_FRAME_BYTES}",
+                body.len()
+            ),
+        ));
+    }
+    let header = (body.len() as u32).to_be_bytes();
+    writer
+        .write_all(&header)
+        .and_then(|()| writer.write_all(&body))
+        .map_err(|err| Error::new("E_IO", format!("frame write failed: {err}")))
+}
+
+pub fn read_frame(reader: &mut dyn Read) -> Result<Vec<u8>> {
+    let mut header = [0u8; 4];
+    reader
+        .read_exact(&mut header)
+        .map_err(|err| Error::new("E_IO", format!("frame read failed: {err}")))?;
+    let length = u32::from_be_bytes(header) as usize;
+    if length == 0 {
+        return Err(Error::proto("frame length 0 is invalid"));
+    }
+    if length > MAX_FRAME_BYTES {
+        return Err(Error::new(
+            "E_TOO_LARGE",
+            format!("frame length {length} exceeds {MAX_FRAME_BYTES}"),
+        ));
+    }
+    let mut body = vec![0u8; length];
+    reader
+        .read_exact(&mut body)
+        .map_err(|err| Error::new("E_IO", format!("frame read failed: {err}")))?;
+    super::json::strict_validate(&body)?;
+    let value: Value = serde_json::from_slice(&body)
+        .map_err(|err| Error::proto(format!("frame body is not valid JSON: {err}")))?;
+    if !value.is_object() {
+        return Err(Error::proto("frame body must be one JSON object"));
+    }
+    Ok(body)
+}
+
+pub fn frame_type(body: &[u8]) -> String {
+    serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("type")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_default()
+}
+
+pub fn frame_envelope(body: &[u8]) -> Result<(Box<serde_json::value::RawValue>, i64)> {
+    let value: Value = serde_json::from_slice(body)
+        .map_err(|_| Error::proto("frame must be a JSON object"))?;
+    let frame_type = value.get("type").and_then(Value::as_str).unwrap_or("");
+    if frame_type != "envelope" {
+        return Err(Error::new(
+            "E_UNSUPPORTED",
+            format!("unsupported frame type: {frame_type}"),
+        ));
+    }
+    let stream_id = value.get("stream_id").and_then(Value::as_i64).unwrap_or(0);
+    // Re-serialize only the envelope member; serde_json preserves object
+    // ordering but the envelope signature was already verified over JCS, not
+    // over these bytes. Keeping a RawValue preserves the caller's bytes.
+    let Some(envelope) = value.get("envelope") else {
+        return Err(Error::proto("envelope frame is missing envelope"));
+    };
+    let encoded = serde_json::to_string(envelope)
+        .map_err(|err| Error::proto(format!("cannot encode envelope: {err}")))?;
+    let raw = serde_json::value::RawValue::from_string(encoded)
+        .map_err(|err| Error::proto(format!("cannot retain envelope bytes: {err}")))?;
+    Ok((raw, stream_id))
+}
+
+// ---------------------------------------------------------------------------
+// Error and ack frames
+// ---------------------------------------------------------------------------
+
+pub fn error_meta(code: &str) -> Option<(i64, bool)> {
+    Some(match code {
+        "E_PROTO" => (1000, false),
+        "E_VERSION" => (1001, false),
+        "E_UNSUPPORTED" => (1002, false),
+        "E_TOO_LARGE" => (1003, false),
+        "E_REALM_UNKNOWN" => (2001, false),
+        "E_SIGNATURE" => (2004, false),
+        "E_KEY_EXPIRED" => (2005, false),
+        "E_KEY_REVOKED" => (2006, false),
+        "E_REPLAY" => (2007, false),
+        "E_CLOCK" => (2008, false),
+        "E_POLICY" => (3000, false),
+        "E_TTL_EXPIRED" => (3003, false),
+        "E_DELIVERY_FAILED" => (4002, false),
+        "E_INTERNAL" => (5000, true),
+        "E_UNAVAILABLE" => (5001, true),
+        "E_SHUTDOWN" => (5002, true),
+        _ => return None,
+    })
+}
+
+pub fn new_connection_id() -> String {
+    let mut nonce = [0u8; 8];
+    let _ = getrandom::getrandom(&mut nonce);
+    let sum = Sha256::digest(nonce);
+    let mut hex = String::from("sha256:");
+    for byte in sum {
+        hex.push_str(&format!("{byte:02x}"));
+    }
+    hex
+}
+
+pub fn ack_frame(
+    envelope_id: &str,
+    state: &str,
+    code: Option<&str>,
+    realm: &str,
+    broker: &str,
+    stream_id: i64,
+) -> Value {
+    let ms = now_ms();
+    let at = super::json::format_timestamp(ms);
+    json!({
+        "type": "ack",
+        "v": 0,
+        "id": format!("ack-{}", super::json::new_uuidv7(ms)),
+        "ts": at,
+        "stream_id": stream_id,
+        "payload": {
+            "ack_for": envelope_id,
+            "state": state,
+            "code": code,
+            "detail": null,
+            "at": at,
+            "by": { "realm": realm, "broker": broker },
+        },
+    })
+}
+
+pub fn error_frame(code: &str, message: &str, connection_id: &str) -> Value {
+    let (num, retryable) = error_meta(code).unwrap_or_else(|| error_meta("E_INTERNAL").unwrap());
+    json!({
+        "type": "error",
+        "v": 0,
+        "ts": super::json::format_timestamp(now_ms()),
+        "payload": {
+            "code": code,
+            "num": num,
+            "message": message,
+            "retryable": retryable,
+            "retry_after_ms": null,
+            "detail": null,
+            "connection_id": connection_id,
+        },
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Endpoint grammar
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Endpoint {
+    pub binding: &'static str,
+    pub kind: &'static str,
+    pub host: String,
+    pub port: u16,
+    pub path: String,
+    pub secure: bool,
+    pub ws: bool,
+}
+
+impl Endpoint {
+    pub fn canonical(&self) -> String {
+        match self.kind {
+            "tcp" | "tls" => format!("{}://{}:{}", self.kind, self.host, self.port),
+            "ws" | "wss" => format!("{}://{}:{}{}", self.kind, self.host, self.port, self.path),
+            _ => String::new(),
+        }
+    }
+}
+
+fn not_implemented(binding: &str, note: &str) -> Error {
+    Error::new(
+        "E_UNSUPPORTED",
+        format!("{binding} NOT_IMPLEMENTED: {note}"),
+    )
+}
+
+pub fn parse_endpoint(endpoint: &str) -> Result<Endpoint> {
+    if endpoint.is_empty() {
+        return Err(Error::proto("transport endpoint is required"));
+    }
+    let (scheme, rest) = endpoint
+        .split_once("://")
+        .ok_or_else(|| Error::proto(format!("unsupported endpoint {endpoint}")))?;
+    match scheme {
+        "tcp" | "tls" => parse_tcp(rest, scheme),
+        "ws" | "wss" => parse_ws(rest, scheme),
+        "pipe" => Err(not_implemented(
+            "named-pipe",
+            "the Rust transport slice has no Windows named-pipe binding",
+        )),
+        "unix" => Err(not_implemented(
+            "unix-socket",
+            "the Rust transport slice has no Unix-socket binding",
+        )),
+        "quic" => Err(not_implemented(
+            "quic",
+            "no QUIC stack is wired in the Rust transport",
+        )),
+        other => Err(Error::new(
+            "E_UNSUPPORTED",
+            format!(
+                "unsupported endpoint scheme {other}://; expected tcp://, tls://, ws:// or wss://"
+            ),
+        )),
+    }
+}
+
+fn parse_host_port(rest: &str, path_allowed: bool) -> Result<(String, u16, String)> {
+    let (authority, path) = match rest.find('/') {
+        Some(index) => (&rest[..index], rest[index..].to_string()),
+        None => (rest, String::new()),
+    };
+    if authority.is_empty() {
+        return Err(Error::proto("TCP endpoint must carry 127.0.0.1:<port>"));
+    }
+    let (host, port_text) = authority
+        .rsplit_once(':')
+        .ok_or_else(|| Error::proto("TCP endpoint must carry a port"))?;
+    if host != "127.0.0.1" {
+        return Err(Error::proto(
+            "TCP binding must be 127.0.0.1 (refusing wildcard/public bind)",
+        ));
+    }
+    let port: u16 = port_text
+        .parse()
+        .map_err(|_| Error::proto("invalid TCP port"))?;
+    if !path_allowed && !path.is_empty() && path != "/" {
+        return Err(Error::proto("invalid tcp/tls endpoint path"));
+    }
+    Ok((host.to_string(), port, path))
+}
+
+fn parse_tcp(rest: &str, scheme: &str) -> Result<Endpoint> {
+    let (host, port, _) = parse_host_port(rest, false)?;
+    Ok(Endpoint {
+        binding: if scheme == "tls" {
+            "loopback-tls"
+        } else {
+            "loopback-ipc"
+        },
+        kind: if scheme == "tls" { "tls" } else { "tcp" },
+        host,
+        port,
+        path: String::new(),
+        secure: scheme == "tls",
+        ws: false,
+    })
+}
+
+fn parse_ws(rest: &str, scheme: &str) -> Result<Endpoint> {
+    let (host, port, path) = parse_host_port(rest, true)?;
+    let path = if path.is_empty() {
+        "/mf".to_string()
+    } else {
+        path
+    };
+    if path != "/mf" {
+        return Err(Error::proto(format!(
+            "{scheme} endpoint path must be /mf, got {path}"
+        )));
+    }
+    Ok(Endpoint {
+        binding: if scheme == "wss" { "wss" } else { "ws" },
+        kind: if scheme == "wss" { "wss" } else { "ws" },
+        host,
+        port,
+        path,
+        secure: scheme == "wss",
+        ws: true,
+    })
+}
+
+pub fn upgrade_tls_endpoint(endpoint: &str) -> Result<String> {
+    if endpoint.starts_with("tls://") || endpoint.starts_with("wss://") {
+        return Ok(endpoint.to_string());
+    }
+    if let Some(rest) = endpoint.strip_prefix("tcp://") {
+        return Ok(format!("tls://{rest}"));
+    }
+    if let Some(rest) = endpoint.strip_prefix("ws://") {
+        return Ok(format!("wss://{rest}"));
+    }
+    let scheme = endpoint
+        .split_once("://")
+        .map(|(scheme, _)| scheme)
+        .unwrap_or(endpoint);
+    Err(Error::new(
+        "E_UNSUPPORTED",
+        format!("TLS is not defined over {scheme}://; use tls:// or wss://"),
+    ))
+}
+
+pub fn canonical_endpoint_with_port(endpoint: &Endpoint, port: u16) -> String {
+    match endpoint.kind {
+        "tcp" | "tls" => format!("{}://{}:{}", endpoint.kind, endpoint.host, port),
+        "ws" | "wss" => format!("{}://{}:{}{}", endpoint.kind, endpoint.host, port, endpoint.path),
+        _ => endpoint.canonical(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn endpoint_grammar() {
+        assert_eq!(
+            parse_endpoint("tcp://127.0.0.1:0").unwrap().binding,
+            "loopback-ipc"
+        );
+        assert_eq!(
+            parse_endpoint("tls://127.0.0.1:1234").unwrap().binding,
+            "loopback-tls"
+        );
+        assert_eq!(
+            parse_endpoint("ws://127.0.0.1:1").unwrap().path,
+            "/mf"
+        );
+        assert!(parse_endpoint("tcp://0.0.0.0:1").is_err());
+        assert!(parse_endpoint("ws://127.0.0.1:1/x").is_err());
+        assert!(parse_endpoint("quic://x").unwrap_err().message.contains("NOT_IMPLEMENTED"));
+        assert_eq!(
+            upgrade_tls_endpoint("tcp://127.0.0.1:1").unwrap(),
+            "tls://127.0.0.1:1"
+        );
+        assert!(upgrade_tls_endpoint("pipe://x").is_err());
+    }
+
+    #[test]
+    fn frame_round_trip_and_limits() {
+        let mut buffer = Vec::new();
+        write_frame(&mut buffer, &json!({"type": "hello", "v": 0})).expect("write");
+        let mut reader = std::io::Cursor::new(buffer);
+        let body = read_frame(&mut reader).expect("read");
+        assert_eq!(frame_type(&body), "hello");
+
+        let mut zero = std::io::Cursor::new(vec![0u8; 4]);
+        assert_eq!(read_frame(&mut zero).unwrap_err().code, "E_PROTO");
+
+        let mut oversized = std::io::Cursor::new(((MAX_FRAME_BYTES + 1) as u32).to_be_bytes().to_vec());
+        assert_eq!(read_frame(&mut oversized).unwrap_err().code, "E_TOO_LARGE");
+    }
+
+    #[test]
+    fn ack_and_error_shapes() {
+        let ack = ack_frame("id", "accepted", None, "local", "mf-rust", 0);
+        assert_eq!(ack["payload"]["state"], "accepted");
+        assert_eq!(ack["payload"]["by"]["broker"], "mf-rust");
+        let error = error_frame("E_PROTO", "bad", "cid");
+        assert_eq!(error["payload"]["num"], 1000);
+        assert_eq!(error["payload"]["retryable"], false);
+    }
+}

@@ -4,11 +4,14 @@
 > WebSocket (ws/wss), Windows named pipe and Go Unix socket (AF_UNIX) are implemented over
 > the frozen `mf/0` path; L3 is **162/162** and the round 3 matrix covers TLS off/on,
 > loopback/ws/wss/pipe at 1/100/1000 connections and 1 KB/64 KB/1 MB-lab. See
-> `docs/wss-tls-round3-20261211.md` and `bench/reports/20261211-transport-round3.md`. QUIC
-> and the Rust transport remain explicit NOT_IMPLEMENTED; Node↔Go Unix interop on Linux/WSL
+> `docs/wss-tls-round3-20261211.md` and `bench/reports/20261211-transport-round3.md`. A
+> round 4 Rust slice (2026-12-11, `feat/rust-transport`) adds loopback IPC, raw TLS,
+> ws/wss, strict JSON/JCS, replay journal and crash hooks with Node↔Rust/Go↔Rust interop
+> (`docs/rust-transport-20261211.md`). QUIC and the Rust named pipe/Unix socket/sender
+> outbox/receipts remain explicit NOT_IMPLEMENTED; Node↔Go Unix interop on Linux/WSL
 > was run on 2026-12-11 (67/67, `docs/wsl-unix-interop-20261211.md`); 1000 named-pipe
 > connections are NOT_IMPLEMENTED (255-instance Windows cap). The P1/P2 statements below
-> predate that slice and are retained as the historical record.
+> predate those slices and are retained as the historical record.
 
 - **Status**: **Protocol v0 frozen as `mf/1.0.0`** (wire `mf/0`, `v=0`). The implementation
   remains a **P1/P2 skeleton**: a scoped L2 slice is green, but transport/local IPC, L3,
@@ -97,11 +100,12 @@ No `--allow-unavailable` is used in the current run.
   binary size, report `bench/reports/20261211-round1.md`.
 - **L2 local verify** (`bench/l2-path.v0.json`): Ed25519 verification at 1 KB/64 KB/1 MB-lab,
   plus a 100-pipelined-control-request proxy; report `bench/reports/20261211-l2-round1.md`.
-- **NOT_IMPLEMENTED**: QUIC, Rust transport, 1000 named-pipe connections, 1000 Unix
-  connections. The round 3 matrix in `bench/reports/20261211-transport-round3.md` carries
-  the Windows transport numbers, and the WSL/Linux Unix follow-up (1/100; 1 KB/64 KB) is in
-  `bench/reports/20261211-transport-wsl-unix.md`; no QUIC/Rust/1000 number is invented. Go
-  is the recommended local transport server; this is not a Broker capacity result
+- **NOT_IMPLEMENTED**: QUIC, Rust named pipe/Unix socket, Rust sender outbox/receipts, 1000
+  named-pipe connections, 1000 Unix connections. The round 3 matrix and the WSL/Linux Unix
+  follow-up (1/100; 1 KB/64 KB) carry the Node/Go transport numbers, and the Rust round 7
+  matrix (`bench/reports/20261211-rust-transport.md`) carries the Rust rows; no QUIC or
+  unimplemented-binding number is invented. Go remains the recommended local transport
+  server from the round 3 medians. This is not a Broker capacity result
   (D2/D18-A review still applies).
 
 ## Not done / limits (not hidden as PASS)
@@ -110,7 +114,7 @@ No `--allow-unavailable` is used in the current run.
 |---|---|---|
 | Full P1 exit | **not done** | requires transport/L3, local realm, full bench report, Windows client |
 | L2 Ed25519/dedup/spool | **scoped slice green** | 33/33; no cert/SAK chain, no ack/receipt |
-| Local IPC/transport (loopback, TLS, ws/wss, pipe, unix socket) | **scoped slice green** | L3 162/162; Node↔Go Unix on WSL/Linux PASS (67/67, 2026-12-11, `docs/wsl-unix-interop-20261211.md`); QUIC/Rust transport NOT_IMPLEMENTED; production binding/ACL not decided |
+| Local IPC/transport (loopback, TLS, ws/wss, pipe, unix socket) | **scoped slice green** | L3 162/162; Rust loopback/TLS/ws/wss interop `impl/rust/tests/interop.mjs`; Node↔Go Unix on WSL/Linux PASS (67/67, 2026-12-11, `docs/wsl-unix-interop-20261211.md`); QUIC and Rust pipe/unix/outbox NOT_IMPLEMENTED; production binding/ACL not decided |
 | L2 ack/receipt state machine, crash recovery | **pending** | Larger L2 backlog beyond verify/dedup/spool |
 | Independent D3-A harness | **pending (P2)** | current Node harness is a bootstrap; D3-A requires Go/Python |
 | WSL live isolation | **blocked** | DSH runs as SYSTEM; WSL transport was reached via a USER task, but live statfs/ACL boundary validation is P3 |
@@ -124,7 +128,8 @@ No `--allow-unavailable` is used in the current run.
   ack/receipt, crash recovery) in `..\mail-fabric-node` (`impl/node`). The scoped
   Ed25519/dedup/spool slice is already green in all three.
 - **Go/Rust**: keep L1 and the scoped L2 slice green in `..\mail-fabric-go` /
-  `..\mail-fabric-rust`; add transport/behavior after the Node reference design, not before.
+  `..\mail-fabric-rust`; Rust transport parity (and Go behavior) follow the Node reference
+  design. The Rust round 4 slice is `docs/rust-transport-20261211.md`.
 - All worktrees pin `mf/1.0.0`, run `npm run verify:freeze`, and do not edit
   `spec/`/`conformance/`. See `docs/worktrees.md`.
 

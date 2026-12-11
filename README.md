@@ -21,12 +21,17 @@ expired certificate, missing CA, pipe+TLS refusal, 1 MiB frame over WSS). A foll
 WSL/Linux run on 2026-12-11 proves **Node↔Go Unix-socket interop in both directions** on
 WSL Ubuntu 24.04 (67/67 checks; `docs/wsl-unix-interop-20261211.md`), and the transport
 matrix now includes **WSL/Linux Unix-socket bench rows** at 1/100 connections and 1 KB/64 KB
-bodies (1000 NOT_RUN; `bench/reports/20261211-transport-wsl-unix.md`). QUIC and the Rust
-transport remain explicit **NOT_IMPLEMENTED**; peer/topic/role policy, online revocation and
-the local realm/Windows client remain later slices. The transport profile is
-`docs/transport-v0.md`; the round 3 record is `docs/wss-tls-round3-20261211.md` and the
-matrix is `bench/reports/20261211-transport-round3.md` (Go is the recommended local
-transport server; Rust has no transport row).
+bodies (1000 NOT_RUN; `bench/reports/20261211-transport-wsl-unix.md`). The round 4 slice
+implements **loopback IPC, raw TLS and WebSocket ws/wss in Rust** with the same frozen
+frame/hello/envelope/trust/replay/journal path, and records Node↔Rust and Go↔Rust interop
+plus a 1/100/1000 × 1 KB/64 KB Rust matrix. QUIC, the Rust named pipe/Unix socket and the
+Rust sender outbox/receipt state machine remain explicit **NOT_IMPLEMENTED**; peer/topic/role
+policy, online revocation and the local realm/Windows client remain later slices. The
+transport profile is `docs/transport-v0.md`; the round 3 record is
+`docs/wss-tls-round3-20261211.md`, the Rust record is `docs/rust-transport-20261211.md`, and
+the matrices are `bench/reports/20261211-transport-round3.md` (Node/Go),
+`bench/reports/20261211-transport-wsl-unix.md` (WSL Unix socket) and
+`bench/reports/20261211-rust-transport.md` (Rust).
 
 ## What is here
 
@@ -41,12 +46,13 @@ transport server; Rust has no transport row).
 | `conformance/l3/` | P2 transport interop + security/state-machine matrix: 162 cases (loopback, TLS, ws/wss, named pipe, Go Unix socket, cert/SAK/replay, ack/receipt, crash recovery, fail-closed QUIC). |
 | `impl/node/` | Node reference: control/boundary/L2 plus the transport server/client (TCP, TLS, ws/wss, named pipe, POSIX Unix), cert/SAK chain, outbox/receipt state machines and crash recovery. |
 | `impl/go/` | Go skeleton: builds with Go 1.27.5, passes L1/L2 and implements loopback, raw TLS, ws/wss, named pipe and Unix socket with the same cert/SAK/outbox/receipt slice. |
-| `impl/rust/` | Rust skeleton: builds with Rust 1.99.1, passes L1/L2; transport is status-only (all bindings NOT_IMPLEMENTED). |
-| `bench/` | Control/L2 benches plus the round 3 transport matrix (TLS off/on, loopback/pipe/ws/wss, 1/100/1000 connections, 1 KB/64 KB/1 MB-lab, server RSS/CPU) and the WSL/Linux Unix-socket follow-up (1/100 connections, 1 KB/64 KB; 1000 NOT_RUN). |
+| `impl/rust/` | Rust: builds with Rust 1.99.1, passes L1/L2; loopback IPC, raw TLS (rustls + RustCrypto provider), ws/wss, strict JSON/JCS, durable replay journal and crash hooks. QUIC/named pipe/Unix socket and sender outbox/receipts NOT_IMPLEMENTED. |
+| `bench/` | Control/L2 benches plus the round 3 transport matrix (Node/Go), the WSL/Linux Unix-socket follow-up (1/100 connections, 1 KB/64 KB; 1000 NOT_RUN) and the round 7 Rust matrix (loopback IPC/TLS/ws/wss, 1/100/1000 connections, 1 KB/64 KB, server RSS/CPU). |
 | `migrate/` | Synthetic v1→v2 importer skeleton (unsigned staging; no mailbox access). |
 | `docs/transport-v0.md` | P2 transport binding profile + state matrix + cert/SAK/replay/outbox/receipt/crash + TLS/WebSocket semantics (not a frozen-spec change). |
 | `docs/l3-close-20261211.md` | L3 close-out results (historical 120/120); round 3 extends the suite to 162/162. |
 | `docs/wss-tls-round3-20261211.md` | Round 3 WSS/TLS implementation, trust semantics, 162-case evidence and matrix pointer. |
+| `docs/rust-transport-20261211.md` | Round 4 Rust transport: interop, bench, toolchain/provider caveats, limits and evidence. |
 | `docs/wsl-unix-interop-20261211.md` | Follow-up WSL/Linux Node↔Go AF_UNIX interop: 67/67 checks, both directions, accepted + duplicate, evidence and limits. |
 | `docs/wsl-unix-bench-20261211.md` | WSL/Linux Unix-socket bench: 1/100 connections, 1 KB/64 KB, 2 samples, journal counts, 1000 NOT_RUN and evidence. |
 | `docs/` | Freeze record, P1/P2 status, realm boundary, worktree plan, P0 baseline. |
@@ -99,8 +105,10 @@ external evidence):
   time/replay, ack outbox, receipt, crash-recovery and strict-JSON/JCS cases, named pipe and
   Go Unix socket, plus the round 3 TLS/WSS/ws group (46 cases: TLS/WSS acceptance both
   directions, wrong CA, hostname mismatch, missing CA, expired certificate, pipe+TLS
-  refusal, 1 MiB frame over WSS) and 4 QUIC fail-closed cases. A snapshot at the earlier
-  L3 close-out is 120/120 in `docs/l3-close-20261211.md`; the round 3 record is
+  refusal, 1 MiB frame over WSS) and 4 QUIC fail-closed cases. The L3 status case now checks
+  the Rust matrix (`loopback-ipc`/`loopback-tls`/`ws`/`wss` IMPLEMENTED); Rust interop itself
+  is the separate `impl/rust/tests/interop.mjs` slice. A snapshot at the earlier L3 close-out
+  is 120/120 in `docs/l3-close-20261211.md`; the round 3 record is
   `docs/wss-tls-round3-20261211.md`.
 - WSL/Linux Unix-socket interop (follow-up): **67/67 checks** on WSL Ubuntu 24.04 —
   Node↔Go both directions, accepted + duplicate, one journal record per direction;
@@ -111,10 +119,15 @@ external evidence):
   `docs/wsl-unix-bench-20261211.md`.
 - Transport matrix round 3 (WSS/TLS): loopback IPC (TLS off/on), `ws`/`wss`, and the Windows
   named pipe; 1/100/1000 connections; 1 KB/64 KB and a 1 MB-lab body; server RSS/peak/CPU/
-  journal sampled. Node and Go measured; Rust/QUIC are explicit `NOT_IMPLEMENTED`. **Go is
-  the recommended local transport server**; see `bench/reports/20261211-transport-round3.md`
-  for the tables, caveats and suggested resource caps. The round 2 bench is kept as
-  historical evidence.
+  journal sampled. Node and Go measured; QUIC is explicit `NOT_IMPLEMENTED`. **Go remains
+  the recommended local transport server** from the round 3 medians; see
+  `bench/reports/20261211-transport-round3.md` for tables, caveats and suggested resource
+  caps. The round 2 bench is kept as historical evidence.
+- Transport matrix round 4 (Rust): loopback IPC, raw TLS, `ws` and `wss`; 1/100/1000
+  connections; 1 KB/64 KB bodies (2 process samples for IPC/TLS, 1 for ws/wss) plus a
+  loopback-IPC-only 1 MB-lab row. Peak working set stayed at or below 213 MiB for the
+  1 KB/64 KB rows and reached about 1.0 GiB for the 1 MB × 1000 lab row; Node client, Rust
+  server. See `bench/reports/20261211-rust-transport.md`.
 - Migration importer: **19/19 unit tests pass** including 3 synthetic importer tests.
 - Toolchains: Node 24.14.0 / Go 1.27.5 / Rust 1.99.1 / Cargo 1.99.1.
 - No production deployment, no push, no mailbox/role/credential access.
@@ -127,9 +140,11 @@ external evidence):
   named pipe sets `PIPE_REJECT_REMOTE_CLIENTS` but keeps the process default DACL (explicit
   ACL hardening is later work); Unix sockets are local filesystem sockets.
 - TLS is server-authenticated only (pinned CA, hostname/IP check, TLS 1.2 floor); there is
-  no client certificate/mTLS. Envelope signatures are the client identity proof. QUIC is
+  no client certificate/mTLS. Envelope signatures are the client identity proof. Rust TLS
+  uses rustls with the pure-Rust RustCrypto provider (test/P2-grade, not a FIPS/audited
+  production claim) because the frozen GNU host has no C compiler. QUIC is
   **NOT_IMPLEMENTED** and `quic://` fails closed; TLS over a named pipe/Unix socket is
-  refused rather than emulated.
+  refused rather than emulated. Rust named pipe and Unix socket are also NOT_IMPLEMENTED.
 - The DSH process is SYSTEM and WSL refuses SYSTEM (`WSL_E_LOCAL_SYSTEM_NOT_SUPPORTED`).
   The 2026-12-11 WSL run reached the already-running Ubuntu distro through a temporary
   USER-interactive scheduled task (unregistered after the run) and did not restart WSL or
@@ -143,9 +158,9 @@ external evidence):
 
 ## Next (P2/P3)
 
-1. QUIC remains the only unimplemented transport binding (no QUIC stack); peer/topic/role
-   policy, online revocation distribution, live WSL/ACL validation and Rust transport/JCS
-   float parity remain later slices.
+1. QUIC remains the only unimplemented transport binding (no QUIC stack). The Rust named
+   pipe/Unix socket bindings, Rust sender outbox/receipt state machine and peer/topic/role
+   policy/online revocation distribution remain later slices.
 2. Port the harness to an independent Go/Python CLI (D3-A); the current Node harness is a
    P2 interop driver and must not define the protocol.
 3. Decide the production local API binding (named pipe vs Unix socket) and harden its ACL;

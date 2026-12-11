@@ -324,20 +324,23 @@ async function runStatusCases(cases, impls) {
       const bindings = status.bindings ?? {};
       if (status.protocol !== "mf/0") throw new Error("protocol mismatch");
       if (impl.id === "rust") {
-        for (const name of [
-          "loopback-ipc",
-          "loopback-tls",
-          "unix-socket",
-          "named-pipe",
-          "ws",
-          "wss",
-          "quic",
-        ]) {
+        for (const name of ["loopback-ipc", "loopback-tls", "ws", "wss"]) {
+          if (bindings[name]?.status !== "IMPLEMENTED") {
+            throw new Error(`${name} must be IMPLEMENTED for rust`);
+          }
+          if (bindings[name]?.skeleton !== false) {
+            throw new Error(`${name} must not be marked skeleton for rust`);
+          }
+        }
+        for (const name of ["unix-socket", "named-pipe", "quic"]) {
           if (bindings[name]?.status !== "NOT_IMPLEMENTED") {
             throw new Error(`${name} must be NOT_IMPLEMENTED for rust`);
           }
         }
-        return "rust: all NOT_IMPLEMENTED";
+        if (status.tls?.status !== "IMPLEMENTED") {
+          throw new Error(`rust tls status ${status.tls?.status} != IMPLEMENTED`);
+        }
+        return "rust: loopback IPC + TLS + ws/wss implemented; unix/pipe/quic NOT_IMPLEMENTED";
       }
       const win32 = process.platform === "win32";
       if (bindings["loopback-ipc"]?.status !== "IMPLEMENTED") {
@@ -1478,7 +1481,7 @@ async function main() {
     notClaimed: [
       "QUIC: NOT_IMPLEMENTED skeleton",
       "Node↔Go Unix-socket interop: Node AF_UNIX is NOT_IMPLEMENTED on win32; Go↔Go only",
-      "Rust transport: status-only skeleton (WSS/TLS NOT_IMPLEMENTED in Rust)",
+      "Rust transport: loopback IPC/TLS/ws/wss implemented; its Node↔Rust and Go↔Rust interop is the separate impl/rust/tests/interop.mjs slice, not these Node/Go L3 groups",
       "TLS client-certificate/mTLS authentication: not implemented (server certificate only)",
       "peer/topic/principal/role policy: not in this slice",
       "rotation/retention/compaction: not in this slice",

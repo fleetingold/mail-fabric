@@ -3,11 +3,12 @@
 **No full Broker benchmark exists yet.** Control-path and L2-local rounds are measured, and
 P2 has a **local-transport** series: the round 2 historical bench (loopback 1/100/1000 and
 named pipe 1/100, TLS off), the **round 3 WSS/TLS matrix** (loopback TLS off/on, `ws`,
-`wss`, named pipe; 1/100/1000 connections; 1 KB/64 KB/1 MB-lab; server RSS/peak/CPU), and
-the **WSL/Linux Unix-socket follow-up** (1/100 connections; 1 KB/64 KB; 1000 NOT_RUN).
-QUIC, 1000 named-pipe connections, 1000 Unix connections and the Rust transport remain
-unimplemented or unmeasured; those rows are explicit `NOT_IMPLEMENTED`/`NOT_RUN`/
-`NOT_MEASURED`, not fabricated numbers.
+`wss`, named pipe; 1/100/1000 connections; 1 KB/64 KB/1 MB-lab; server RSS/peak/CPU), the
+**WSL/Linux Unix-socket follow-up** (1/100 connections; 1 KB/64 KB; 1000 NOT_RUN), and the
+**round 7 Rust matrix** (loopback IPC, raw TLS, `ws`, `wss`; 1/100/1000; 1 KB/64 KB).
+QUIC, 1000 named-pipe connections, 1000 Unix connections and the Rust named pipe/Unix-socket
+bindings remain unimplemented or unmeasured; those rows are explicit
+`NOT_IMPLEMENTED`/`NOT_RUN`/`NOT_MEASURED`, not fabricated numbers.
 
 ## Round 1 (2026-12-11) — control path
 
@@ -43,8 +44,8 @@ unimplemented or unmeasured; those rows are explicit `NOT_IMPLEMENTED`/`NOT_RUN`
   body; 1 connection × 200 messages and 100 connections × 10 messages.
 - Measures connect+hello p50/p95, ack RTT p50/p95/p99, steady-state throughput, and checks
   the journal record count per sample.
-- **NOT_IMPLEMENTED / not measured**: QUIC, WSS, TLS-on, Unix socket, named pipe, Rust
-  transport, and 1000 connections. No numbers are assigned to those rows.
+- **NOT_IMPLEMENTED / not measured**: QUIC, WSS, TLS-on, Unix socket, named pipe, and 1000
+  connections. No numbers are assigned to those rows.
 - Node client drives both the Node and Go servers (client held constant); this is not a
   Broker capacity result and selects no default implementation.
 
@@ -58,9 +59,8 @@ unimplemented or unmeasured; those rows are explicit `NOT_IMPLEMENTED`/`NOT_RUN`
 - Measures connect+hello p50/p95, ack RTT p50/p95/p99, steady-state throughput, and checks
   the journal record count per sample.
 - **NOT_IMPLEMENTED / not measured**: QUIC, WSS, TLS-on, the Unix-socket bench on this host
-  (superseded by the Round 6 WSL/Linux run), Rust transport, and **1000 named-pipe
-  connections** (Windows caps one pipe name at 255 concurrent instances). No numbers are
-  assigned to those rows.
+  (superseded by the WSL/Linux Unix run), and **1000 named-pipe connections** (Windows caps
+  one pipe name at 255 concurrent instances). No numbers are assigned to those rows.
 - Node client drives both the Node and Go servers (client held constant); this is not a
   Broker capacity result and selects no default implementation.
 
@@ -80,8 +80,9 @@ unimplemented or unmeasured; those rows are explicit `NOT_IMPLEMENTED`/`NOT_RUN`
 - **Default recommendation: Go server** (non-lab medians: 572.1 vs 300.3 msg/s, ack p50
   146.0 vs 229.3 ms, RSS@1000 120.7 vs 229.1 MiB). Suggested cap: **1536 MiB** server RSS,
   **1000 soft / 2000 hard** connections, frozen 1 MiB frame, 10 s TLS handshake timeout.
-- **NOT_IMPLEMENTED / not measured**: QUIC, Rust transport, 1000 named-pipe connections,
-  mTLS; Unix socket is measured separately in Round 6 (1000 NOT_RUN).
+- **NOT_IMPLEMENTED / not measured**: QUIC, 1000 named-pipe connections, mTLS; Unix socket
+  is measured separately in Round 6 (1000 NOT_RUN). The Rust core bindings are Round 7;
+  Rust named pipe/Unix socket and the sender outbox/receipts remain NOT_IMPLEMENTED.
 
 ## Round 6 (2026-12-11) — WSL/Linux Unix socket, 1/100 × 1 KB/64 KB
 
@@ -98,6 +99,20 @@ unimplemented or unmeasured; those rows are explicit `NOT_IMPLEMENTED`/`NOT_RUN`
 - Limits: WSL 4 vCPU/5.79 GiB, one machine, 2 samples; POSIX CPU time has 1 s resolution
   and peak/private memory is n/a; Windows AF_UNIX is Go↔Go only and is not bench-comparable.
   See `docs/wsl-unix-bench-20261211.md`.
+
+## Round 7 (2026-12-11) — Rust transport matrix
+
+- Profile: `bench/transport-matrix.v0.json` with `rust` added to `implements`; harness:
+  `bench/transport-matrix.mjs`; report: `bench/reports/20261211-rust-transport.md`; raw JSON
+  outside the repo.
+- Bindings: loopback IPC (`tcp`), raw TLS (`tls`), `ws`, `wss`; 1/100/1000 connections;
+  1 KB / 64 KB bodies; 2 process samples for IPC/TLS (1 for ws/wss); plus a loopback-IPC-only
+  1 MB-lab row.
+- The Node transport client drives the Rust server (client held constant); Rust TLS uses
+  rustls with the pure-Rust RustCrypto provider, so TLS numbers are not comparable to the
+  Node/Go `crypto/tls` rows.
+- **NOT_IMPLEMENTED / not measured**: Rust named pipe, Unix socket and QUIC; Rust sender
+  outbox/receipt state machine; 1 MB lab over TLS/ws/wss. No numbers are assigned.
 
 ## Planned full matrix (from ADR-002 §6)
 
@@ -132,6 +147,7 @@ node bench/l2-harness.mjs --impl all --out <evidence>/bench-l2-round1.json --rep
 node bench/transport-harness.mjs --impl all --out <evidence>/bench-transport-round2.json --report <evidence>/bench-transport-round2.md
 node bench/transport-matrix.mjs --impl all --out <evidence>/bench-transport-matrix-round3.json --report <evidence>/bench-transport-round3.md
 
+
 # WSL/Linux Unix socket (from the USER session; see docs/wsl-unix-bench-20261211.md for
 # the GIT_DIR/GIT_WORK_TREE note when running from a Windows-path worktree):
 MF_GO_BIN=<linux>/mf-broker node bench/transport-matrix.mjs \
@@ -139,6 +155,11 @@ MF_GO_BIN=<linux>/mf-broker node bench/transport-matrix.mjs \
   --out <evidence>/bench-transport-matrix-wsl-unix.json \
   --report bench/reports/20261211-transport-wsl-unix.md \
   --raw-label bench-transport-matrix-wsl-unix.json
+
+# Rust transport matrix (round 7):
+node bench/transport-matrix.mjs --impl rust --binding loopback-ipc --samples 2 --out <evidence>/bench-rust-loopback-ipc.json
+node bench/transport-matrix.mjs --impl rust --binding loopback-tls --size 1kb --samples 2 --out <evidence>/bench-rust-loopback-tls-1kb.json
+node bench/transport-matrix.mjs --impl rust --binding wss --size 64kb --samples 1 --out <evidence>/bench-rust-wss-64kb.json
 ```
 
 `transport-harness.mjs` also accepts `--binding all|loopback-ipc|named-pipe`;

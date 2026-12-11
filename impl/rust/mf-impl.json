@@ -7,6 +7,6 @@
   "run": ["target/release/mf-broker.exe", "conformance"],
   "build": "cargo build --release",
   "toolchain": { "command": "cargo", "version_args": ["--version"] },
-  "capabilities": ["boundary-guard"],
-  "notes": "P2 skeleton: L2 Ed25519/dedup/spool; transport is a status-only skeleton (every binding NOT_IMPLEMENTED, including WSS/TLS, which are implemented in Node/Go). Build with Rust 1.75+ and crates serde/serde_json/ed25519-dalek; no production key/store, no mailbox or credential access."
+  "capabilities": ["boundary-guard", "local-ipc", "tls", "wss", "ws"],
+  "notes": "P2 transport slice: L2 Ed25519/dedup/spool plus loopback TCP, raw TLS (rustls 0.23 with the pure-Rust RustCrypto provider), WebSocket ws/wss, pinned-CA server verification, strict JSON/JCS, durable replay journal and crash hooks. QUIC, Windows named pipe and Unix socket are explicit NOT_IMPLEMENTED bindings. Named pipe/unix and full L3 state-machine groups remain out of this Rust slice; Node↔Rust and Go↔Rust interop is impl/rust/tests/interop.mjs. .cargo/config.toml selects getrandom's windows_legacy backend so the frozen GNU Rust host builds without a C toolchain. No production key/store, no mailbox or credential access."
 }

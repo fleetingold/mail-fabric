@@ -154,10 +154,17 @@ function startServer(impl, { trustFile, stateDir, listen, tlsMaterial }) {
   const args = [path.join(root, "impl", "node", "src", "main.mjs"), "transport-serve"];
   let command = process.execPath;
   let cwd = path.resolve(root, "impl", "node");
-  if (impl.id === "go") {
-    command = process.env.MF_GO_BIN || path.join(root, impl.cwd, impl.run[0]);
+  if (impl.id === "go" || impl.id === "rust") {
+    command =
+      impl.id === "go"
+        ? process.env.MF_GO_BIN || path.join(root, impl.cwd, impl.run[0])
+        : path.join(root, impl.cwd, impl.run[0]);
     if (!fs.existsSync(command)) {
-      throw new Error(`Go binary not built: ${command} (set MF_GO_BIN for a linux/amd64 binary)`);
+      throw new Error(
+        impl.id === "go"
+          ? `Go binary not built: ${command} (set MF_GO_BIN for a linux/amd64 binary)`
+          : `Rust binary not built: ${command}`
+      );
     }
     args.length = 0;
     args.push("transport-serve");
@@ -461,17 +468,6 @@ async function runRow(impl, bindingName, sizeKey, connections, world, samples) {
 function notMeasuredRows(bindingFilterName) {
   const rows = [];
   const wants = (name) => bindingFilterName === "all" || bindingFilterName === name;
-  for (const impl of ["rust"]) {
-    rows.push({
-      impl,
-      binding: "all",
-      tls: "n/a",
-      size: "all",
-      connections: "all",
-      status: "NOT_IMPLEMENTED",
-      reason: "Rust transport is a status-only skeleton (WSS/TLS are Node/Go only)",
-    });
-  }
   rows.push({
     impl: "node/go",
     binding: "quic",
@@ -492,7 +488,27 @@ function notMeasuredRows(bindingFilterName) {
       reason: "Windows caps one pipe name at 255 concurrent instances",
     });
   }
+  if (wants("named-pipe")) {
+    rows.push({
+      impl: "rust",
+      binding: "named-pipe",
+      tls: "off",
+      size: "all",
+      connections: "all",
+      status: "NOT_IMPLEMENTED",
+      reason: "Rust named-pipe binding is not implemented; no number is assigned",
+    });
+  }
   if (wants("unix-socket")) {
+    rows.push({
+      impl: "rust",
+      binding: "unix-socket",
+      tls: "off",
+      size: "all",
+      connections: "all",
+      status: "NOT_IMPLEMENTED",
+      reason: "Rust Unix-socket binding is not implemented; no number is assigned",
+    });
     if (process.platform === "win32") {
       rows.push({
         impl: "node/go",
@@ -715,7 +731,7 @@ async function main() {
   const rows = [];
   try {
     for (const impl of impls) {
-      for (const bindingName of bindingNames) {
+      for (const bindingName of bindingNames.filter((name) => !(impl.id === "rust" && name === "named-pipe"))) {
         const config = profile.bindings[bindingName];
         for (const sizeName of sizeNames) {
           const size = profile.sizes[sizeName];

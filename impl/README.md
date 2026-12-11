@@ -4,15 +4,17 @@
 |---|---|---|---|---|
 | Node | runnable skeleton + local transports (TCP/TLS/ws/wss/pipe/unix) | `node src/main.mjs conformance` | none | Node 24.14.0 (available) |
 | Go | built skeleton + local transports (TCP/TLS/ws/wss/pipe/unix) | `bin/mf-broker.exe conformance` | `go build -trimpath -o bin/mf-broker.exe ./cmd/mf-broker` | Go 1.27.5 (available) |
-| Rust | built skeleton, transport status-only | `target/release/mf-broker.exe conformance` | `cargo build --release` | Rust 1.99.1 + serde (available) |
+| Rust | built skeleton + local transports (TCP/TLS/ws/wss) | `target/release/mf-broker.exe conformance` | `cargo build --release` | Rust 1.99.1 + serde/rustls (available) |
 
 All three implement the same test-only control channel (`spec/control-v0.md`), the pure
 boundary guard (`docs/realm-boundary-v0.md`), and the P2 L2 slice
 (`l2.envelope.verify`, `l2.dedup.check`, `l2.spool.append/list`, `l2.transport.info`);
-all three pass **33/33** L2 cases. Node and Go additionally implement **loopback IPC, raw
-TLS, WebSocket (ws/wss), the Windows named pipe and (Go) the Unix socket**
-(`docs/transport-v0.md`) and pass **162/162** L3 cases; Rust reports every transport binding
-as `NOT_IMPLEMENTED`. QUIC and the production local API do not exist yet (fail-closed
+all three pass **33/33** L2 cases. Node and Go implement **loopback IPC, raw TLS, WebSocket
+(ws/wss), the Windows named pipe and (Go) the Unix socket**; Rust implements **loopback IPC,
+raw TLS, WebSocket ws/wss** (`docs/transport-v0.md`). Node/Go pass **162/162** L3 cases and
+Rust has its own Node↔Rust/Go↔Rust interop suite (`impl/rust/tests/interop.mjs`). Rust named
+pipe, Unix socket and QUIC are `NOT_IMPLEMENTED`, and the Rust sender outbox/receipt state
+machine is not implemented. The production local API does not exist yet (fail-closed
 skeleton). The frozen protocol release is `mf/1.0.0` (wire `mf/0`).
 
 ## Common rules
@@ -34,9 +36,11 @@ skeleton). The frozen protocol release is `mf/1.0.0` (wire `mf/0`).
 
 - Windows paths use `.exe`; on Linux/macOS adjust the output name and the `run` path in
   `mf-impl.json`.
-- Rust uses `serde`/`serde_json`/`ed25519-dalek`; the release build was run with Rust
-  1.99.1 and a committed `Cargo.lock`. A first build still needs crates.io access (or a
-  vendored registry).
+- Rust uses `serde`/`serde_json`/`ed25519-dalek`/`rustls`; the release build was run with
+  Rust 1.99.1 and a committed `Cargo.lock`. A first build still needs crates.io access (or a
+  vendored registry). TLS uses the pure-Rust RustCrypto provider because the GNU host has no
+  C compiler; `impl/rust/.cargo/config.toml` selects getrandom's `windows_legacy` backend so
+  the build needs no `dlltool`/assembler.
 - Go and Rust were built and tested on 2026-12-11 with Go 1.27.5 / Rust 1.99.1; each passes
   the frozen L1 suite and the L2 slice. The binaries are build outputs and stay git-ignored.
 - At the `mf/1.0.0` freeze itself the toolchains were absent; that historical evidence is
@@ -76,6 +80,9 @@ cd impl/rust
 cargo test
 cargo build --release
 target/release/mf-broker.exe transport-status
+target/release/mf-broker.exe transport-serve --listen tls://127.0.0.1:0 `
+  --trust <trust.json> --state-dir <dir> --tls-cert <pem> --tls-key <pem>
+node impl/rust/tests/interop.mjs   # from the repository root
 ```
 
 Then from the repository root:

@@ -82,8 +82,13 @@ not a waiver; the Node implementation must not define the protocol.
 - L2 scoped slice: **33/33** Node/Go/Rust.
 - L3 local transport: **162/162** (loopback + TLS + ws/wss + named pipe Node↔Go, Go↔Go
   unix socket on Windows, cert/SAK/replay, ack/receipt, crash recovery, QUIC fail-closed).
-  Round 3 TLS/WSS record: `docs/wss-tls-round3-20261211.md`; QUIC remains NOT_IMPLEMENTED and
-  the Rust transport is status-only. See also `bench/reports/20261211-transport-round3.md`.
+  Round 3 TLS/WSS record: `docs/wss-tls-round3-20261211.md`; QUIC remains NOT_IMPLEMENTED.
+  Rust now implements loopback IPC/TLS/ws/wss; its interop is the separate
+  `impl/rust/tests/interop.mjs` slice and its matrix is
+  `bench/reports/20261211-rust-transport.md`. The L3 status case checks the Rust matrix but
+  the Node/Go L3 groups do not drive Rust; Rust named pipe/Unix/QUIC and the Rust sender
+  outbox/receipts remain NOT_IMPLEMENTED. See also
+  `bench/reports/20261211-transport-round3.md`.
 - Node/Go/Rust L1 green (currently 161/0/9/0 each); Node L2 green (P2).
 - No spec edits from an implementation branch; no merge that changes the freeze manifest.
 - No push. The main coordinator controls the milestone push after owner GO.

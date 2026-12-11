@@ -16,8 +16,11 @@ This is a P2 extension, not part of the frozen `mf/1.0.0` wire spec. The profile
   the separate WSL run is `docs/wsl-unix-interop-20261211.md`.
 - `transport-deliver` / `transport-outbox` / `transport-receipt-apply` state-machine cases
   against both server implementations.
-- The Rust skeleton is checked for its explicit `NOT_IMPLEMENTED` status only; it does not
-  participate in interop.
+- The Rust status row checks the implemented core bindings (`loopback-ipc`, `loopback-tls`,
+  `ws`, `wss`) and the explicit `NOT_IMPLEMENTED` named pipe/Unix socket/QUIC rows. Rust
+  interop is the separate `impl/rust/tests/interop.mjs` slice (Node↔Rust and Go↔Rust over
+  IPC/TLS/ws/wss, security, replay, JCS, crash hooks); these Node/Go L3 groups do not drive
+  the Rust transport.
 - QUIC is checked for fail-closed `NOT_IMPLEMENTED` behavior; no QUIC transport runs. The
   old WSS/TLS skeleton cases are replaced by real TLS/WSS/ws cases.
 
@@ -50,7 +53,8 @@ exactly **162**.
 ## Explicit non-claims
 
 - **QUIC is NOT_IMPLEMENTED**; the harness only proves it fails closed.
-- **Rust transport is NOT_IMPLEMENTED** for every binding; WSS/TLS are Node/Go only.
+- **Rust named pipe, Unix socket and QUIC are NOT_IMPLEMENTED**; the Rust core bindings are
+  covered by the separate interop slice, not by these 162 Node/Go cases.
 - Node↔Go Unix-socket interop on Linux/WSL was run separately on 2026-12-11
   (**67/67** checks, both directions; `docs/wsl-unix-interop-20261211.md`). This harness's
   Unix case on Windows is still Go↔Go.

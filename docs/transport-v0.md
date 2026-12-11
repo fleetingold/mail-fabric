@@ -4,7 +4,8 @@
 not define transport bindings; this document records the bindings and the P2 hardening
 slice used by the transport/L3 code so the two agree. It is **not** a new protocol version
 and it does not change `spec/`. Peer/topic/principal policy and QUIC remain later slices;
-TLS and WebSocket are implemented for Node/Go in the round 3 slice described in §13.
+TLS and WebSocket are implemented for Node/Go in the round 3 slice described in §13 and
+for Rust in the round 4 slice described in §14.
 
 ## 1. Binding matrix
 
@@ -13,12 +14,12 @@ reported `NOT_IMPLEMENTED`, never as zero and never as a measured result.
 
 | Binding | Node | Go | Rust | Endpoint |
 |---|---|---|---|---|
-| loopback IPC (`loopback-ipc`) | IMPLEMENTED | IMPLEMENTED | NOT_IMPLEMENTED | `tcp://127.0.0.1:<port>` |
-| loopback TLS (`loopback-tls`) | IMPLEMENTED | IMPLEMENTED | NOT_IMPLEMENTED | `tls://127.0.0.1:<port>` |
+| loopback IPC (`loopback-ipc`) | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | `tcp://127.0.0.1:<port>` |
+| loopback TLS (`loopback-tls`) | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | `tls://127.0.0.1:<port>` |
 | Windows named pipe (`named-pipe`) | IMPLEMENTED (win32) | IMPLEMENTED (win32) | NOT_IMPLEMENTED | `pipe://<name>` |
 | Unix socket (`unix-socket`) | IMPLEMENTED on POSIX (Node↔Go PASS in WSL, 2026-12-11); NOT_IMPLEMENTED on Windows | IMPLEMENTED (AF_UNIX; Windows 10 + WSL Linux) | NOT_IMPLEMENTED | `unix://<path>` |
-| WebSocket (`ws`) | IMPLEMENTED | IMPLEMENTED | NOT_IMPLEMENTED | `ws://127.0.0.1:<port>/mf` |
-| WebSocket over TLS (`wss`) | IMPLEMENTED | IMPLEMENTED | NOT_IMPLEMENTED | `wss://127.0.0.1:<port>/mf` |
+| WebSocket (`ws`) | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | `ws://127.0.0.1:<port>/mf` |
+| WebSocket over TLS (`wss`) | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | `wss://127.0.0.1:<port>/mf` |
 | QUIC (`quic`) | skeleton / NOT_IMPLEMENTED | skeleton / NOT_IMPLEMENTED | NOT_IMPLEMENTED | `quic://…` fails closed |
 
 `transport-status` and `l3.transport.status` return this matrix per implementation and a
@@ -27,10 +28,10 @@ resolves only `IMPLEMENTED` bindings; every other binding fails closed with a
 `NOT_IMPLEMENTED` error. QUIC is parsed only to fail closed, so a caller cannot silently
 believe it ran.
 
-**Why the loopback binding stays first:** it is the only same-host binding Node and Go can
-both implement on this Windows host without new dependencies, and it satisfies the boundary
-rule "listen only on a Unix socket or loopback" (`spec/protocol-v0.md` §11 W5). It is not
-the production local API; the production target remains a named pipe or Unix socket.
+**Why the loopback binding stays first:** it is the only same-host binding Node, Go and Rust
+can all implement on this Windows host without new system services, and it satisfies the
+boundary rule "listen only on a Unix socket or loopback" (`spec/protocol-v0.md` §11 W5). It
+is not the production local API; the production target remains a named pipe or Unix socket.
 
 **Named pipe:** Node and Go implement a byte-mode Windows named pipe with
 `PIPE_REJECT_REMOTE_CLIENTS`. Windows caps one pipe name at **255 concurrent instances**;
@@ -72,19 +73,23 @@ until SIGINT/SIGTERM.
 |---|---|---|---|---|---|---|---|
 | Node listen/connect | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED (win32) | NOT_IMPLEMENTED (win32) | NOT_IMPLEMENTED |
 | Go listen/connect | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED (win32) | IMPLEMENTED (AF_UNIX) | NOT_IMPLEMENTED |
-| Rust listen/connect | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED |
-| L3 interop on this host | Node↔Go, both directions | Node↔Go, both directions | Node↔Go, both directions | Node↔Go, both directions | Node↔Go, both directions | Node↔Go both directions (WSL/Linux); Go↔Go (Windows) | — |
-| Cert/SAK chain + replay | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Go) | — |
-| Ack outbox / crash recovery | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Go) | — |
+| Rust listen/connect | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED |
+| L3 interop on this host | Node↔Go and Node/Go↔Rust, both directions | Node↔Go and Node/Go↔Rust, both directions | Node↔Go and Node/Go↔Rust, both directions | Node↔Go and Node/Go↔Rust, both directions | Node↔Go, both directions | Node↔Go both directions (WSL/Linux); Go↔Go (Windows) | — |
+| Cert/SAK chain + replay | IMPLEMENTED (Node/Go/Rust) | IMPLEMENTED (Node/Go/Rust) | IMPLEMENTED (Node/Go/Rust) | IMPLEMENTED (Node/Go/Rust) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Go) | — |
+| Ack outbox / crash recovery | IMPLEMENTED (Node/Go); Rust server journal crash hooks | IMPLEMENTED (Node/Go); Rust server journal crash hooks | same | same | IMPLEMENTED (Node/Go) | IMPLEMENTED (Go) | — |
 | Receipt state machine | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Go) | — |
-| Bench on this host | 1/100/1000 connections | 1/100/1000 connections | 1/100/1000 connections | 1/100/1000 connections | 1/100 connections; 1000 NOT_IMPLEMENTED (255-instance cap) | 1/100 connections at 1 KB/64 KB (WSL/Linux); 1000 NOT_RUN; Windows NOT_MEASURED | NOT_IMPLEMENTED |
+| Bench on this host | Node/Go + Rust 1/100/1000 | Node/Go + Rust 1/100/1000 | Node/Go + Rust 1/100/1000 | Node/Go + Rust 1/100/1000 | Node/Go 1/100; 1000 NOT_IMPLEMENTED (255-instance cap); Rust NOT_IMPLEMENTED | Node/Go 1/100 at 1 KB/64 KB (WSL/Linux); 1000 NOT_RUN; Windows NOT_MEASURED; Rust NOT_IMPLEMENTED | NOT_IMPLEMENTED |
 | Client authentication | envelope Ed25519 + cert/SAK chain | same + pinned server cert | same | same + pinned server cert | same | same | — |
 
 The matrix in `transport-status` carries the platform and a `skeleton` flag for the QUIC
 row. Numbers exist only where the bench actually ran; see
-`bench/reports/20261211-transport-round3.md`. The round 3 bench measured 1 KB and 64 KB at
-1/100/1000 and a 1 MB-lab body (largest frame that fits the frozen 1 MiB bound); Rust
-transport rows are explicit `NOT_IMPLEMENTED`.
+`bench/reports/20261211-transport-round3.md` (Node/Go Windows),
+`bench/reports/20261211-transport-wsl-unix.md` (WSL/Linux Unix socket) and
+`bench/reports/20261211-rust-transport.md` (Rust). Rust measured 1 KB and 64 KB at
+1/100/1000 over loopback IPC, loopback TLS, ws and wss, plus a loopback-IPC-only 1 MB-lab
+row (largest frame that fits the frozen 1 MiB bound). Rust named pipe, Unix socket and QUIC
+rows are explicit `NOT_IMPLEMENTED`, and the Rust sender outbox/receipt state machine is not
+implemented in this slice.
 
 ## 4. Frames and strict JSON
 
@@ -95,7 +100,7 @@ Exactly the frozen frame from `spec/protocol-v0.md` §4.1, unchanged for every b
 - the body is exactly one JSON object; invalid JSON is rejected;
 - unknown top-level fields are ignored.
 
-Node and Go now use a **strict JSON parser** for frames, journal lines, certificate JSON,
+Node, Go and Rust now use a **strict JSON parser** for frames, journal lines, certificate JSON,
 trust files and local state files. It rejects:
 
 - duplicate object keys at any nesting level (the standard parsers keep the last value);
@@ -105,11 +110,12 @@ trust files and local state files. It rejects:
 
 The JCS canonicalizer is used for the signed field set and the SAK certificate body. Node
 uses ECMAScript `JSON.stringify` number formatting (already RFC 8785-compatible). Go uses a
-dedicated JCS encoder (`jcs.go`) with the ECMAScript shortest-round-trip layout, including
-`-0 → 0`, `1e+30`, `1e-7`, `0.002`, `9007199254740992`, `5e-324` and
-`1.7976931348623157e+308`. The L3 harness proves these boundaries through a real cross-
-implementation signature check; Rust's transport is still a status-only skeleton, so it is
-not claimed for transport float vectors.
+dedicated JCS encoder (`jcs.go`) and Rust uses `transport/json.rs`; both implement the
+ECMAScript shortest-round-trip layout, including `-0 → 0`, `1e+30`, `1e-7`, `0.002`,
+`9007199254740992`, `5e-324` and `1.7976931348623157e+308`. The L3 harness proves these
+boundaries through a real cross-implementation signature check for Node/Go, and the Rust
+interop suite sends the same float boundary envelope to the Rust server
+(`impl/rust/tests/interop.mjs`, case `rust-server.security.rejections`).
 
 ## 5. Handshake
 
@@ -302,12 +308,15 @@ server certificate/key (`--tls-cert`/`--tls-key`) and the client CA pin (`--tls-
 Control-channel additions (test-only, `spec/control-v0.md` channel):
 
 - `l3.transport.status` → the binding matrix and the `tls` capability block;
-- `l2.transport.info` → the legacy probe shape; Node/Go report `local_ipc`, `tls`, `ws` and
-  `wss` as `IMPLEMENTED`, the platform-local socket/pipe as available; QUIC remains
-  `NOT_IMPLEMENTED` everywhere and Rust reports every transport row `NOT_IMPLEMENTED`.
+- `l2.transport.info` → the legacy probe shape; Node/Go/Rust report `local_ipc`, `tls`, `ws`
+  and `wss` as `IMPLEMENTED`, the platform-local socket/pipe as available; QUIC remains
+  `NOT_IMPLEMENTED` everywhere. Rust reports named pipe and Unix socket `NOT_IMPLEMENTED`.
 
-Rust is a status-only skeleton: `transport-status` works; serve/send/spool print
-`NOT_IMPLEMENTED` and exit 3.
+All three implementations expose `transport-serve`, `transport-send`, `transport-spool` and
+`transport-status`. Rust currently prints `E_UNSUPPORTED` for `transport-deliver`,
+`transport-outbox`, `transport-receipt-apply` and `transport-receipt-state` (the sender
+outbox/receipt state machine is not implemented there; the Rust server crash hooks cover the
+receive journal instead).
 
 ## 12. Known limits and security boundaries
 
@@ -326,8 +335,18 @@ Rust is a status-only skeleton: `transport-status` works; serve/send/spool print
   Ed25519 certificate/SAK chain remains the client identity proof; TLS is channel
   protection, not authorization.
 - QUIC is **NOT_IMPLEMENTED**; `quic://` fails closed.
-- The Rust transport is a status-only skeleton: every binding is `NOT_IMPLEMENTED`, so the
-  WSS/TLS matrix has no Rust performance/resource row.
+- The Rust slice implements loopback IPC/TLS/ws/wss only: Windows named pipe, Unix socket and
+  QUIC are `NOT_IMPLEMENTED`, and the sender outbox/receipt state machine is not implemented
+  (server-side journal, replay and crash hooks are).
+- Rust TLS uses rustls 0.23 with the pure-Rust RustCrypto provider because the frozen GNU
+  Rust host has no C compiler for `ring`/`aws-lc-rs`. That provider is explicitly
+  test/P2-grade, not FIPS-validated and not a production crypto claim; TLS is
+  server-authenticated only. `impl/rust/.cargo/config.toml` selects getrandom's
+  `windows_legacy` backend through the bundled `advapi32` import library so the crate builds
+  without a C toolchain.
+- The Rust server uses one thread per connection (256 KiB stack); the 1 MB-lab row at 1000
+  connections reached about 1.0 GiB peak working set. The 1 KB/64 KB rows stayed at or below
+  213 MiB peak across the four bindings.
 - Peer/topic/principal/role policy is not implemented; a valid chain is authentication, not
   authorization.
 - Revocation is a static trust-file list; there is no online revocation distribution.
@@ -376,3 +395,31 @@ transport-send --endpoint wss://127.0.0.1:<port>/mf --envelope-file env.json --t
 **QUIC** is still `NOT_IMPLEMENTED` (no QUIC stack wired); it is never measured or assigned
 a number. The round 3 results are in `bench/reports/20261211-transport-round3.md` and the
 slice record is `docs/wss-tls-round3-20261211.md`.
+
+## 14. Rust transport slice (round 4)
+
+**Scope**: Rust implements `tcp://`, `tls://`, `ws://` and `wss://` over the same frozen
+frame, hello, envelope/ack, certificate/SAK chain, strict JSON/JCS, replay cache and one-
+fsync dedup+spool journal as Node/Go. `spec/` is untouched. Windows named pipe, Unix socket
+and QUIC remain `NOT_IMPLEMENTED`; `transport-deliver`/`transport-outbox`/receipt commands
+are also not implemented.
+
+**TLS provider**: rustls 0.23 with the pure-Rust RustCrypto provider
+(`rustls-rustcrypto 0.1.0-pre.0`). The provider was chosen because the frozen host is
+`x86_64-pc-windows-gnu` with a linker-only GCC in the Rust sysroot and no assembler/C
+compiler; `ring` and `aws-lc-rs` cannot be built there. The provider carries an upstream
+"do not use in production" warning; this slice is test/P2 only and does not claim a
+FIPS/audited TLS stack. Certificates, pinning, hostname checking, TLS 1.2 floor and the
+ready/hello TLS facts are the same profile as §13.
+
+**Interop evidence**: `impl/rust/tests/interop.mjs` drives the Rust server with the Node and
+Go clients and the Rust client with the Node server over loopback IPC, TLS, ws and wss. It
+also covers strict-JSON/version/oversize fail-closed frames, tampered signatures, replay,
+self-signed/expired/policy/unknown-realm rejections, JCS float boundaries, cross-client
+dedup, restart dedup persistence and both journal crash hooks (`MF_TRANSPORT_CRASH_BEFORE_
+APPEND=1` exit 98, `MF_TRANSPORT_CRASH_AFTER_APPEND=1` exit 99). Raw JSON is outside the
+repo under the Rust transport evidence directory.
+
+**Bench evidence**: `bench/reports/20261211-rust-transport.md` records the Rust 1/100/1000 ×
+1 KB/64 KB matrix over loopback IPC, loopback TLS, ws and wss (Node client, Rust server) and
+the loopback-IPC-only 1 MB-lab row.
