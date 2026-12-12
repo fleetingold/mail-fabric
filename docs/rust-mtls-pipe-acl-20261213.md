@@ -7,7 +7,7 @@ client-certificate verification and the Windows named-pipe DACL.
 - Base: master `29cf70e` (`docs: sanitize host-specific evidence paths in hardening records`)
 - Branch: `feat/rust-mtls-pipe-acl`
 - Implementation commit: `ac03228` (`feat(rust): verify mTLS client certificates and harden named-pipe DACL`)
-- Worktree: `C:\Users\USER\source\repos\mail-fabric-rust-hardening`
+- Worktree: `<worktree: mail-fabric-rust-hardening>`
 - Scope: `packages/core/impl/rust`, `scripts/rust-hardening-wsl.sh`; `spec/` untouched.
 
 ## 1. mTLS
@@ -44,7 +44,7 @@ Host: Windows 10.0.19044 x64; process token `NT AUTHORITY\SYSTEM` (hence the liv
 shows the SYSTEM-only single-ACE branch). Rust 1.99.1.
 
 Captured evidence (outside the repo):
-`C:\Users\USER\.dsh\obs-local\evidence\rust-mtls-acl-20261213`
+`$HOME/.dsh/obs-local/evidence/rust-mtls-acl-20261213`
 
 | Check | Command | Result |
 |---|---|---|
@@ -96,5 +96,5 @@ or fixture is written into the repository.
 
 The slice is local commits on `feat/rust-mtls-pipe-acl` based on `29cf70e`; nothing was
 pushed. To drop it: `git checkout master` and delete the worktree/branch
-(`git worktree remove C:\Users\USER\source\repos\mail-fabric-rust-hardening`,
+(`git worktree remove <worktree: mail-fabric-rust-hardening>`,
 `git branch -D feat/rust-mtls-pipe-acl`). `spec/` and the Node/Go trees are untouched.
