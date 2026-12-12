@@ -33,7 +33,7 @@ func Get() Manifest {
 		Impl: ImplInfo{
 			ID:       "go",
 			Language: "go",
-			Version:  "0.1.0-p1",
+			Version:  "0.1.0-alpha.1",
 			Status:   "skeleton",
 			Build:    "go 1.22+; standard library only",
 		},

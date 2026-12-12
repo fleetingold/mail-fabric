@@ -58,6 +58,9 @@ representative at an online or offline event.
 
 ## Enforcement
 
+**Contact status (internal alpha): placeholder — no dedicated conduct address is
+configured yet. Use the private project channel described below.**
+
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported to the maintainers responsible for enforcement. The repository is not
 public yet: use the private project channel. Once the repository is published,

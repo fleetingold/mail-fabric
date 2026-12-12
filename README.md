@@ -6,6 +6,9 @@
 delivery and routing across platforms, processes and networks. The protocol is frozen as
 `mf/1.0.0` (wire `mf/0`); the implementations are an early P2 skeleton.
 
+The current internal alpha is [`v0.1.0-alpha.1`](docs/releases/v0.1.0-alpha.1.md)
+(local tag only; not published).
+
 > **Working name.** `mail-fabric` is an internal codename. No public product name, npm
 > scope, domain or trademark has been selected or verified. See
 > [`docs/naming-decision-20261211.md`](docs/naming-decision-20261211.md). The tagline above
@@ -131,6 +134,9 @@ Current guarantees and limits:
   isolation, and it does not scan this `README.md` or the historical `docs/`.
 - The project name is undecided and the repository has no public remote; nothing here is
   published or deployed.
+- The internal alpha `v0.1.0-alpha.1` is a local tag only; it was not pushed, published to
+  npm or released on GitHub. See
+  [`docs/releases/v0.1.0-alpha.1.md`](docs/releases/v0.1.0-alpha.1.md).
 
 ## Migration from `dsh-session-mail` v1
 
@@ -157,4 +163,5 @@ Security issues must go through [`SECURITY.md`](SECURITY.md), not a public issue
 
 MIT (proposal; see [`LICENSE`](LICENSE)). Contributions are accepted under the same
 license (inbound = outbound); no CLA is required. The copyright holder line is provisional
-and must be confirmed before a public release.
+and must be confirmed before a public release; the open inputs are listed in the
+[`v0.1.0-alpha.1` release notes](docs/releases/v0.1.0-alpha.1.md#open-release-inputs-not-closed-in-this-alpha).

@@ -1,5 +1,5 @@
 export const IMPL_ID = "node";
-export const IMPL_VERSION = "0.1.0-p1";
+export const IMPL_VERSION = "0.1.0-alpha.1";
 
 export function getManifest() {
   return {

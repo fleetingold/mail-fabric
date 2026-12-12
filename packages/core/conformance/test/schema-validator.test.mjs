@@ -9,7 +9,7 @@ const validator = new SchemaValidator(schemaDir);
 
 const manifest = {
   protocol: "mf/0",
-  impl: { id: "node", language: "node", version: "0.1.0-p1", status: "skeleton", build: "none" },
+  impl: { id: "node", language: "node", version: "0.1.0-alpha.1", status: "skeleton", build: "none" },
   capabilities: ["boundary-guard"],
   conformance: { control: 0, tiers: ["L0-static"], pending: ["L2-behavior"] },
   limits: { max_frame_bytes: 1048576, max_body_bytes: 65536 },

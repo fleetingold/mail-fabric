@@ -11,8 +11,15 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [repository-strategy-20261211.md](./repository-strategy-20261211.md) | Independent monorepo target and layout |
 | [open-source-plan-20261211.md](./open-source-plan-20261211.md) | M0–M5 open-source readiness plan |
 | [roadmap-20261212.md](./roadmap-20261212.md) | Current roadmap and next slices |
+| [versioning-policy.md](./versioning-policy.md) | Package vs protocol versioning, tags and release gate |
 | [naming-decision-20261211.md](./naming-decision-20261211.md) | Naming policy and not-selected candidates |
 | [m4-name-availability-20261212.md](./m4-name-availability-20261212.md) | Report-only name availability checks |
+
+## Releases
+
+| Document | Purpose |
+|---|---|
+| [releases/v0.1.0-alpha.1.md](./releases/v0.1.0-alpha.1.md) | Internal alpha release notes: protocol, transports, gaps, verification |
 
 ## Delivery status
 
