@@ -258,7 +258,7 @@ Each line is one accepted envelope:
   summary.
 - This is test/P2 state under a caller-provided directory, never the real mailbox.
 
-### 8.1 Rotation, retention and compaction (Node/Go; Rust `NOT_IMPLEMENTED`)
+### 8.1 Rotation, retention and compaction (Node/Go/Rust)
 
 The active file is `transport-journal.jsonl`; sealed files are
 `transport-journal.<seq>.jsonl`. Before an append that would exceed
@@ -314,9 +314,11 @@ counts. Safety rules:
   server applied maintenance at open, `journal.last_maintenance` carries the applied
   delete/compact list (so automatic `apply_on_open` is still visible, not silent).
 
-Rust still reports retention/rotation/compaction as `NOT_IMPLEMENTED`; see
-[`docs/journal-retention-20261213.md`](./journal-retention-20261213.md) for the slice
-record, tests and evidence.
+Node, Go and Rust implement the same policy, segment naming, command and report fields;
+see [`docs/journal-retention-20261213.md`](./journal-retention-20261213.md) for the slice
+record, tests, cross-read evidence and compatibility notes. A Rust journal written before
+segmentation (a single `transport-journal.jsonl`) opens unchanged and rotates later; a
+binary downgrade after rotation still needs the manual merge recorded there.
 
 ## 9. Sender ack state machine (outbox)
 
@@ -402,9 +404,8 @@ Control-channel additions (test-only, `spec/control-v0.md` channel):
   socket `IMPLEMENTED` on POSIX, with the other row `NOT_IMPLEMENTED`.
 
 All three implementations expose `transport-serve`, `transport-send`, `transport-deliver`,
-`transport-outbox`, `transport-receipt-apply`, `transport-receipt-state`, `transport-spool`
-and `transport-status`. `transport-journal-maintain` is implemented in Node and Go; Rust
-reports the feature as `NOT_IMPLEMENTED` until a later slice. `--now` is a test/evidence
+`transport-outbox`, `transport-receipt-apply`, `transport-receipt-state`, `transport-spool`,
+`transport-journal-maintain` and `transport-status`. `--now` is a test/evidence
 clock for the maintenance command, not a server clock override.
 
 Apply is explicit: `transport-journal-maintain` without `--apply` emits the same plan the
@@ -425,11 +426,13 @@ is the only writer; stop the server before applying maintenance against a live d
   cancelled by a deadline); the bench and L3 cases do not depend on them.
 - Unix-socket file cleanup is best-effort; a stale socket is removed only when it is a
   socket, a non-socket path is refused.
-- Journal rotation/retention/compaction is implemented in Node and Go only. Rust has the
-  single-file journal and recovery path but no rotation/retention/compaction
-  (`NOT_IMPLEMENTED` in this slice). There is no background scheduler or daemon: retention is
-  applied at open only with `retention.apply_on_open`, or by an explicit
-  `transport-journal-maintain --apply`; the maintenance command assumes an exclusive writer.
+- Journal rotation/retention/compaction is implemented in Node, Go and Rust with the same
+  segment naming, policy schema, dry-run/apply behavior and report fields. There is no
+  background scheduler or daemon: retention is applied at open only with
+  `retention.apply_on_open`, or by an explicit `transport-journal-maintain --apply`; the
+  maintenance command assumes an exclusive writer. A Rust journal from before segmentation
+  opens unchanged; a binary downgrade after rotation needs the merge step in
+  `docs/journal-retention-20261213.md`.
 - Retention defaults to disabled. Enabling it bounds the dedup/replay window to the retained
   segments; the maintenance report lists every removed segment, and a record removed with its
   segment can be accepted again.
@@ -607,8 +610,10 @@ profile and harness now include Rust named-pipe rows; the Rust Unix row is expli
 
 **Still out of scope**: Node/Go QUIC and cross-implementation QUIC, QUIC benchmarking,
 0-RTT/migration/multi-stream/datagrams, Rust mTLS/client certificates, peer/topic/principal
-authorization, journal retention/rotation for Rust, Rust named-pipe ACL hardening, client
+authorization, Rust named-pipe ACL hardening, client
 impersonation on the named pipe, Unix runtime interop, and any production deployment or push.
+(Rust journal rotation/retention landed in the following slice; see
+`docs/journal-retention-20261213.md`.)
 
 ## 16. Rust QUIC spike (2026-12-13)
 
@@ -625,7 +630,9 @@ no cross-implementation QUIC claim.
 
 Acceptance (`impl/rust/tests/quic-spike.mjs` with `--features quic`, 9/9 on Windows 10 x64)
 covers accepted + duplicate + `E_REPLAY`, pinned-CA and wrong/missing-CA failures, a raw UDP
-plaintext frame getting no reply, and journal persistence across a restart. The default
-`cargo test` and `cargo test --features quic` are both 44/44; Rust L2 on the default build is
-11/11. Raw evidence is under `C:\Users\USER\obs\evidence\mf-quic-spike-20261213\`; the full
-record is `docs/quic-spike-20261213.md`.
+plaintext frame getting no reply, and journal persistence across a restart. At the QUIC spike
+the default `cargo test` and `cargo test --features quic` were both 44/44; the later
+journal-retention slice adds 12 default-build tests (56/56 now) and did not re-run the
+`--features quic` build (it needs MinGW). Rust L2 on the default build is 11/11. Raw evidence
+is under `C:\Users\USER\obs\evidence\mf-quic-spike-20261213\`; the full record is
+`docs/quic-spike-20261213.md`.

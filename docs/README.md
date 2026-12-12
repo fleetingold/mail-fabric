@@ -40,7 +40,7 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [freeze-mf-1.0.0.md](./freeze-mf-1.0.0.md) | Frozen protocol decisions |
 | [realm-boundary-v0.md](./realm-boundary-v0.md) | Realm boundary configuration guard |
 | [transport-v0.md](./transport-v0.md) | Transport binding profile |
-| [journal-retention-20261213.md](./journal-retention-20261213.md) | Journal rotation/retention/compaction slice (Node/Go; Rust NOT_IMPLEMENTED) |
+| [journal-retention-20261213.md](./journal-retention-20261213.md) | Journal rotation/retention/compaction slice (Node/Go/Rust) |
 | [toolchain-conformance-20261211.md](./toolchain-conformance-20261211.md) | Post-freeze toolchain conformance |
 | [l2-conformance-20261211.md](./l2-conformance-20261211.md) | L2 behavior slice |
 | [l3-close-20261211.md](./l3-close-20261211.md) | L3 security/state-machine close-out |
