@@ -15,9 +15,12 @@
 
 export const POLICY_VERSION = 1;
 export const POLICY_CAPABILITY = "policy/1";
-// This slice is observe-only. `enforce` is the next migration step (P3) and is
-// reported as NOT_IMPLEMENTED instead of being silently accepted.
-export const POLICY_MODES = ["off", "observe"];
+// Three-state migration switch (docs/policy-design-20261213.md K8): `off` keeps
+// the v0 baseline, `observe` records would-deny without blocking, `enforce`
+// blocks. Every state is a single switch and every transition is audited
+// (policy-state.mjs, O10 realm-authority gate).
+export const POLICY_MODES = ["off", "observe", "enforce"];
+export const DEFAULT_POLICY_MODE = "observe";
 
 const ROLE_NAME = /^[a-z][a-z0-9-]{1,31}$/;
 const REALM = /^[a-z][a-z0-9-]{2,31}$/;
@@ -72,12 +75,13 @@ export function policyInfo() {
     v: POLICY_VERSION,
     capability: POLICY_CAPABILITY,
     modes: POLICY_MODES,
-    default_mode: "observe",
-    enforce: "NOT_IMPLEMENTED",
-    grant: "NOT_IMPLEMENTED",
+    default_mode: DEFAULT_POLICY_MODE,
+    enforce: "IMPLEMENTED",
+    grant: "LOCAL_STORE_ONLY",
+    grant_rik_signature: "NOT_IMPLEMENTED",
     lease: "CALLER_PROVIDED_VIEW",
     registry: "CALLER_PROVIDED_VIEW",
-    note: "policy/1 observe/additive slice; no grant, lease or enforce implementation; R1-R4 always reject",
+    note: "policy/1 off/observe/enforce; R1-R4 always reject; cross-realm grants are local-store records, RIK signature verification is not implemented",
   };
 }
 
@@ -174,7 +178,11 @@ function emptyChecks() {
 
 function decide(mode, code, reason, checks, audit, { hard = false, retryable = false } = {}) {
   const records = audit.slice();
-  if (code) records.push({ kind: hard ? "deny" : "would-deny", code, reason });
+  // `hard` failures (R1-R4, unknown version, malformed policy, registry
+  // unavailable) deny in every mode. Authorization failures deny only in
+  // enforce mode; in observe they are recorded as would-deny and pass.
+  const enforced = code !== null && (hard || mode === "enforce");
+  if (code) records.push({ kind: enforced ? "deny" : "would-deny", code, reason });
   if (!code) {
     return {
       policy: POLICY_VERSION,
@@ -191,8 +199,8 @@ function decide(mode, code, reason, checks, audit, { hard = false, retryable = f
   return {
     policy: POLICY_VERSION,
     mode,
-    decision: hard ? "deny" : "would-deny",
-    allowed: !hard,
+    decision: enforced ? "deny" : "would-deny",
+    allowed: !enforced,
     code,
     retryable,
     detail: { reason },
@@ -207,11 +215,13 @@ function decide(mode, code, reason, checks, audit, { hard = false, retryable = f
  * @param {object} envelope  v0-shaped envelope, optionally with top-level `policy`.
  * @param {object} context   caller-supplied realm view:
  *   {
- *     mode: "off" | "observe" (default observe; enforce is NOT_IMPLEMENTED),
+ *     mode: "off" | "observe" | "enforce" (default observe),
  *     direction: "receive" | "send" (default receive),
  *     local_realm: "win-a",
  *     now: ISO timestamp (optional; default now),
  *     peer: { capabilities: ["policy/1"], required_capabilities: [] },
+ *     grant: { allowed: boolean, code?: string, reason?: string } (cross-realm only,
+ *            resolved by the caller from registry.checkGrant),
  *     registry: {
  *       available: true,
  *       registry_epoch: 12,
@@ -219,18 +229,15 @@ function decide(mode, code, reason, checks, audit, { hard = false, retryable = f
  *     }
  *   }
  * @returns {object} structured decision; authorization denials are `would-deny`
- *   in observe mode. R1-R4 and registry-unavailable are hard `deny` in every
- *   implemented mode.
+ *   in observe mode and `deny` in enforce mode. R1-R4 and registry-unavailable
+ *   are hard `deny` in every mode.
  */
 export function evaluatePolicy(envelope, context = {}) {
   if (!isObject(envelope)) throw new PolicyInputError("E_PROTO", "envelope must be an object");
   if (!isObject(context)) throw new PolicyInputError("E_PROTO", "context must be an object");
-  const mode = context.mode === undefined ? "observe" : context.mode;
-  if (mode === "enforce") {
-    throw new PolicyInputError("E_UNSUPPORTED", "enforce mode is NOT_IMPLEMENTED in the observe slice");
-  }
+  const mode = context.mode === undefined ? DEFAULT_POLICY_MODE : context.mode;
   if (!POLICY_MODES.includes(mode)) {
-    throw new PolicyInputError("E_PROTO", "context.mode must be off or observe");
+    throw new PolicyInputError("E_PROTO", "context.mode must be off, observe or enforce");
   }
   const direction = context.direction === undefined ? "receive" : context.direction;
   if (direction !== "receive" && direction !== "send") {
@@ -352,16 +359,30 @@ export function evaluatePolicy(envelope, context = {}) {
     return decide(mode, "E_REALM_DENIED", "sender_realm_not_local", checks, audit);
   }
   if (crossRealm) {
-    // Grant evaluation is deferred by O9. No grant is usable in this slice, so
-    // even a syntactically valid grant reference stays fail-closed.
-    checks.realm = "cross_realm_grant_required";
-    return decide(
-      mode,
-      "E_REALM_DENIED",
-      policy.grant_id === null ? "grant_missing" : "grant_not_implemented",
-      checks,
-      audit
-    );
+    // Cross-realm role delivery requires a grant. The grant is resolved by the
+    // caller from the local grant store (registry.checkGrant) and passed as a
+    // decision; the evaluator never trusts `grant_id` on its own. RIK signature
+    // verification of the grant record is NOT implemented in this slice, so a
+    // grant is only as trustworthy as the local store.
+    const grant = isObject(context.grant) ? context.grant : null;
+    if (grant === null) {
+      checks.realm = "cross_realm_grant_required";
+      return decide(
+        mode,
+        "E_REALM_DENIED",
+        policy.grant_id === null ? "grant_missing" : "grant_unchecked",
+        checks,
+        audit
+      );
+    }
+    if (grant.allowed !== true) {
+      checks.realm = "cross_realm_grant_denied";
+      const code = typeof grant.code === "string" ? grant.code : "E_REALM_DENIED";
+      const reason = typeof grant.reason === "string" ? grant.reason : "grant_denied";
+      return decide(mode, code, reason, checks, audit);
+    }
+    checks.realm = "cross_realm_granted";
+    return decide(mode, null, null, checks, audit);
   }
   checks.realm = "same_realm";
 
