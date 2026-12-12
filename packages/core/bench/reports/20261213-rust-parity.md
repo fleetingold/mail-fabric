@@ -53,4 +53,3 @@ Same-host local transport with the mf/0 frame, hello handshake, Ed25519 envelope
 ## Raw data
 
 Raw JSON is written outside the repository; see the evidence directory for `bench-transport-matrix-round3.json` and its SHA256 in `MANIFEST.md`.
-
