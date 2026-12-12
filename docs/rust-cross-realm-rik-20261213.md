@@ -154,7 +154,7 @@ store/trust fixtures. No fixture was regenerated or modified in this branch.
 ## Verify / rollback
 
 ```powershell
-cd C:\Users\USER\source\repos\mail-fabric-rust-rik\packages\core\impl\rust
+cd <worktree: mail-fabric-rust-rik>\packages\core\impl\rust
 cargo test
 cargo build --release --locked
 node ..\node\test\cross-realm-rik.test.mjs   # from packages/core/impl/rust
