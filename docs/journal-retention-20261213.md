@@ -5,7 +5,7 @@ hardening slice for the test/P2 transport journal, not a protocol change: `spec/
 untouched and `mf/1.0.0` (wire `mf/0`) still verifies against its freeze manifest. No push,
 no production path, no mailbox/role/credential access.
 
-Base: `6e1262a` (`master`). Worktree: `C:/Users/USER/source/repos/mail-fabric-journal`,
+Base: `6e1262a` (`master`). Worktree: sibling `..\mail-fabric-journal`,
 branch `feat/journal-retention`.
 
 ## What changed
@@ -129,21 +129,27 @@ assumes it is the only writer; stop the server before applying it against a live
 ## Tests and evidence
 
 All state directories are fresh OS temp directories; no mailbox, role, credential, DPAPI or
-production path is read. Evidence root:
-`C:/Users/USER/obs/evidence/journal-retention-20261213`.
+production path is read. Evidence root: `$HOME/obs/evidence/journal-retention-20261213`
+(outside the repository; host-specific absolute paths are intentionally not committed).
 
 | Check | Command | Result |
 |---|---|---|
-| Node focused journal tests | `node --test packages/core/impl/node/test/journal-retention.test.mjs` | 9/9 pass |
-| Node full suite | `npm test` | 86 tests, 85 pass, 1 skipped (win32 unix socket), 0 fail |
+| Node focused journal tests | `node --test packages/core/impl/node/test/journal-retention.test.mjs` | 10/10 pass |
+| Node full suite | `npm test` | 87 tests, 86 pass, 1 skipped (win32 unix socket), 0 fail |
 | Go full suite | `go test ./... -count=1` (in `packages/core/impl/go`) | 5 packages pass, 0 fail |
 | Node L1 | `npm run conformance:node` | 161 pass, 0 fail, 9 skipped |
 | L2 Node | `node packages/core/conformance/l2/run-l2.mjs --impl node` | 11/11 pass |
 | L2 Go | `node packages/core/conformance/l2/run-l2.mjs --impl go` | 11/11 pass |
 | Spec freeze | `npm run verify:freeze` | 20/20 artifacts match |
 | Boundary | `npm run boundary:check` | PASS |
-| Hygiene | `npm run hygiene:check` | PASS |
-| L3 Node/Go/Rust | `node packages/core/conformance/l3/run-l3.mjs --json <evidence>/l3.json --junit <evidence>/l3.xml --evidence <evidence>` | 184/184 pass, 0 fail (2026-12-13 03:00:38 +08) |
+| Hygiene | `npm run hygiene:check` | PASS (0 private paths) |
+| L3 Node/Go/Rust | `node packages/core/conformance/l3/run-l3.mjs --json <evidence>/l3.json --junit <evidence>/l3.xml --evidence <evidence>` | 184/184 pass, 0 fail (2026-12-13 03:05:39–03:05:53 +08) |
+| Cross-read Node→Go | Node journal (1 sealed + active, 4 records) read by Go `transport-spool` | same spool order (`<evidence>/xread-compare.txt`) |
+
+Takeover verification (2026-12-13 03:03–03:06 +08): the slice was independently rerun after
+taking over the worktree. The conformance runner edit present in the original WIP was
+reverted, so this branch changes no `spec/` or `conformance/` file; the L3 count above is from
+the base runner. The final Node/Go unit runs and the L3 run used the tree described here.
 
 Focused coverage:
 
@@ -157,12 +163,14 @@ Focused coverage:
 - size retention deletes oldest sealed segments, never the active file, and reports
   `over_cap` for an oversized active record;
 - sealed incomplete-tail fail-closed vs active-tail recovery;
-- `apply_on_open` server wiring;
+- `apply_on_open` true applies and reloads; false reports the same plan but leaves every file
+  byte-identical and records no applied maintenance;
 - maintenance CLI dry-run/apply.
 
 A cross-read check also passed: a Node-written journal (one sealed segment + active file,
 4 records) was read by the Go `transport-spool` command with the same spool order; this is
 not a protocol guarantee, only evidence that the shared internal record shape is compatible.
+The command output is kept in `<evidence>/xread-compare.txt` (`same: true`).
 
 ## Not done / follow-ups
 
