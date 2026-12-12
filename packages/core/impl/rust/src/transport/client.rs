@@ -1,6 +1,6 @@
-// Minimal mf/0 transport client for interop tests and CLI receipts. It uses the
-// same frame, hello and pinned-CA TLS semantics as the server and never signs or
-// mutates an envelope.
+// Minimal mf/0 transport client for interop tests, the outbox and CLI receipts.
+// It uses the same frame, hello and pinned-CA TLS semantics as the server and
+// never signs or mutates an envelope.
 
 use std::time::Duration;
 
@@ -8,7 +8,7 @@ use serde_json::value::RawValue;
 use serde_json::{json, Value};
 
 use super::endpoint::{parse_endpoint, upgrade_tls_endpoint};
-use super::stream::connect_conn;
+use super::stream::{connect_conn, Conn};
 use super::{Error, Result};
 
 #[derive(Debug, Clone)]
@@ -22,7 +22,21 @@ pub struct SendOptions {
     pub timeout: Duration,
 }
 
-fn read_frame_value(conn: &mut super::stream::Conn) -> Result<Value> {
+#[derive(Debug, Clone)]
+pub struct ConnectOptions {
+    pub endpoint: String,
+    pub tls: bool,
+    pub tls_ca: String,
+    pub tls_server_name: String,
+    pub timeout: Duration,
+}
+
+pub struct Client {
+    pub conn: Conn,
+    pub hello: Value,
+}
+
+fn read_frame_value(conn: &mut Conn) -> Result<Value> {
     let body = conn.read_frame()?;
     serde_json::from_slice(&body)
         .map_err(|err| Error::proto(format!("response is not an object: {err}")))
@@ -43,99 +57,154 @@ fn frame_error(value: &Value) -> (String, String) {
     (code, message)
 }
 
+impl Client {
+    pub fn connect(options: &ConnectOptions) -> Result<Self> {
+        let endpoint_text = if options.tls {
+            upgrade_tls_endpoint(&options.endpoint)?
+        } else {
+            options.endpoint.clone()
+        };
+        let endpoint = parse_endpoint(&endpoint_text)?;
+        let timeout = if options.timeout.is_zero() {
+            Duration::from_secs(10)
+        } else {
+            options.timeout
+        };
+        let mut conn = connect_conn(
+            &endpoint,
+            &options.tls_ca,
+            &options.tls_server_name,
+            timeout,
+        )?;
+        let client_hello = json!({
+            "type": "hello",
+            "v": 0,
+            "version": { "min": 0, "max": 0 },
+            "impl": "rust-client",
+            "capabilities": ["ack", "dedup"],
+            "transport": { "binding": endpoint.binding, "tls": conn.tls.clone() },
+        });
+        if let Err(err) = conn.write_frame(&client_hello).and_then(|()| conn.flush()) {
+            conn.close();
+            return Err(err);
+        }
+        let hello = match read_frame_value(&mut conn) {
+            Ok(value) => value,
+            Err(err) => {
+                conn.close();
+                return Err(err);
+            }
+        };
+        if hello.get("type").and_then(Value::as_str) == Some("error") {
+            let (code, message) = frame_error(&hello);
+            conn.close();
+            return Err(Error::new(code, message));
+        }
+        if hello.get("type").and_then(Value::as_str) != Some("hello") {
+            conn.close();
+            return Err(Error::proto("server did not answer hello"));
+        }
+        Ok(Self { conn, hello })
+    }
+
+    pub fn send_envelope(&mut self, envelope: &[u8], stream_id: i64) -> Result<Value> {
+        if envelope.is_empty() {
+            return Err(Error::proto("envelope is empty"));
+        }
+        if let Err(err) = super::json::strict_validate(envelope) {
+            return Err(Error::proto(format!("envelope is not strict JSON: {err}")));
+        }
+        let text = std::str::from_utf8(envelope)
+            .map_err(|_| Error::proto("envelope is not valid UTF-8"))?
+            .to_string();
+        if !serde_json::from_str::<Value>(&text)
+            .map(|value| value.is_object())
+            .unwrap_or(false)
+        {
+            return Err(Error::proto("envelope must be one JSON object"));
+        }
+        let raw = RawValue::from_string(text)
+            .map_err(|err| Error::proto(format!("cannot retain envelope bytes: {err}")))?;
+        let frame = json!({
+            "type": "envelope",
+            "v": 0,
+            "stream_id": stream_id,
+            "envelope": raw,
+        });
+        self.conn.write_frame(&frame)?;
+        self.conn.flush()?;
+        let ack = read_frame_value(&mut self.conn)?;
+        if ack.get("type").and_then(Value::as_str) == Some("error") {
+            let (code, message) = frame_error(&ack);
+            return Err(Error::new(code, message));
+        }
+        if ack.get("type").and_then(Value::as_str) != Some("ack") {
+            return Err(Error::proto("response is not an ack or error frame"));
+        }
+        Ok(ack)
+    }
+
+    pub fn close(&mut self) {
+        self.conn.close();
+    }
+}
+
 pub fn send(options: &SendOptions) -> Result<Value> {
-    let endpoint_text = if options.tls {
-        upgrade_tls_endpoint(&options.endpoint)?
-    } else {
-        options.endpoint.clone()
-    };
-    let endpoint = parse_endpoint(&endpoint_text)?;
     let timeout = if options.timeout.is_zero() {
         Duration::from_secs(10)
     } else {
         options.timeout
     };
-    let mut conn = connect_conn(&endpoint, &options.tls_ca, &options.tls_server_name, timeout)?;
-    let client_hello = json!({
-        "type": "hello",
-        "v": 0,
-        "version": { "min": 0, "max": 0 },
-        "impl": "rust-client",
-        "capabilities": ["ack", "dedup"],
-        "transport": { "binding": endpoint.binding, "tls": conn.tls },
-    });
-    conn.write_frame(&client_hello)?;
-    conn.flush()?;
-    let hello = read_frame_value(&mut conn)?;
-    if hello.get("type").and_then(Value::as_str) == Some("error") {
-        let (code, message) = frame_error(&hello);
-        conn.close();
-        return Err(Error::new(code, message));
-    }
-    if hello.get("type").and_then(Value::as_str) != Some("hello") {
-        conn.close();
-        return Err(Error::proto("server did not answer hello"));
-    }
+    let mut client = Client::connect(&ConnectOptions {
+        endpoint: options.endpoint.clone(),
+        tls: options.tls,
+        tls_ca: options.tls_ca.clone(),
+        tls_server_name: options.tls_server_name.clone(),
+        timeout,
+    })?;
     if options.handshake_only {
         let result = json!({
             "ok": true,
-            "hello": hello,
-            "binding": conn.binding,
-            "tls": conn.tls,
+            "hello": client.hello.clone(),
+            "binding": client.conn.binding.clone(),
+            "tls": client.conn.tls.clone(),
         });
-        conn.close();
+        client.close();
         return Ok(result);
     }
     if options.envelope_file.is_empty() {
-        conn.close();
+        client.close();
         return Err(Error::proto(
             "transport-send requires --envelope-file or --handshake-only",
         ));
     }
-    let envelope_bytes = std::fs::read(&options.envelope_file)
-        .map_err(|err| Error::proto(format!("cannot read envelope file: {err}")))?;
+    let envelope_bytes = match std::fs::read(&options.envelope_file) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            client.close();
+            return Err(Error::proto(format!("cannot read envelope file: {err}")));
+        }
+    };
     if let Err(err) = super::json::strict_validate(&envelope_bytes) {
-        conn.close();
+        client.close();
         return Err(Error::proto(format!(
             "envelope file is not strict JSON: {err}"
         )));
     }
-    let envelope_text = String::from_utf8(envelope_bytes)
-        .map_err(|_| Error::proto("envelope file is not valid UTF-8"))?;
-    if !serde_json::from_str::<Value>(&envelope_text)
-        .map(|value| value.is_object())
-        .unwrap_or(false)
-    {
-        conn.close();
-        return Err(Error::proto("envelope file must be one JSON object"));
-    }
-    let raw = RawValue::from_string(envelope_text)
-        .map_err(|err| Error::proto(format!("cannot retain envelope bytes: {err}")))?;
-    let frame = json!({
-        "type": "envelope",
-        "v": 0,
-        "stream_id": 0,
-        "envelope": raw,
-    });
-    conn.write_frame(&frame)?;
-    conn.flush()?;
-    let ack = read_frame_value(&mut conn)?;
-    if ack.get("type").and_then(Value::as_str) == Some("error") {
-        let (code, message) = frame_error(&ack);
-        conn.close();
-        return Err(Error::new(code, message));
-    }
-    if ack.get("type").and_then(Value::as_str) != Some("ack") {
-        conn.close();
-        return Err(Error::proto("response is not an ack or error frame"));
-    }
+    let ack = match client.send_envelope(&envelope_bytes, 0) {
+        Ok(ack) => ack,
+        Err(err) => {
+            client.close();
+            return Err(err);
+        }
+    };
     let result = json!({
         "ok": true,
-        "hello": hello,
-        "binding": conn.binding,
-        "tls": conn.tls,
+        "hello": client.hello.clone(),
+        "binding": client.conn.binding.clone(),
+        "tls": client.conn.tls.clone(),
         "ack": ack,
     });
-    conn.close();
+    client.close();
     Ok(result)
 }

@@ -1,6 +1,8 @@
 // Stream layering for the Rust transport: plain loopback TCP, rustls over TCP,
-// and RFC 6455 over either. `Conn` is the only type the server/client code
-// needs; it carries the resolved binding and negotiated TLS facts.
+// Windows named pipe, POSIX AF_UNIX and RFC 6455 over TCP/TLS. `Conn` is the
+// only type the server/client code needs; it carries the resolved binding and
+// negotiated TLS facts. The byte stream changes per binding; frame, hello,
+// envelope admission and the journal do not.
 
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream};
@@ -10,7 +12,11 @@ use rustls::{ClientConnection, ServerConnection, StreamOwned};
 use serde_json::{json, Value};
 
 use super::endpoint::Endpoint;
+#[cfg(windows)]
+use super::pipe;
 use super::tls;
+#[cfg(unix)]
+use super::unix;
 use super::ws;
 use super::{protocol, Error, Result};
 
@@ -34,6 +40,13 @@ impl ReadWrite for TcpStream {
 
     fn shutdown(&mut self) {
         let _ = TcpStream::shutdown(self, Shutdown::Both);
+    }
+
+    fn take_error(&mut self) -> Option<Error> {
+        match TcpStream::take_error(self) {
+            Ok(Some(err)) => Some(Error::new("E_IO", format!("TCP socket error: {err}"))),
+            _ => None,
+        }
     }
 }
 
@@ -116,6 +129,101 @@ impl ReadWrite for TlsConn {
     }
 }
 
+// The raw transport stream before any TLS/WebSocket wrapping. Named pipe and
+// Unix socket carry exactly one byte stream and have no TLS layer; only TCP can
+// be upgraded.
+pub enum RawConn {
+    Tcp(TcpStream),
+    #[cfg(windows)]
+    Pipe(pipe::PipeStream),
+    #[cfg(unix)]
+    Unix(unix::UnixStream),
+}
+
+impl Read for RawConn {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        match self {
+            RawConn::Tcp(stream) => stream.read(out),
+            #[cfg(windows)]
+            RawConn::Pipe(stream) => stream.read(out),
+            #[cfg(unix)]
+            RawConn::Unix(stream) => stream.read(out),
+        }
+    }
+}
+
+impl Write for RawConn {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        match self {
+            RawConn::Tcp(stream) => stream.write(data),
+            #[cfg(windows)]
+            RawConn::Pipe(stream) => stream.write(data),
+            #[cfg(unix)]
+            RawConn::Unix(stream) => stream.write(data),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            RawConn::Tcp(stream) => stream.flush(),
+            #[cfg(windows)]
+            RawConn::Pipe(stream) => stream.flush(),
+            #[cfg(unix)]
+            RawConn::Unix(stream) => stream.flush(),
+        }
+    }
+}
+
+impl ReadWrite for RawConn {
+    fn set_read_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
+        match self {
+            RawConn::Tcp(stream) => stream.set_read_timeout(timeout),
+            #[cfg(windows)]
+            RawConn::Pipe(stream) => stream.set_read_timeout(timeout),
+            #[cfg(unix)]
+            RawConn::Unix(stream) => stream.set_read_timeout(timeout),
+        }
+    }
+
+    fn set_write_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
+        match self {
+            RawConn::Tcp(stream) => stream.set_write_timeout(timeout),
+            #[cfg(windows)]
+            RawConn::Pipe(stream) => stream.set_write_timeout(timeout),
+            #[cfg(unix)]
+            RawConn::Unix(stream) => stream.set_write_timeout(timeout),
+        }
+    }
+
+    fn shutdown(&mut self) {
+        match self {
+            RawConn::Tcp(stream) => stream.shutdown(),
+            #[cfg(windows)]
+            RawConn::Pipe(stream) => stream.shutdown(),
+            #[cfg(unix)]
+            RawConn::Unix(stream) => stream.shutdown(),
+        }
+    }
+
+    fn take_error(&mut self) -> Option<Error> {
+        match self {
+            RawConn::Tcp(stream) => stream.take_error(),
+            #[cfg(windows)]
+            RawConn::Pipe(_) => None,
+            #[cfg(unix)]
+            RawConn::Unix(_) => None,
+        }
+    }
+}
+
+impl RawConn {
+    pub fn set_nodelay(&self) {
+        if let RawConn::Tcp(stream) = self {
+            let _ = stream.set_nodelay(true);
+        }
+    }
+}
+
 pub struct Conn {
     pub stream: Box<dyn ReadWrite>,
     pub binding: String,
@@ -159,7 +267,7 @@ fn plain_facts() -> Value {
     json!({ "active": false })
 }
 
-pub fn accept_conn(
+fn wrap_tcp(
     tcp: TcpStream,
     endpoint: &Endpoint,
     server_material: Option<&tls::ServerMaterial>,
@@ -169,7 +277,12 @@ pub fn accept_conn(
             .ok_or_else(|| Error::new("E_TLS_CONFIG", "TLS server material is not loaded"))?;
         let handshake = tls::server_handshake(tcp, &material.config, Duration::from_secs(30))?;
         let facts = handshake.facts.clone();
-        (Box::new(TlsConn { side: TlsSide::Server(handshake.stream) }), facts)
+        (
+            Box::new(TlsConn {
+                side: TlsSide::Server(handshake.stream),
+            }),
+            facts,
+        )
     } else {
         (Box::new(tcp), plain_facts())
     };
@@ -185,7 +298,29 @@ pub fn accept_conn(
     })
 }
 
-pub fn connect_conn(
+pub fn accept_conn(
+    raw: RawConn,
+    endpoint: &Endpoint,
+    server_material: Option<&tls::ServerMaterial>,
+) -> Result<Conn> {
+    match raw {
+        RawConn::Tcp(tcp) => wrap_tcp(tcp, endpoint, server_material),
+        #[cfg(windows)]
+        RawConn::Pipe(stream) => Ok(Conn {
+            stream: Box::new(stream),
+            binding: endpoint.binding.to_string(),
+            tls: plain_facts(),
+        }),
+        #[cfg(unix)]
+        RawConn::Unix(stream) => Ok(Conn {
+            stream: Box::new(stream),
+            binding: endpoint.binding.to_string(),
+            tls: plain_facts(),
+        }),
+    }
+}
+
+fn connect_tcp(
     endpoint: &Endpoint,
     ca_file: &str,
     server_name: &str,
@@ -210,7 +345,12 @@ pub fn connect_conn(
         let material = tls::load_client_material(ca_file, server_name)?;
         let handshake = tls::client_handshake(tcp, &material, timeout)?;
         let facts = handshake.facts.clone();
-        (Box::new(TlsConn { side: TlsSide::Client(handshake.stream) }), facts)
+        (
+            Box::new(TlsConn {
+                side: TlsSide::Client(handshake.stream),
+            }),
+            facts,
+        )
     } else {
         (Box::new(tcp), plain_facts())
     };
@@ -225,4 +365,57 @@ pub fn connect_conn(
         binding: endpoint.binding.to_string(),
         tls: tls_facts,
     })
+}
+
+#[cfg(windows)]
+fn connect_pipe(endpoint: &Endpoint, timeout: Duration) -> Result<Conn> {
+    let stream = pipe::dial(&endpoint.path, timeout)?;
+    Ok(Conn {
+        stream: Box::new(stream),
+        binding: endpoint.binding.to_string(),
+        tls: plain_facts(),
+    })
+}
+
+#[cfg(not(windows))]
+fn connect_pipe(_endpoint: &Endpoint, _timeout: Duration) -> Result<Conn> {
+    Err(Error::new(
+        "E_UNSUPPORTED",
+        "named-pipe NOT_IMPLEMENTED: named-pipe is a Windows-only binding",
+    ))
+}
+
+#[cfg(unix)]
+fn connect_unix(endpoint: &Endpoint, timeout: Duration) -> Result<Conn> {
+    let stream = unix::connect(&endpoint.path, timeout)?;
+    Ok(Conn {
+        stream: Box::new(stream),
+        binding: endpoint.binding.to_string(),
+        tls: plain_facts(),
+    })
+}
+
+#[cfg(not(unix))]
+fn connect_unix(_endpoint: &Endpoint, _timeout: Duration) -> Result<Conn> {
+    Err(Error::new(
+        "E_UNSUPPORTED",
+        "unix-socket NOT_IMPLEMENTED: AF_UNIX is not available in this Rust build",
+    ))
+}
+
+pub fn connect_conn(
+    endpoint: &Endpoint,
+    ca_file: &str,
+    server_name: &str,
+    timeout: Duration,
+) -> Result<Conn> {
+    match endpoint.kind {
+        "tcp" | "tls" | "ws" | "wss" => connect_tcp(endpoint, ca_file, server_name, timeout),
+        "pipe" => connect_pipe(endpoint, timeout),
+        "unix" => connect_unix(endpoint, timeout),
+        other => Err(Error::new(
+            "E_UNSUPPORTED",
+            format!("unsupported transport kind {other}"),
+        )),
+    }
 }

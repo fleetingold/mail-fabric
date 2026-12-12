@@ -18,10 +18,12 @@ import {
   makeRik,
   makeIdentity,
   makeEnvelope,
+  makeReceipt,
   writeTrustFile,
   writeJsonFile,
   tamperSignature,
   SESSION_ID,
+  RECEIVER_SESSION_ID,
 } from "../../../conformance/l3/fixtures.mjs";
 import { makeTestCa, writeTlsMaterial } from "../../../conformance/l3/tls-fixtures.mjs";
 import { loadSpec } from "../../../conformance/lib/spec.mjs";
@@ -50,6 +52,11 @@ function cleanup(dir) {
   } catch {}
 }
 
+function pipeEndpoint(tag) {
+  const suffix = `${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  return `pipe://mf-rust-interop-${tag}-${suffix}`;
+}
+
 const cases = [];
 
 async function check(name, fn) {
@@ -75,6 +82,9 @@ function startServer({ impl, listen, trustFile, stateDir, tlsMaterial = null, en
     command = process.execPath;
     args.unshift(nodeMain);
     cwd = path.join(coreRoot, "impl", "node");
+  } else if (impl === "go") {
+    command = goBin;
+    cwd = path.join(coreRoot, "impl", "go");
   } else {
     throw new Error(`unknown server impl ${impl}`);
   }
@@ -262,7 +272,10 @@ async function main() {
   const trustFile = writeTrustFile(worldDir, [rik]);
   const tls = writeTlsMaterial(path.join(worldDir, "tls"), { ca: makeTestCa(), prefix: "interop" });
   const otherCa = writeTlsMaterial(path.join(worldDir, "other"), { ca: makeTestCa(), prefix: "other" });
-  const world = { identity, trustFile, tls, otherCa };
+  const receiverRik = makeRik("wsl-b", "rik-wsl-b-rust-interop");
+  const receiver = makeIdentity({ rik: receiverRik, subject: { kind: "session", id: RECEIVER_SESSION_ID } });
+  const receiptTrustFile = writeTrustFile(path.join(worldDir, "receipt-trust"), [rik, receiverRik]);
+  const world = { identity, trustFile, tls, otherCa, receiver, receiptTrustFile };
 
   try {
     // Plain loopback IPC: Node and Rust clients against the Rust server.
@@ -460,6 +473,283 @@ async function main() {
       } finally {
         await stopServer(server);
         cleanup(dir);
+      }
+    });
+
+    // Windows named pipe: Rust server with Node/Go clients, then Rust client
+    // with Node/Go servers. These are real processes on both sides, not a
+    // status probe.
+    if (process.platform === "win32") {
+      await check("named-pipe.node-client.rust-server", async () => {
+        const dir = tempDir("pipe-node-rust");
+        const endpoint = pipeEndpoint("node-rust");
+        const server = startServer({ impl: "rust", listen: endpoint, trustFile, stateDir: path.join(dir, "state") });
+        try {
+          const ready = await server.ready;
+          assert.equal(ready.impl, "rust");
+          assert.equal(ready.binding, "named-pipe");
+          assert.equal(ready.endpoint, endpoint);
+          const client = await TransportClient.connect({ endpoint: ready.endpoint });
+          try {
+            assert.equal(client.hello.impl, "rust");
+            assert.equal(client.hello.transport.binding, "named-pipe");
+            const envelope = makeEnvelope(identity, { body: "node client over rust pipe" });
+            assertAck(await client.sendEnvelope(envelope), envelope.id, "accepted");
+            assertAck(await client.sendEnvelope(envelope), envelope.id, "duplicate");
+          } finally {
+            client.close();
+          }
+          return ready.endpoint;
+        } finally {
+          await stopServer(server);
+          cleanup(dir);
+        }
+      });
+
+      await check("named-pipe.go-client.rust-server", async () => {
+        const dir = tempDir("pipe-go-rust");
+        const endpoint = pipeEndpoint("go-rust");
+        const server = startServer({ impl: "rust", listen: endpoint, trustFile, stateDir: path.join(dir, "state") });
+        try {
+          const ready = await server.ready;
+          const envelope = makeEnvelope(identity, { body: "go client over rust pipe" });
+          const result = await runGoClient(ready.endpoint, envelope, dir);
+          assertAck(result.ack, envelope.id, "accepted");
+          const duplicate = await runGoClient(ready.endpoint, envelope, dir);
+          assertAck(duplicate.ack, envelope.id, "duplicate");
+          return ready.endpoint;
+        } finally {
+          await stopServer(server);
+          cleanup(dir);
+        }
+      });
+
+      await check("named-pipe.rust-client.node-server", async () => {
+        const dir = tempDir("pipe-rust-node");
+        const endpoint = pipeEndpoint("rust-node");
+        const server = startServer({ impl: "node", listen: endpoint, trustFile, stateDir: path.join(dir, "state") });
+        try {
+          const ready = await server.ready;
+          assert.equal(ready.binding, "named-pipe");
+          const envelope = makeEnvelope(identity, { body: "rust client over node pipe" });
+          const result = await sendRustClient(ready.endpoint, envelope, dir);
+          assertAck(result.ack, envelope.id, "accepted");
+          return ready.endpoint;
+        } finally {
+          await stopServer(server);
+          cleanup(dir);
+        }
+      });
+
+      await check("named-pipe.rust-client.go-server", async () => {
+        const dir = tempDir("pipe-rust-go");
+        const endpoint = pipeEndpoint("rust-go");
+        const server = startServer({ impl: "go", listen: endpoint, trustFile, stateDir: path.join(dir, "state") });
+        try {
+          const ready = await server.ready;
+          assert.equal(ready.binding, "named-pipe");
+          const envelope = makeEnvelope(identity, { body: "rust client over go pipe" });
+          const result = await sendRustClient(ready.endpoint, envelope, dir);
+          assertAck(result.ack, envelope.id, "accepted");
+          return ready.endpoint;
+        } finally {
+          await stopServer(server);
+          cleanup(dir);
+        }
+      });
+    }
+
+    // Sender outbox and receipt state machine parity against a real Rust
+    // server. The CLI is the same surface Node/Go expose in L3.
+    const outboxDir = tempDir("outbox-parity");
+    const outboxServerDir = path.join(outboxDir, "server");
+    const outboxClientDir = path.join(outboxDir, "client");
+    const outboxEnvelope = makeEnvelope(identity, { body: "rust outbox accepted" });
+    const outboxFile = writeJsonFile(outboxClientDir, "envelope.json", outboxEnvelope);
+    const outboxServer = startServer({
+      impl: "rust",
+      listen: "tcp://127.0.0.1:0",
+      trustFile,
+      stateDir: outboxServerDir,
+    });
+    try {
+      const ready = await outboxServer.ready;
+      const deliver = () =>
+        runRust([
+          "transport-deliver", "--endpoint", ready.endpoint,
+          "--envelope-file", outboxFile, "--state-dir", outboxClientDir,
+          "--max-attempts", "2", "--backoff-ms", "10",
+        ]);
+
+      await check("rust-outbox.deliver.accepted", async () => {
+        const result = await deliver();
+        assert.equal(result.code, 0, result.stderr);
+        assert.equal(result.json.state, "accepted");
+        assert.equal(result.json.attempts, 1);
+        assert.equal(result.json.receipt_state, "accepted");
+        const spool = await runRust(["transport-spool", "--state-dir", outboxServerDir]);
+        assert.equal(spool.json.items.length, 1);
+        return "accepted, attempts=1, receipt_state=accepted";
+      });
+
+      await check("rust-outbox.deliver.idempotent-resume", async () => {
+        const result = await deliver();
+        assert.equal(result.code, 0, result.stderr);
+        assert.equal(result.json.state, "accepted");
+        assert.equal(result.json.attempts, 1);
+        const spool = await runRust(["transport-spool", "--state-dir", outboxServerDir]);
+        assert.equal(spool.json.items.length, 1);
+        return "terminal accepted record unchanged, one journal record";
+      });
+
+      const rejectedEnvelope = tamperSignature(makeEnvelope(identity, { body: "rust outbox rejected" }));
+      const rejectedFile = writeJsonFile(outboxClientDir, "rejected.json", rejectedEnvelope);
+      await check("rust-outbox.deliver.rejected", async () => {
+        const result = await runRust([
+          "transport-deliver", "--endpoint", ready.endpoint,
+          "--envelope-file", rejectedFile, "--state-dir", outboxClientDir,
+          "--max-attempts", "2", "--backoff-ms", "10",
+        ]);
+        assert.equal(result.code, 2, result.stderr);
+        assert.equal(result.json.state, "rejected");
+        assert.equal(result.json.last_ack_code, "E_SIGNATURE");
+        const spool = await runRust(["transport-spool", "--state-dir", outboxServerDir]);
+        assert.equal(spool.json.items.length, 1);
+        return "rejected, E_SIGNATURE, no journal record";
+      });
+
+      const deliveredReceipt = makeReceipt({
+        identity: receiver,
+        original: outboxEnvelope,
+        state: "delivered",
+      });
+      const deliveredReceiptFile = writeJsonFile(outboxClientDir, "receipt-delivered.json", deliveredReceipt);
+      await check("rust-receipt.accepted-to-delivered", async () => {
+        const result = await runRust([
+          "transport-receipt-apply", "--state-dir", outboxClientDir,
+          "--trust", receiptTrustFile, "--receipt-file", deliveredReceiptFile,
+        ]);
+        assert.equal(result.code, 0, result.stderr);
+        assert.equal(result.json.state, "delivered");
+        assert.equal(result.json.previous, "accepted");
+        return "accepted -> delivered";
+      });
+
+      await check("rust-receipt.duplicate-noop", async () => {
+        const result = await runRust([
+          "transport-receipt-apply", "--state-dir", outboxClientDir,
+          "--trust", receiptTrustFile, "--receipt-file", deliveredReceiptFile,
+        ]);
+        assert.equal(result.code, 0, result.stderr);
+        assert.equal(result.json.duplicate, true);
+        assert.equal(result.json.state, "delivered");
+        return "duplicate receipt id is a no-op";
+      });
+
+      const consumedReceipt = makeReceipt({
+        identity: receiver,
+        original: outboxEnvelope,
+        state: "consumed",
+      });
+      const consumedReceiptFile = writeJsonFile(outboxClientDir, "receipt-consumed.json", consumedReceipt);
+      await check("rust-receipt.delivered-to-consumed", async () => {
+        const result = await runRust([
+          "transport-receipt-apply", "--state-dir", outboxClientDir,
+          "--trust", receiptTrustFile, "--receipt-file", consumedReceiptFile,
+        ]);
+        assert.equal(result.code, 0, result.stderr);
+        assert.equal(result.json.state, "consumed");
+        assert.equal(result.json.terminal, true);
+        return "delivered -> consumed";
+      });
+
+      await check("rust-receipt.terminal-backwards.rejected", async () => {
+        const backwards = makeReceipt({ identity: receiver, original: outboxEnvelope, state: "delivered" });
+        const file = writeJsonFile(outboxClientDir, "receipt-backwards.json", backwards);
+        const result = await runRust([
+          "transport-receipt-apply", "--state-dir", outboxClientDir,
+          "--trust", receiptTrustFile, "--receipt-file", file,
+        ]);
+        assert.equal(result.code, 2);
+        const state = await runRust([
+          "transport-receipt-state", "--state-dir", outboxClientDir,
+          "--msg-id", outboxEnvelope.id,
+        ]);
+        assert.equal(state.json.state.state, "consumed");
+        return "terminal state unchanged";
+      });
+
+      await check("rust-receipt.signature-failure.no-update", async () => {
+        const tampered = tamperSignature(
+          makeReceipt({ identity: receiver, original: outboxEnvelope, state: "delivered" })
+        );
+        const file = writeJsonFile(outboxClientDir, "receipt-tampered.json", tampered);
+        const result = await runRust([
+          "transport-receipt-apply", "--state-dir", outboxClientDir,
+          "--trust", receiptTrustFile, "--receipt-file", file,
+        ]);
+        assert.equal(result.code, 2);
+        const state = await runRust([
+          "transport-receipt-state", "--state-dir", outboxClientDir,
+          "--msg-id", outboxEnvelope.id,
+        ]);
+        assert.equal(state.json.state.state, "consumed");
+        return "signature failure did not change state";
+      });
+    } finally {
+      await stopServer(outboxServer);
+      cleanup(outboxDir);
+    }
+
+    await check("rust-outbox.retry-after-append-crash", async () => {
+      const crashDir = tempDir("outbox-crash");
+      const crashState = tempDir("outbox-crash-client");
+      const crashEnvelope = makeEnvelope(identity, { body: "rust outbox crash after append" });
+      const crashFile = writeJsonFile(crashState, "envelope.json", crashEnvelope);
+      let crashing = startServer({
+        impl: "rust",
+        listen: "tcp://127.0.0.1:0",
+        trustFile,
+        stateDir: crashDir,
+        env: { MF_TRANSPORT_CRASH_AFTER_APPEND: "1" },
+      });
+      let restarted = null;
+      try {
+        const ready = await crashing.ready;
+        const first = await runRust([
+          "transport-deliver", "--endpoint", ready.endpoint,
+          "--envelope-file", crashFile, "--state-dir", crashState,
+          "--max-attempts", "1", "--backoff-ms", "10",
+        ]);
+        assert.equal(first.json.state, "pending", JSON.stringify(first.json));
+        const exited = await Promise.race([
+          crashing.exited,
+          new Promise((resolve) => setTimeout(() => resolve({ code: null }), 5000)),
+        ]);
+        assert.equal(exited.code, 99);
+        restarted = startServer({
+          impl: "rust",
+          listen: "tcp://127.0.0.1:0",
+          trustFile,
+          stateDir: crashDir,
+        });
+        const readyAgain = await restarted.ready;
+        const second = await runRust([
+          "transport-deliver", "--endpoint", readyAgain.endpoint,
+          "--envelope-file", crashFile, "--state-dir", crashState,
+          "--max-attempts", "3", "--backoff-ms", "10",
+        ]);
+        assert.equal(second.code, 0, second.stderr);
+        assert.equal(second.json.state, "duplicate");
+        assert.equal(second.json.attempts, 2);
+        const spool = await runRust(["transport-spool", "--state-dir", crashDir]);
+        assert.equal(spool.json.items.length, 1);
+        return "pending -> duplicate after restart, one journal record";
+      } finally {
+        await stopServer(crashing);
+        await stopServer(restarted);
+        cleanup(crashDir);
+        cleanup(crashState);
       }
     });
 
@@ -716,8 +1006,17 @@ async function main() {
         assert.equal(result.json.bindings[binding].status, "IMPLEMENTED");
       }
       assert.equal(result.json.bindings.quic.status, "NOT_IMPLEMENTED");
-      assert.equal(result.json.bindings["unix-socket"].status, "NOT_IMPLEMENTED");
-      return "loopback+TLS+ws/wss implemented; quic/unix/pipe not";
+      assert.equal(
+        result.json.bindings["unix-socket"].status,
+        process.platform === "win32" ? "NOT_IMPLEMENTED" : "IMPLEMENTED"
+      );
+      assert.equal(
+        result.json.bindings["named-pipe"].status,
+        process.platform === "win32" ? "IMPLEMENTED" : "NOT_IMPLEMENTED"
+      );
+      assert.equal(result.json.outbox.status, "IMPLEMENTED");
+      assert.equal(result.json.receipts.status, "IMPLEMENTED");
+      return "loopback+TLS+ws/wss+platform-local binding+outbox/receipts implemented; quic not";
     });
 
     await check("quic.rust.fail-closed", async () => {

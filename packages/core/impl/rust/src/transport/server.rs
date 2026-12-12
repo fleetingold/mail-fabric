@@ -1,6 +1,7 @@
-// Loopback transport server for the Rust implementation. It speaks the frozen
-// mf/0 frame/hello/envelope protocol over tcp://, tls://, ws:// and wss:// and
-// reuses the same trust chain, replay cache and one-fsync journal as Node/Go.
+// Local transport server for the Rust implementation. It speaks the frozen mf/0
+// frame/hello/envelope protocol over tcp://, tls://, ws://, wss://, pipe://
+// (Windows) and unix:// (POSIX) and reuses the same trust chain, replay cache
+// and one-fsync journal as Node/Go.
 
 use std::net::TcpListener;
 use std::sync::Arc;
@@ -11,12 +12,16 @@ use serde_json::{json, Value};
 use super::endpoint::{canonical_endpoint_with_port, parse_endpoint, upgrade_tls_endpoint, Endpoint};
 use super::journal::Journal;
 use super::json::{is_realm, now_ms};
+#[cfg(windows)]
+use super::pipe;
 use super::protocol::{
     ack_frame, error_frame, frame_envelope, frame_type, new_connection_id,
 };
-use super::stream::{accept_conn, Conn};
+use super::stream::{accept_conn, Conn, RawConn};
 use super::tls::{self, ServerMaterial};
 use super::trust::{validate_envelope_chain, RejectKind, TrustStore};
+#[cfg(unix)]
+use super::unix;
 use super::{Error, Result};
 
 #[derive(Debug, Clone)]
@@ -38,6 +43,79 @@ struct State {
     broker: String,
     endpoint: Endpoint,
     tls_material: Option<ServerMaterial>,
+}
+
+enum Listener {
+    Tcp(TcpListener),
+    #[cfg(windows)]
+    Pipe(pipe::PipeListener),
+    #[cfg(unix)]
+    Unix(unix::UnixListener),
+}
+
+impl Listener {
+    fn accept(&mut self) -> Result<RawConn> {
+        match self {
+            Listener::Tcp(listener) => listener
+                .accept()
+                .map(|(stream, _)| RawConn::Tcp(stream))
+                .map_err(|err| Error::new("E_UNAVAILABLE", format!("accept failed: {err}"))),
+            #[cfg(windows)]
+            Listener::Pipe(listener) => listener.accept().map(RawConn::Pipe),
+            #[cfg(unix)]
+            Listener::Unix(listener) => listener.accept().map(RawConn::Unix),
+        }
+    }
+}
+
+fn bind_listener(endpoint: &Endpoint) -> Result<(Listener, String)> {
+    match endpoint.kind {
+        "tcp" | "tls" | "ws" | "wss" => {
+            let listener = TcpListener::bind((endpoint.host.as_str(), endpoint.port)).map_err(
+                |err| Error::new("E_UNAVAILABLE", format!("cannot bind listener: {err}")),
+            )?;
+            let local = listener.local_addr().map_err(|err| {
+                Error::new("E_INTERNAL", format!("cannot read listener address: {err}"))
+            })?;
+            if !local.ip().is_loopback() {
+                return Err(Error::proto("listener is not loopback"));
+            }
+            Ok((
+                Listener::Tcp(listener),
+                canonical_endpoint_with_port(endpoint, local.port()),
+            ))
+        }
+        "pipe" => {
+            #[cfg(windows)]
+            {
+                Ok((Listener::Pipe(pipe::listen(&endpoint.path)?), endpoint.canonical()))
+            }
+            #[cfg(not(windows))]
+            {
+                Err(Error::new(
+                    "E_UNSUPPORTED",
+                    "named-pipe NOT_IMPLEMENTED: named-pipe is a Windows-only binding",
+                ))
+            }
+        }
+        "unix" => {
+            #[cfg(unix)]
+            {
+                Ok((Listener::Unix(unix::listen(&endpoint.path)?), endpoint.canonical()))
+            }
+            #[cfg(not(unix))]
+            {
+                Err(Error::new(
+                    "E_UNSUPPORTED",
+                    "unix-socket NOT_IMPLEMENTED: AF_UNIX is not available in this Rust build",
+                ))
+            }
+        }
+        other => Err(Error::new(
+            "E_UNSUPPORTED",
+            format!("unsupported transport kind {other}"),
+        )),
+    }
 }
 
 pub fn serve(options: &ServerOptions) -> Result<()> {
@@ -94,15 +172,7 @@ pub fn serve(options: &ServerOptions) -> Result<()> {
         trust.defaults.replay_capacity,
         now_ms(),
     )?;
-    let listener = TcpListener::bind((endpoint.host.as_str(), endpoint.port))
-        .map_err(|err| Error::new("E_UNAVAILABLE", format!("cannot bind listener: {err}")))?;
-    let local = listener
-        .local_addr()
-        .map_err(|err| Error::new("E_INTERNAL", format!("cannot read listener address: {err}")))?;
-    if !local.ip().is_loopback() {
-        return Err(Error::proto("listener is not loopback"));
-    }
-    let actual_endpoint = canonical_endpoint_with_port(&endpoint, local.port());
+    let (mut listener, actual_endpoint) = bind_listener(&endpoint)?;
     let tls_info = tls_material
         .as_ref()
         .map(|material| material.info.clone())
@@ -129,16 +199,16 @@ pub fn serve(options: &ServerOptions) -> Result<()> {
     use std::io::Write as _;
     let _ = std::io::stdout().flush();
 
-    for accepted in listener.incoming() {
-        match accepted {
-            Ok(tcp) => {
+    loop {
+        match listener.accept() {
+            Ok(raw) => {
+                raw.set_nodelay();
                 let state = state.clone();
-                let _ = tcp.set_nodelay(true);
                 let _ = std::thread::Builder::new()
                     .name("mf-rust-conn".to_string())
                     .stack_size(256 * 1024)
                     .spawn(move || {
-                        serve_connection(tcp, state);
+                        serve_connection(raw, state);
                     });
             }
             Err(_) => break,
@@ -147,8 +217,8 @@ pub fn serve(options: &ServerOptions) -> Result<()> {
     Ok(())
 }
 
-fn serve_connection(tcp: std::net::TcpStream, state: Arc<State>) {
-    let mut conn = match accept_conn(tcp, &state.endpoint, state.tls_material.as_ref()) {
+fn serve_connection(raw: RawConn, state: Arc<State>) {
+    let mut conn = match accept_conn(raw, &state.endpoint, state.tls_material.as_ref()) {
         Ok(conn) => conn,
         Err(_) => return,
     };

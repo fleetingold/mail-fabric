@@ -335,15 +335,24 @@ async function runStatusCases(cases, impls) {
             throw new Error(`${name} must not be marked skeleton for rust`);
           }
         }
-        for (const name of ["unix-socket", "named-pipe", "quic"]) {
-          if (bindings[name]?.status !== "NOT_IMPLEMENTED") {
-            throw new Error(`${name} must be NOT_IMPLEMENTED for rust`);
-          }
+        const expectedPipe = process.platform === "win32" ? "IMPLEMENTED" : "NOT_IMPLEMENTED";
+        const expectedUnix = process.platform === "win32" ? "NOT_IMPLEMENTED" : "IMPLEMENTED";
+        if (bindings["named-pipe"]?.status !== expectedPipe) {
+          throw new Error(`rust named-pipe ${bindings["named-pipe"]?.status} != ${expectedPipe}`);
+        }
+        if (bindings["unix-socket"]?.status !== expectedUnix) {
+          throw new Error(`rust unix-socket ${bindings["unix-socket"]?.status} != ${expectedUnix}`);
+        }
+        if (bindings.quic?.status !== "NOT_IMPLEMENTED") {
+          throw new Error("quic must be NOT_IMPLEMENTED for rust");
         }
         if (status.tls?.status !== "IMPLEMENTED") {
           throw new Error(`rust tls status ${status.tls?.status} != IMPLEMENTED`);
         }
-        return "rust: loopback IPC + TLS + ws/wss implemented; unix/pipe/quic NOT_IMPLEMENTED";
+        if (status.outbox?.status !== "IMPLEMENTED" || status.receipts?.status !== "IMPLEMENTED") {
+          throw new Error("rust outbox/receipts must be IMPLEMENTED");
+        }
+        return `rust: loopback + TLS + ws/wss + ${process.platform === "win32" ? "named-pipe" : "unix-socket"} + outbox/receipts implemented; quic NOT_IMPLEMENTED`;
       }
       const win32 = process.platform === "win32";
       if (bindings["loopback-ipc"]?.status !== "IMPLEMENTED") {
@@ -1597,7 +1606,7 @@ async function main() {
     notClaimed: [
       "QUIC: NOT_IMPLEMENTED skeleton",
       "Node↔Go Unix-socket interop: Node AF_UNIX is NOT_IMPLEMENTED on win32; Go↔Go only",
-      "Rust transport: loopback IPC/TLS/ws/wss implemented; its Node↔Rust and Go↔Rust interop is the separate packages/core/impl/rust/tests/interop.mjs slice, not these Node/Go L3 groups",
+      "Rust transport: loopback IPC/TLS/ws/wss plus the platform-local binding and sender outbox/receipts are implemented; its Node↔Rust and Go↔Rust interop is the separate packages/core/impl/rust/tests/interop.mjs slice, not these Node/Go L3 groups. Unix-socket runtime on this Windows host is NOT_RUN (WSL is unavailable to the SYSTEM process)",
       "TLS client-certificate/mTLS authentication: not implemented (server certificate only)",
       "peer/topic/principal/role policy: not in this slice",
       "rotation/retention/compaction: not in this slice",

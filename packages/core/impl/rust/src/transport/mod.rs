@@ -1,19 +1,27 @@
 // Rust transport slice: frozen mf/0 frames over loopback TCP, raw TLS (rustls),
-// WebSocket and WebSocket-over-TLS, with the same hello, Ed25519 certificate/SAK
-// admission, replay cache and one-fsync dedup+spool journal as Node/Go.
+// WebSocket and WebSocket-over-TLS, Windows named pipe and POSIX AF_UNIX, with
+// the same hello, Ed25519 certificate/SAK admission, replay cache, one-fsync
+// dedup+spool journal, sender outbox and receipt state machine as Node/Go.
 //
-// QUIC, Windows named pipes and Unix sockets are explicit NOT_IMPLEMENTED
-// bindings: they fail closed and are never assigned a bench number.
+// QUIC is an explicit NOT_IMPLEMENTED binding: it fails closed and is never
+// assigned a bench number. Named pipe and Unix socket are platform-aware: only
+// the binding the runtime can actually open is reported IMPLEMENTED.
 
 pub mod client;
 pub mod endpoint;
 pub mod journal;
 pub mod json;
+pub mod outbox;
+#[cfg(windows)]
+pub mod pipe;
 pub mod protocol;
+pub mod receipt;
 pub mod server;
 pub mod stream;
 pub mod tls;
 pub mod trust;
+#[cfg(unix)]
+pub mod unix;
 pub mod ws;
 
 use std::fmt;
@@ -51,6 +59,18 @@ impl std::error::Error for Error {}
 pub type Result<T> = std::result::Result<T, Error>;
 
 pub fn status() -> Value {
+    let unix_status = if cfg!(unix) { "IMPLEMENTED" } else { "NOT_IMPLEMENTED" };
+    let pipe_status = if cfg!(windows) { "IMPLEMENTED" } else { "NOT_IMPLEMENTED" };
+    let unix_note = if cfg!(unix) {
+        "POSIX AF_UNIX local socket; TLS over a Unix socket is not defined"
+    } else {
+        "POSIX-only binding; AF_UNIX is not available in this Rust build"
+    };
+    let pipe_note = if cfg!(windows) {
+        "Windows named pipe; byte mode with PIPE_REJECT_REMOTE_CLIENTS. Windows caps one pipe name at 255 concurrent instances and TLS is not layered over a named pipe."
+    } else {
+        "Windows-only binding; this runtime is not Windows"
+    };
     json!({
         "protocol": "mf/0",
         "impl": "rust",
@@ -94,16 +114,18 @@ pub fn status() -> Value {
                 "note": "RFC 6455 WebSocket over TLS; same CA pin and hostname verification as loopback-tls"
             },
             "unix-socket": {
-                "status": "NOT_IMPLEMENTED",
+                "status": unix_status,
                 "skeleton": false,
+                "endpoint": "unix://<path>",
                 "tls": "off",
-                "note": "POSIX local API binding; not implemented in the Rust transport"
+                "note": unix_note
             },
             "named-pipe": {
-                "status": "NOT_IMPLEMENTED",
+                "status": pipe_status,
                 "skeleton": false,
+                "endpoint": "pipe://<name>",
                 "tls": "off",
-                "note": "Windows local API binding; not implemented in the Rust transport"
+                "note": pipe_note
             },
             "quic": {
                 "status": "NOT_IMPLEMENTED",
@@ -112,7 +134,15 @@ pub fn status() -> Value {
                 "note": "skeleton only; no QUIC stack is wired"
             }
         },
-        "note": "P2 transport slice: loopback IPC, raw TLS and ws/wss; QUIC, named pipe and unix socket are explicit NOT_IMPLEMENTED bindings"
+        "outbox": {
+            "status": "IMPLEMENTED",
+            "states": ["pending", "sending", "accepted", "duplicate", "rejected", "timeout", "expired", "failed"]
+        },
+        "receipts": {
+            "status": "IMPLEMENTED",
+            "states": receipt::RECEIPT_STATES
+        },
+        "note": "P2 transport slice: loopback IPC, raw TLS, ws/wss, platform-local named pipe or Unix socket, sender outbox and receipt state machine; QUIC NOT_IMPLEMENTED"
     })
 }
 
@@ -122,11 +152,11 @@ pub fn l2_info() -> Value {
         "quic": "NOT_IMPLEMENTED",
         "wss": "IMPLEMENTED",
         "binding": "loopback-ipc",
-        "unix_socket": "NOT_IMPLEMENTED",
-        "named_pipe": "NOT_IMPLEMENTED",
+        "unix_socket": if cfg!(unix) { "IMPLEMENTED" } else { "NOT_IMPLEMENTED" },
+        "named_pipe": if cfg!(windows) { "IMPLEMENTED" } else { "NOT_IMPLEMENTED" },
         "ws": "IMPLEMENTED",
         "tls": "IMPLEMENTED",
-        "note": "Rust transport slice: loopback IPC, raw TLS, WebSocket ws/wss; QUIC/named pipe/unix socket NOT_IMPLEMENTED"
+        "note": "Rust transport: loopback IPC, raw TLS, WebSocket ws/wss, platform-local named pipe or Unix socket; QUIC NOT_IMPLEMENTED"
     })
 }
 
@@ -141,6 +171,12 @@ fn usage() {
          [--tls] [--tls-cert <pem> --tls-key <pem>]\n  \
          transport-send --endpoint <endpoint> --envelope-file <file> [--handshake-only]\n                \
          [--tls] [--tls-ca <pem>] [--tls-server-name <name>]\n  \
+         transport-deliver --endpoint <endpoint> --envelope-file <file> --state-dir <dir>\n                 \
+         [--tls] [--tls-ca <pem>] [--tls-server-name <name>] [--max-attempts N]\n                 \
+         [--retry-window-ms N] [--backoff-ms 1000,2000]\n  \
+         transport-outbox --state-dir <dir> [--id <envelope-id>]\n  \
+         transport-receipt-apply --state-dir <dir> --trust <file> --receipt-file <file>\n  \
+         transport-receipt-state --state-dir <dir> --msg-id <uuidv7>\n  \
          transport-spool --state-dir <dir>\n  \
          transport-status"
     );
@@ -175,6 +211,51 @@ fn positive_duration(args: &[String], name: &str, fallback_ms: u64) -> Result<Du
     Ok(Duration::from_millis(millis))
 }
 
+fn positive_i64(args: &[String], name: &str, fallback: i64) -> Result<i64> {
+    let raw = arg_value(args, name, "");
+    if raw.is_empty() {
+        return Ok(fallback);
+    }
+    let value: i64 = raw
+        .parse()
+        .map_err(|_| Error::proto(format!("{name} must be a positive integer")))?;
+    if value <= 0 {
+        return Err(Error::proto(format!("{name} must be a positive integer")));
+    }
+    Ok(value)
+}
+
+fn positive_usize(args: &[String], name: &str, fallback: usize) -> Result<usize> {
+    let raw = arg_value(args, name, "");
+    if raw.is_empty() {
+        return Ok(fallback);
+    }
+    let value: usize = raw
+        .parse()
+        .map_err(|_| Error::proto(format!("{name} must be a positive integer")))?;
+    if value == 0 {
+        return Err(Error::proto(format!("{name} must be a positive integer")));
+    }
+    Ok(value)
+}
+
+fn backoff_ms(args: &[String]) -> Result<Vec<u64>> {
+    let raw = arg_value(args, "--backoff-ms", "");
+    if raw.is_empty() {
+        return Ok(vec![1000, 2000, 5000, 15_000, 60_000]);
+    }
+    let values: Vec<u64> = raw
+        .split(',')
+        .filter_map(|part| part.trim().parse::<u64>().ok())
+        .collect();
+    if values.is_empty() {
+        return Err(Error::proto(
+            "--backoff-ms must be a comma-separated list of milliseconds",
+        ));
+    }
+    Ok(values)
+}
+
 fn print_json(value: &Value) {
     match serde_json::to_string(value) {
         Ok(text) => println!("{text}"),
@@ -192,6 +273,15 @@ fn print_failure(error: &Error, exit_code: i32) -> i32 {
     }));
     eprintln!("transport: {error}");
     exit_code
+}
+
+fn read_strict_file(file: &str, label: &str) -> Result<Value> {
+    let bytes = std::fs::read(file)
+        .map_err(|err| Error::proto(format!("cannot read {label}: {err}")))?;
+    json::strict_validate(&bytes)
+        .map_err(|err| Error::proto(format!("{label} is not strict JSON: {err}")))?;
+    serde_json::from_slice(&bytes)
+        .map_err(|err| Error::proto(format!("{label} is not valid JSON: {err}")))
 }
 
 fn run_serve(args: &[String]) -> i32 {
@@ -252,6 +342,179 @@ fn run_send(args: &[String]) -> i32 {
     }
 }
 
+fn run_deliver(args: &[String]) -> i32 {
+    let endpoint = arg_value(args, "--endpoint", "");
+    let envelope_file = arg_value(args, "--envelope-file", "");
+    let state_dir = arg_value(args, "--state-dir", "");
+    if endpoint.is_empty() || envelope_file.is_empty() || state_dir.is_empty() {
+        eprintln!("transport-deliver requires --endpoint, --envelope-file and --state-dir");
+        return 3;
+    }
+    let timeout = match positive_duration(args, "--timeout-ms", 10_000) {
+        Ok(timeout) => timeout,
+        Err(error) => return print_failure(&error, 3),
+    };
+    let max_attempts = match positive_usize(args, "--max-attempts", 8) {
+        Ok(value) => value,
+        Err(error) => return print_failure(&error, 3),
+    };
+    let retry_window_ms = match positive_i64(args, "--retry-window-ms", 3_600_000) {
+        Ok(value) => value,
+        Err(error) => return print_failure(&error, 3),
+    };
+    let backoff = match backoff_ms(args) {
+        Ok(value) => value,
+        Err(error) => return print_failure(&error, 3),
+    };
+    let envelope = match read_strict_file(&envelope_file, "envelope file") {
+        Ok(value) => value,
+        Err(error) => return print_failure(&error, 2),
+    };
+    let outbox = match outbox::Outbox::new(&state_dir) {
+        Ok(outbox) => outbox,
+        Err(error) => return print_failure(&error, 2),
+    };
+    let options = outbox::DeliverOptions {
+        endpoint,
+        timeout,
+        max_attempts,
+        retry_window_ms,
+        backoff_ms: backoff,
+        tls: has_flag(args, "--tls"),
+        tls_ca: arg_value(args, "--tls-ca", ""),
+        tls_server_name: arg_value(args, "--tls-server-name", ""),
+    };
+    let record = match outbox::deliver(&outbox, &envelope, &options) {
+        Ok(record) => record,
+        Err(error) => return print_failure(&error, 2),
+    };
+    let success = record.state == "accepted" || record.state == "duplicate";
+    let mut result = outbox::summarize(&record);
+    let receipt_state = if success {
+        receipt::ReceiptStore::new(&state_dir)
+            .ok()
+            .and_then(|store| {
+                store
+                    .ensure_accepted(&record.envelope_id, json::now_ms())
+                    .ok()
+            })
+            .map(|state| state.state)
+    } else {
+        None
+    };
+    if let Some(object) = result.as_object_mut() {
+        object.insert("receipt_state".to_string(), json!(receipt_state));
+        object.insert("ack".to_string(), json!(record.last_ack_state));
+    }
+    print_json(&result);
+    if success {
+        0
+    } else {
+        2
+    }
+}
+
+fn run_outbox(args: &[String]) -> i32 {
+    let state_dir = arg_value(args, "--state-dir", "");
+    if state_dir.is_empty() {
+        eprintln!("transport-outbox requires --state-dir");
+        return 3;
+    }
+    let outbox = match outbox::Outbox::new(&state_dir) {
+        Ok(outbox) => outbox,
+        Err(error) => return print_failure(&error, 2),
+    };
+    let id = arg_value(args, "--id", "");
+    if !id.is_empty() {
+        match outbox.get(&id) {
+            Ok(Some(record)) => {
+                let mut item = outbox::summarize(&record);
+                if let Some(object) = item.as_object_mut() {
+                    object.insert("envelope".to_string(), record.envelope.clone());
+                }
+                print_json(&json!({ "ok": true, "item": item }));
+                0
+            }
+            Ok(None) => {
+                print_json(&json!({
+                    "ok": false,
+                    "error": { "code": "E_NOT_FOUND", "message": format!("no outbox record {id}") }
+                }));
+                2
+            }
+            Err(error) => print_failure(&error, 2),
+        }
+    } else {
+        match outbox.list() {
+            Ok(records) => {
+                let items: Vec<Value> = records.iter().map(outbox::summarize).collect();
+                print_json(&json!({ "ok": true, "items": items }));
+                0
+            }
+            Err(error) => print_failure(&error, 2),
+        }
+    }
+}
+
+fn run_receipt_apply(args: &[String]) -> i32 {
+    let state_dir = arg_value(args, "--state-dir", "");
+    let trust_file = arg_value(args, "--trust", "");
+    let receipt_file = arg_value(args, "--receipt-file", "");
+    if state_dir.is_empty() || trust_file.is_empty() || receipt_file.is_empty() {
+        eprintln!("transport-receipt-apply requires --state-dir, --trust and --receipt-file");
+        return 3;
+    }
+    let trust = match trust::TrustStore::load(&trust_file) {
+        Ok(trust) => trust,
+        Err(error) => return print_failure(&error, 2),
+    };
+    let bytes = match std::fs::read(&receipt_file) {
+        Ok(bytes) => bytes,
+        Err(error) => return print_failure(&Error::proto(format!("cannot read receipt file: {error}")), 2),
+    };
+    let store = match receipt::ReceiptStore::new(&state_dir) {
+        Ok(store) => store,
+        Err(error) => return print_failure(&error, 2),
+    };
+    match store.apply(&bytes, &trust, json::now_ms()) {
+        Ok(result) => {
+            let mut response = json!({ "ok": true });
+            if let (Some(target), Some(source)) = (response.as_object_mut(), result.as_object()) {
+                for (key, value) in source {
+                    target.insert(key.clone(), value.clone());
+                }
+            }
+            print_json(&response);
+            0
+        }
+        Err(error) => print_failure(&error, 2),
+    }
+}
+
+fn run_receipt_state(args: &[String]) -> i32 {
+    let state_dir = arg_value(args, "--state-dir", "");
+    let msg_id = arg_value(args, "--msg-id", "");
+    if state_dir.is_empty() || msg_id.is_empty() {
+        eprintln!("transport-receipt-state requires --state-dir and --msg-id");
+        return 3;
+    }
+    let store = match receipt::ReceiptStore::new(&state_dir) {
+        Ok(store) => store,
+        Err(error) => return print_failure(&error, 2),
+    };
+    match store.get(&msg_id) {
+        Ok(Some(state)) => {
+            print_json(&json!({ "ok": true, "state": state }));
+            0
+        }
+        Ok(None) => {
+            print_json(&json!({ "ok": false, "state": null }));
+            2
+        }
+        Err(error) => print_failure(&error, 2),
+    }
+}
+
 fn run_spool(args: &[String]) -> i32 {
     let state_dir = arg_value(args, "--state-dir", "");
     if state_dir.is_empty() {
@@ -282,14 +545,6 @@ fn run_spool(args: &[String]) -> i32 {
     0
 }
 
-fn run_not_implemented(command: &str) -> i32 {
-    let error = Error::new(
-        "E_UNSUPPORTED",
-        format!("{command} is NOT_IMPLEMENTED in the Rust transport"),
-    );
-    print_failure(&error, 3)
-}
-
 pub fn run_cli(args: &[String]) -> i32 {
     let Some(command) = args.first().map(String::as_str) else {
         usage();
@@ -303,9 +558,11 @@ pub fn run_cli(args: &[String]) -> i32 {
         }
         "transport-serve" => run_serve(rest),
         "transport-send" => run_send(rest),
+        "transport-deliver" => run_deliver(rest),
+        "transport-outbox" => run_outbox(rest),
+        "transport-receipt-apply" => run_receipt_apply(rest),
+        "transport-receipt-state" => run_receipt_state(rest),
         "transport-spool" => run_spool(rest),
-        "transport-deliver" | "transport-outbox" | "transport-receipt-apply"
-        | "transport-receipt-state" => run_not_implemented(command),
         _ => {
             usage();
             3
@@ -318,7 +575,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn status_reports_implemented_core_bindings() {
+    fn status_reports_platform_bindings() {
         let value = status();
         assert_eq!(value["protocol"], "mf/0");
         assert_eq!(value["impl"], "rust");
@@ -326,11 +583,19 @@ mod tests {
             assert_eq!(value["bindings"][binding]["status"], "IMPLEMENTED");
             assert_eq!(value["bindings"][binding]["skeleton"], false);
         }
-        for binding in ["unix-socket", "named-pipe", "quic"] {
-            assert_eq!(value["bindings"][binding]["status"], "NOT_IMPLEMENTED");
-        }
+        assert_eq!(value["bindings"]["quic"]["status"], "NOT_IMPLEMENTED");
         assert_eq!(value["bindings"]["quic"]["skeleton"], true);
         assert_eq!(value["tls"]["status"], "IMPLEMENTED");
+        assert_eq!(value["outbox"]["status"], "IMPLEMENTED");
+        assert_eq!(value["receipts"]["status"], "IMPLEMENTED");
+        assert_eq!(
+            value["bindings"]["named-pipe"]["status"],
+            if cfg!(windows) { "IMPLEMENTED" } else { "NOT_IMPLEMENTED" }
+        );
+        assert_eq!(
+            value["bindings"]["unix-socket"]["status"],
+            if cfg!(unix) { "IMPLEMENTED" } else { "NOT_IMPLEMENTED" }
+        );
     }
 
     #[test]
@@ -340,6 +605,14 @@ mod tests {
         assert_eq!(value["tls"], "IMPLEMENTED");
         assert_eq!(value["wss"], "IMPLEMENTED");
         assert_eq!(value["quic"], "NOT_IMPLEMENTED");
+        assert_eq!(
+            value["named_pipe"],
+            if cfg!(windows) { "IMPLEMENTED" } else { "NOT_IMPLEMENTED" }
+        );
+        assert_eq!(
+            value["unix_socket"],
+            if cfg!(unix) { "IMPLEMENTED" } else { "NOT_IMPLEMENTED" }
+        );
     }
 
     #[test]

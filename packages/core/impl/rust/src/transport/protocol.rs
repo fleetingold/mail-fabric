@@ -199,6 +199,8 @@ impl Endpoint {
         match self.kind {
             "tcp" | "tls" => format!("{}://{}:{}", self.kind, self.host, self.port),
             "ws" | "wss" => format!("{}://{}:{}{}", self.kind, self.host, self.port, self.path),
+            "pipe" => format!("pipe://{}", self.path),
+            "unix" => format!("unix://{}", self.path),
             _ => String::new(),
         }
     }
@@ -221,14 +223,8 @@ pub fn parse_endpoint(endpoint: &str) -> Result<Endpoint> {
     match scheme {
         "tcp" | "tls" => parse_tcp(rest, scheme),
         "ws" | "wss" => parse_ws(rest, scheme),
-        "pipe" => Err(not_implemented(
-            "named-pipe",
-            "the Rust transport slice has no Windows named-pipe binding",
-        )),
-        "unix" => Err(not_implemented(
-            "unix-socket",
-            "the Rust transport slice has no Unix-socket binding",
-        )),
+        "pipe" => parse_pipe(rest),
+        "unix" => parse_unix(rest),
         "quic" => Err(not_implemented(
             "quic",
             "no QUIC stack is wired in the Rust transport",
@@ -236,7 +232,7 @@ pub fn parse_endpoint(endpoint: &str) -> Result<Endpoint> {
         other => Err(Error::new(
             "E_UNSUPPORTED",
             format!(
-                "unsupported endpoint scheme {other}://; expected tcp://, tls://, ws:// or wss://"
+                "unsupported endpoint scheme {other}://; expected tcp://, tls://, ws://, wss://, pipe:// or unix://"
             ),
         )),
     }
@@ -307,6 +303,74 @@ fn parse_ws(rest: &str, scheme: &str) -> Result<Endpoint> {
     })
 }
 
+fn valid_pipe_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 200
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+fn parse_pipe(rest: &str) -> Result<Endpoint> {
+    let mut name = rest.replace('\\', "/");
+    let lower = name.to_ascii_lowercase();
+    for prefix in ["//./pipe/", "/./pipe/", "./pipe/"] {
+        if lower.starts_with(prefix) {
+            name = name[prefix.len()..].to_string();
+            break;
+        }
+    }
+    if !valid_pipe_name(&name) {
+        return Err(Error::proto(
+            "named pipe name must match [A-Za-z0-9._-]{1,200}",
+        ));
+    }
+    if !cfg!(windows) {
+        return Err(not_implemented(
+            "named-pipe",
+            "named-pipe is a Windows-only binding",
+        ));
+    }
+    Ok(Endpoint {
+        binding: "named-pipe",
+        kind: "pipe",
+        host: String::new(),
+        port: 0,
+        path: name,
+        secure: false,
+        ws: false,
+    })
+}
+
+fn parse_unix(rest: &str) -> Result<Endpoint> {
+    if rest.is_empty() {
+        return Err(Error::proto(
+            "unix endpoint requires a path, e.g. unix:///tmp/mf.sock",
+        ));
+    }
+    if rest.contains('\0') {
+        return Err(Error::proto("unix socket path contains a NUL byte"));
+    }
+    if !std::path::Path::new(rest).is_absolute() {
+        return Err(Error::proto("unix socket path must be absolute"));
+    }
+    if !cfg!(unix) {
+        return Err(not_implemented(
+            "unix-socket",
+            "the Rust transport has no AF_UNIX support on this platform",
+        ));
+    }
+    Ok(Endpoint {
+        binding: "unix-socket",
+        kind: "unix",
+        host: String::new(),
+        port: 0,
+        path: rest.to_string(),
+        secure: false,
+        ws: false,
+    })
+}
+
 pub fn upgrade_tls_endpoint(endpoint: &str) -> Result<String> {
     if endpoint.starts_with("tls://") || endpoint.starts_with("wss://") {
         return Ok(endpoint.to_string());
@@ -356,11 +420,27 @@ mod tests {
         assert!(parse_endpoint("tcp://0.0.0.0:1").is_err());
         assert!(parse_endpoint("ws://127.0.0.1:1/x").is_err());
         assert!(parse_endpoint("quic://x").unwrap_err().message.contains("NOT_IMPLEMENTED"));
+        assert!(parse_endpoint("unix://relative.sock").is_err());
+        assert!(parse_endpoint("pipe://bad/name").is_err());
         assert_eq!(
             upgrade_tls_endpoint("tcp://127.0.0.1:1").unwrap(),
             "tls://127.0.0.1:1"
         );
         assert!(upgrade_tls_endpoint("pipe://x").is_err());
+        #[cfg(windows)]
+        {
+            let pipe = parse_endpoint("pipe://./pipe/mf-test").unwrap();
+            assert_eq!(pipe.binding, "named-pipe");
+            assert_eq!(pipe.path, "mf-test");
+            assert_eq!(pipe.canonical(), "pipe://mf-test");
+        }
+        #[cfg(unix)]
+        {
+            let unix = parse_endpoint("unix:///tmp/mf-test.sock").unwrap();
+            assert_eq!(unix.binding, "unix-socket");
+            assert_eq!(unix.path, "/tmp/mf-test.sock");
+            assert_eq!(unix.canonical(), "unix:///tmp/mf-test.sock");
+        }
     }
 
     #[test]

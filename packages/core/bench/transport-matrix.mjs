@@ -479,7 +479,7 @@ function notMeasuredRows(bindingFilterName) {
   });
   if (wants("named-pipe") && process.platform === "win32") {
     rows.push({
-      impl: "node/go",
+      impl: "node/go/rust",
       binding: "named-pipe",
       tls: "off",
       size: "all",
@@ -488,28 +488,18 @@ function notMeasuredRows(bindingFilterName) {
       reason: "Windows caps one pipe name at 255 concurrent instances",
     });
   }
-  if (wants("named-pipe")) {
-    rows.push({
-      impl: "rust",
-      binding: "named-pipe",
-      tls: "off",
-      size: "all",
-      connections: "all",
-      status: "NOT_IMPLEMENTED",
-      reason: "Rust named-pipe binding is not implemented; no number is assigned",
-    });
-  }
   if (wants("unix-socket")) {
-    rows.push({
-      impl: "rust",
-      binding: "unix-socket",
-      tls: "off",
-      size: "all",
-      connections: "all",
-      status: "NOT_IMPLEMENTED",
-      reason: "Rust Unix-socket binding is not implemented; no number is assigned",
-    });
     if (process.platform === "win32") {
+      rows.push({
+        impl: "rust",
+        binding: "unix-socket",
+        tls: "off",
+        size: "all",
+        connections: "all",
+        status: "NOT_RUN",
+        reason:
+          "POSIX-only binding. WSL is unavailable to this SYSTEM process (WSL_E_LOCAL_SYSTEM_NOT_SUPPORTED), so the Rust Unix socket was Linux-target type-checked but not run",
+      });
       rows.push({
         impl: "node/go",
         binding: "unix-socket",
@@ -731,7 +721,7 @@ async function main() {
   const rows = [];
   try {
     for (const impl of impls) {
-      for (const bindingName of bindingNames.filter((name) => !(impl.id === "rust" && name === "named-pipe"))) {
+      for (const bindingName of bindingNames) {
         const config = profile.bindings[bindingName];
         for (const sizeName of sizeNames) {
           const size = profile.sizes[sizeName];
