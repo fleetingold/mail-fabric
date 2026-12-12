@@ -47,6 +47,7 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [wsl-unix-interop-20261211.md](./wsl-unix-interop-20261211.md) | WSL unix interop |
 | [wsl-unix-bench-20261211.md](./wsl-unix-bench-20261211.md) | WSL unix bench |
 | [rust-transport-20261211.md](./rust-transport-20261211.md) | Rust transport slice |
+| [rust-transport-parity-20261213.md](./rust-transport-parity-20261213.md) | Rust named-pipe/unix/outbox/receipt parity slice |
 | [transport-l3-20261211.md](./transport-l3-20261211.md) | Transport L3 result |
 | [transport-l3-round2-20261211.md](./transport-l3-round2-20261211.md) | Transport L3 round 2 |
 

@@ -5,7 +5,8 @@ not define transport bindings; this document records the bindings and the P2 har
 slice used by the transport/L3 code so the two agree. It is **not** a new protocol version
 and it does not change `spec/`. Peer/topic/principal policy and QUIC remain later slices;
 TLS and WebSocket are implemented for Node/Go in the round 3 slice described in §13 and
-for Rust in the round 4 slice described in §14.
+for Rust in the round 4 slice described in §14. Round 5 (§15) adds the Rust named pipe,
+Unix socket (POSIX), sender outbox and receipt state machine; QUIC and mTLS remain out.
 
 ## 1. Binding matrix
 
@@ -16,8 +17,8 @@ reported `NOT_IMPLEMENTED`, never as zero and never as a measured result.
 |---|---|---|---|---|
 | loopback IPC (`loopback-ipc`) | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | `tcp://127.0.0.1:<port>` |
 | loopback TLS (`loopback-tls`) | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | `tls://127.0.0.1:<port>` |
-| Windows named pipe (`named-pipe`) | IMPLEMENTED (win32) | IMPLEMENTED (win32) | NOT_IMPLEMENTED | `pipe://<name>` |
-| Unix socket (`unix-socket`) | IMPLEMENTED on POSIX (Node↔Go PASS in WSL, 2026-12-11); NOT_IMPLEMENTED on Windows | IMPLEMENTED (AF_UNIX; Windows 10 + WSL Linux) | NOT_IMPLEMENTED | `unix://<path>` |
+| Windows named pipe (`named-pipe`) | IMPLEMENTED (win32) | IMPLEMENTED (win32) | IMPLEMENTED (win32) | `pipe://<name>` |
+| Unix socket (`unix-socket`) | IMPLEMENTED on POSIX (Node↔Go PASS in WSL, 2026-12-11); NOT_IMPLEMENTED on Windows | IMPLEMENTED (AF_UNIX; Windows 10 + WSL Linux) | IMPLEMENTED on POSIX (Linux-target type-checked; runtime NOT_RUN on this Windows host because WSL is unavailable to SYSTEM); NOT_IMPLEMENTED on Windows | `unix://<path>` |
 | WebSocket (`ws`) | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | `ws://127.0.0.1:<port>/mf` |
 | WebSocket over TLS (`wss`) | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | `wss://127.0.0.1:<port>/mf` |
 | QUIC (`quic`) | skeleton / NOT_IMPLEMENTED | skeleton / NOT_IMPLEMENTED | NOT_IMPLEMENTED | `quic://…` fails closed |
@@ -33,10 +34,14 @@ can all implement on this Windows host without new system services, and it satis
 boundary rule "listen only on a Unix socket or loopback" (`spec/protocol-v0.md` §11 W5). It
 is not the production local API; the production target remains a named pipe or Unix socket.
 
-**Named pipe:** Node and Go implement a byte-mode Windows named pipe with
+**Named pipe:** Node, Go and Rust implement a byte-mode Windows named pipe with
 `PIPE_REJECT_REMOTE_CLIENTS`. Windows caps one pipe name at **255 concurrent instances**;
 the 1000-connection bench is therefore reported `NOT_IMPLEMENTED` for named pipes rather
-than approximated with a different mechanism.
+than approximated with a different mechanism. The Rust binding is a minimal direct
+`kernel32` wrapper (CreateNamedPipeW/ConnectNamedPipe/CreateFileW/ReadFile/WriteFile); it
+reuses the same frame, hello, envelope admission and journal layers as every other binding.
+Node↔Rust and Go↔Rust named-pipe interop is measured in both directions on 2026-12-13
+(§15).
 
 **Unix socket:** Node binds `unix://` on POSIX (Linux/WSL) and Go uses the standard
 `net.Listen("unix", …)` / `net.Dial("unix", …)` path, which works on POSIX and on Windows
@@ -44,7 +49,11 @@ than approximated with a different mechanism.
 Ubuntu 24.04 (2026-12-11, 67/67 checks; `docs/wsl-unix-interop-20261211.md`). On this
 Windows host Node/libuv cannot bind AF_UNIX, so the Windows Unix case remains Go↔Go. The
 WSL run reached the already-running distro through a temporary USER-interactive task
-because the DSH process is SYSTEM; it did not restart WSL or a service.
+because the DSH process is SYSTEM; it did not restart WSL or a service. Rust implements
+the POSIX path with `std::os::unix::net`; on 2026-12-13 the Rust Linux target type-check
+passed, but the runtime interop was **NOT_RUN** because this process is SYSTEM and WSL
+returns `WSL_E_LOCAL_SYSTEM_NOT_SUPPORTED` before reaching a distro. No Unix number is
+claimed for Rust on this host.
 
 ## 2. Endpoint grammar
 
@@ -73,12 +82,12 @@ until SIGINT/SIGTERM.
 |---|---|---|---|---|---|---|---|
 | Node listen/connect | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED (win32) | NOT_IMPLEMENTED (win32) | NOT_IMPLEMENTED |
 | Go listen/connect | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED (win32) | IMPLEMENTED (AF_UNIX) | NOT_IMPLEMENTED |
-| Rust listen/connect | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED | NOT_IMPLEMENTED |
-| L3 interop on this host | Node↔Go and Node/Go↔Rust, both directions | Node↔Go and Node/Go↔Rust, both directions | Node↔Go and Node/Go↔Rust, both directions | Node↔Go and Node/Go↔Rust, both directions | Node↔Go, both directions | Node↔Go both directions (WSL/Linux); Go↔Go (Windows) | — |
-| Cert/SAK chain + replay | IMPLEMENTED (Node/Go/Rust) | IMPLEMENTED (Node/Go/Rust) | IMPLEMENTED (Node/Go/Rust) | IMPLEMENTED (Node/Go/Rust) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Go) | — |
-| Ack outbox / crash recovery | IMPLEMENTED (Node/Go); Rust server journal crash hooks | IMPLEMENTED (Node/Go); Rust server journal crash hooks | same | same | IMPLEMENTED (Node/Go) | IMPLEMENTED (Go) | — |
-| Receipt state machine | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Node/Go) | IMPLEMENTED (Go) | — |
-| Bench on this host | Node/Go + Rust 1/100/1000 | Node/Go + Rust 1/100/1000 | Node/Go + Rust 1/100/1000 | Node/Go + Rust 1/100/1000 | Node/Go 1/100; 1000 NOT_IMPLEMENTED (255-instance cap); Rust NOT_IMPLEMENTED | Node/Go 1/100 at 1 KB/64 KB (WSL/Linux); 1000 NOT_RUN; Windows NOT_MEASURED; Rust NOT_IMPLEMENTED | NOT_IMPLEMENTED |
+| Rust listen/connect | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED (win32) | IMPLEMENTED (POSIX; NOT_IMPLEMENTED on Windows) | NOT_IMPLEMENTED |
+| L3 interop on this host | Node↔Go and Node/Go↔Rust, both directions | Node↔Go and Node/Go↔Rust, both directions | Node↔Go and Node/Go↔Rust, both directions | Node↔Go and Node/Go↔Rust, both directions | Node↔Go and Node/Go↔Rust, both directions (2026-12-13) | Node↔Go both directions (WSL/Linux); Go↔Go (Windows); Rust NOT_RUN (SYSTEM/WSL) | — |
+| Cert/SAK chain + replay | IMPLEMENTED (Node/Go/Rust) | IMPLEMENTED (Node/Go/Rust) | IMPLEMENTED (Node/Go/Rust) | IMPLEMENTED (Node/Go/Rust) | IMPLEMENTED (Node/Go/Rust) | IMPLEMENTED (Go/Rust POSIX code); Rust runtime NOT_RUN | — |
+| Ack outbox / crash recovery | IMPLEMENTED (Node/Go/Rust) | IMPLEMENTED (Node/Go/Rust) | IMPLEMENTED (Node/Go/Rust) | IMPLEMENTED (Node/Go/Rust) | IMPLEMENTED (Node/Go/Rust) | IMPLEMENTED (Go/Rust POSIX code); Rust runtime NOT_RUN | — |
+| Receipt state machine | IMPLEMENTED (Node/Go/Rust) | IMPLEMENTED (Node/Go/Rust) | IMPLEMENTED (Node/Go/Rust) | IMPLEMENTED (Node/Go/Rust) | IMPLEMENTED (Node/Go/Rust) | IMPLEMENTED (Go/Rust POSIX code); Rust runtime NOT_RUN | — |
+| Bench on this host | Node/Go + Rust 1/100/1000 | Node/Go + Rust 1/100/1000 | Node/Go + Rust 1/100/1000 | Node/Go + Rust 1/100/1000 | Node/Go + Rust 1/100; 1000 NOT_IMPLEMENTED (255-instance cap) | Node/Go 1/100 at 1 KB/64 KB (WSL/Linux); 1000 NOT_RUN; Windows NOT_MEASURED; Rust NOT_RUN | NOT_IMPLEMENTED |
 | Client authentication | envelope Ed25519 + cert/SAK chain | same + pinned server cert | same | same + pinned server cert | same | same | — |
 
 The matrix in `transport-status` carries the platform and a `skeleton` flag for the QUIC
@@ -87,9 +96,12 @@ row. Numbers exist only where the bench actually ran; see
 `bench/reports/20261211-transport-wsl-unix.md` (WSL/Linux Unix socket) and
 `bench/reports/20261211-rust-transport.md` (Rust). Rust measured 1 KB and 64 KB at
 1/100/1000 over loopback IPC, loopback TLS, ws and wss, plus a loopback-IPC-only 1 MB-lab
-row (largest frame that fits the frozen 1 MiB bound). Rust named pipe, Unix socket and QUIC
-rows are explicit `NOT_IMPLEMENTED`, and the Rust sender outbox/receipt state machine is not
-implemented in this slice.
+row (largest frame that fits the frozen 1 MiB bound). Round 5 adds Rust named-pipe
+interop and a focused Rust named-pipe bench (`bench/reports/20261213-rust-parity.md`);
+1000 named-pipe connections remain `NOT_IMPLEMENTED` because of the Windows 255-instance
+cap. The Rust Unix socket is Linux-target type-checked but its runtime row is `NOT_RUN`
+on this Windows host because WSL is unavailable to the SYSTEM process. The Rust sender
+outbox/receipt state machine is implemented and exercised by the same interop harness.
 
 ## 4. Frames and strict JSON
 
@@ -234,7 +246,7 @@ Each line is one accepted envelope:
 
 ## 9. Sender ack state machine (outbox)
 
-Node and Go implement the same durable per-envelope outbox under `<state-dir>/outbox/`:
+Node, Go and Rust implement the same durable per-envelope outbox under `<state-dir>/outbox/`:
 
 | State | Meaning | Next |
 |---|---|---|
@@ -258,9 +270,9 @@ Node and Go implement the same durable per-envelope outbox under `<state-dir>/ou
 
 ## 10. Receipt state machine (end-to-end)
 
-A receipt is a signed envelope with `topic=receipt`; Node and Go validate it through the
-same cert/SAK chain and time window as any other envelope before touching state. State is
-stored per message under `<state-dir>/receipts/<msg_id>.json`.
+A receipt is a signed envelope with `topic=receipt`; Node, Go and Rust validate it through
+the same cert/SAK chain and time window as any other envelope before touching state. State
+is stored per message under `<state-dir>/receipts/<msg_id>.json`.
 
 | State | Allowed next states |
 |---|---|
@@ -271,9 +283,9 @@ stored per message under `<state-dir>/receipts/<msg_id>.json`.
 
 - `receipt_for` is a UUIDv7 and must equal both `reply_to` and the original envelope id;
   `to` must be the original `from`; `expect` must be `none`.
-- `receipt_state` must be one of the seven frozen states; terminal states require a
-  `receipt_code` from the frozen table. A receipt whose `receipt_for` is itself a receipt is
-  ignored to stop receipt storms.
+- `receipt_state` must be one of the seven frozen states; `failed`, `rejected`, `expired`
+  and `revoked` require a `receipt_code` from the frozen table (`consumed` does not). A
+  receipt whose `receipt_for` is itself a receipt is ignored to stop receipt storms.
 - Duplicate receipt ids are idempotent no-ops (dedup by `(from.realm, id)`); a backwards or
   illegal transition is rejected without changing the persisted state; a signature/chain
   failure never updates state.
@@ -281,7 +293,7 @@ stored per message under `<state-dir>/receipts/<msg_id>.json`.
 
 ## 11. CLI and control surface
 
-Node and Go expose the same commands:
+Node, Go and Rust expose the same commands:
 
 ```text
 transport-serve --listen tcp://127.0.0.1:<port>|tls://127.0.0.1:<port>|
@@ -310,13 +322,12 @@ Control-channel additions (test-only, `spec/control-v0.md` channel):
 - `l3.transport.status` → the binding matrix and the `tls` capability block;
 - `l2.transport.info` → the legacy probe shape; Node/Go/Rust report `local_ipc`, `tls`, `ws`
   and `wss` as `IMPLEMENTED`, the platform-local socket/pipe as available; QUIC remains
-  `NOT_IMPLEMENTED` everywhere. Rust reports named pipe and Unix socket `NOT_IMPLEMENTED`.
+  `NOT_IMPLEMENTED` everywhere. Rust reports named pipe `IMPLEMENTED` on Windows and Unix
+  socket `IMPLEMENTED` on POSIX, with the other row `NOT_IMPLEMENTED`.
 
-All three implementations expose `transport-serve`, `transport-send`, `transport-spool` and
-`transport-status`. Rust currently prints `E_UNSUPPORTED` for `transport-deliver`,
-`transport-outbox`, `transport-receipt-apply` and `transport-receipt-state` (the sender
-outbox/receipt state machine is not implemented there; the Rust server crash hooks cover the
-receive journal instead).
+All three implementations expose `transport-serve`, `transport-send`, `transport-deliver`,
+`transport-outbox`, `transport-receipt-apply`, `transport-receipt-state`, `transport-spool`
+and `transport-status`.
 
 ## 12. Known limits and security boundaries
 
@@ -335,9 +346,11 @@ receive journal instead).
   Ed25519 certificate/SAK chain remains the client identity proof; TLS is channel
   protection, not authorization.
 - QUIC is **NOT_IMPLEMENTED**; `quic://` fails closed.
-- The Rust slice implements loopback IPC/TLS/ws/wss only: Windows named pipe, Unix socket and
-  QUIC are `NOT_IMPLEMENTED`, and the sender outbox/receipt state machine is not implemented
-  (server-side journal, replay and crash hooks are).
+- The Rust slice implements loopback IPC/TLS/ws/wss, the Windows named pipe, the POSIX Unix
+  socket and the sender outbox/receipt state machine (round 5). QUIC remains
+  `NOT_IMPLEMENTED`. The Rust Unix socket is Linux-target type-checked but its runtime was
+  **NOT_RUN** on this Windows host because WSL is unavailable to the SYSTEM process; it is
+  not claimed as measured.
 - Rust TLS uses rustls 0.23 with the pure-Rust RustCrypto provider because the frozen GNU
   Rust host has no C compiler for `ring`/`aws-lc-rs`. That provider is explicitly
   test/P2-grade, not FIPS-validated and not a production crypto claim; TLS is
@@ -400,9 +413,10 @@ slice record is `docs/wss-tls-round3-20261211.md`.
 
 **Scope**: Rust implements `tcp://`, `tls://`, `ws://` and `wss://` over the same frozen
 frame, hello, envelope/ack, certificate/SAK chain, strict JSON/JCS, replay cache and one-
-fsync dedup+spool journal as Node/Go. `spec/` is untouched. Windows named pipe, Unix socket
-and QUIC remain `NOT_IMPLEMENTED`; `transport-deliver`/`transport-outbox`/receipt commands
-are also not implemented.
+fsync dedup+spool journal as Node/Go. `spec/` is untouched. At round 4 the Windows named
+pipe, Unix socket and QUIC were `NOT_IMPLEMENTED`, and `transport-deliver`/
+`transport-outbox`/receipt commands were not implemented; round 5 (§15) adds the named
+pipe, POSIX Unix socket and the sender outbox/receipt state machine.
 
 **TLS provider**: rustls 0.23 with the pure-Rust RustCrypto provider
 (`rustls-rustcrypto 0.1.0-pre.0`). The provider was chosen because the frozen host is
@@ -423,3 +437,65 @@ repo under the Rust transport evidence directory.
 **Bench evidence**: `bench/reports/20261211-rust-transport.md` records the Rust 1/100/1000 ×
 1 KB/64 KB matrix over loopback IPC, loopback TLS, ws and wss (Node client, Rust server) and
 the loopback-IPC-only 1 MB-lab row.
+
+## 15. Rust transport parity (round 5, 2026-12-13)
+
+**Scope**: P2 transport parity, not a protocol change. `spec/` is untouched and the wire
+stays `mf/0` (`mf/1.0.0`). Rust adds:
+
+- `pipe://<name>` on Windows, a byte-mode named pipe with `PIPE_REJECT_REMOTE_CLIENTS`,
+  implemented directly over `kernel32` (CreateNamedPipeW / ConnectNamedPipe / CreateFileW /
+  ReadFile / WriteFile / CloseHandle). It reuses the same frame codec, hello handshake,
+  Ed25519 certificate/SAK admission, replay cache and one-fsync dedup+spool journal as the
+  TCP bindings. Limits are the Node/Go ones: default process DACL, no TLS over the pipe,
+  no readable/write deadline on synchronous pipe I/O, and the Windows 255-instance cap.
+- `unix://<absolute-path>` on POSIX, using `std::os::unix::net`; a stale socket is removed
+  only when it is a socket, a non-socket path is refused. TLS is not layered over a Unix
+  socket. Windows builds report this binding `NOT_IMPLEMENTED`.
+- Sender outbox and receipt state machine, matching Node/Go: `<state-dir>/outbox/` per
+  envelope, `<state-dir>/receipts/<msg_id>.json` per message, tmp-file + fsync + atomic
+  rename, the same legal transition tables, the same enclosing `transport-deliver` /
+  `transport-outbox` / `transport-receipt-apply` / `transport-receipt-state` CLI, and the
+  same ack/error classification (including retry after a lost ack).
+
+**Interop matrix on this Windows host (2026-12-13)**:
+
+| Direction | Binding | Result |
+|---|---|---|
+| Node client → Rust server | named-pipe | PASS (accepted + duplicate) |
+| Go client → Rust server | named-pipe | PASS (accepted + duplicate) |
+| Rust client → Node server | named-pipe | PASS (accepted) |
+| Rust client → Go server | named-pipe | PASS (accepted) |
+| Rust CLI → Rust server | loopback-ipc | PASS (outbox accepted / idempotent resume / rejected) |
+| Rust CLI → Rust server | loopback-ipc | PASS (outbox pending → duplicate after crash-after-fsync, one journal record) |
+| Rust CLI receipt apply/state | loopback-ipc state | PASS (accepted → delivered → consumed, duplicate no-op, terminal-backwards and tampered rejected) |
+| Node/Go client → Rust server | loopback/tls/ws/wss | PASS (round 4 suite, re-run) |
+| Rust client → Node server | loopback/tls/ws/wss | PASS (round 4 suite, re-run) |
+| Node client → Rust server | unix-socket | **NOT_RUN** — WSL unavailable to the SYSTEM process (`WSL_E_LOCAL_SYSTEM_NOT_SUPPORTED`) |
+| Go client → Rust server | unix-socket | **NOT_RUN** — same reason |
+
+The harness is `impl/rust/tests/interop.mjs`; the run on 2026-12-13 passed **33/33** cases
+(20 round-4 cases plus 13 round-5 named-pipe/outbox/receipt cases). Raw JSON and logs live
+outside the repo under `obs/evidence/mf-rust-parity-20261213/`.
+
+**Unix build check**: the Rust source was type-checked against
+`x86_64-unknown-linux-gnu` with a temporary rustup toolchain (`cargo check --release
+--target x86_64-unknown-linux-gnu --locked`, exit 0). That proves the POSIX module compiles;
+it does not prove runtime behavior, and no Unix throughput or interop number is claimed.
+
+**Bench status on this host**:
+
+| Rust binding | 1 / 100 connections | 1000 connections |
+|---|---|---|
+| loopback-ipc, loopback-tls, ws, wss | MEASURED (round 4) | MEASURED (round 4) |
+| named-pipe | MEASURED (round 5 focused run, 1 KB/64 KB) | NOT_IMPLEMENTED (255-instance Windows cap) |
+| unix-socket | NOT_RUN (SYSTEM/WSL) | NOT_RUN |
+| QUIC | NOT_IMPLEMENTED | NOT_IMPLEMENTED |
+
+The focused round-5 report is `bench/reports/20261213-rust-parity.md`. The transport matrix
+profile and harness now include Rust named-pipe rows; the Rust Unix row is explicitly
+`NOT_RUN` on Windows instead of being assigned invented numbers.
+
+**Still out of scope**: QUIC, mTLS/client certificates, peer/topic/principal authorization,
+journal retention/rotation, ACL hardening/impersonation on the named pipe, Unix runtime
+interop, and any production deployment or push.
