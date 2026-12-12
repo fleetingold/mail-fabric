@@ -22,9 +22,9 @@ func usage() {
   manifest
   conformance
   boundary-check --config <file>
-  transport-serve --listen tcp://127.0.0.1:<port>|tls://127.0.0.1:<port>|ws://127.0.0.1:<port>/mf|wss://127.0.0.1:<port>/mf|pipe://<name>|unix://<path> --trust <file> --state-dir <dir> [--realm <realm>] [--tls --tls-cert <pem> --tls-key <pem>] [--journal-policy <file>]
-  transport-send --endpoint <endpoint> --envelope-file <file> [--handshake-only] [--tls] [--tls-ca <pem>] [--tls-server-name <name>]
-  transport-deliver --endpoint <endpoint> --envelope-file <file> --state-dir <dir> [--tls] [--tls-ca <pem>] [--tls-server-name <name>]
+  transport-serve --listen tcp://127.0.0.1:<port>|tls://127.0.0.1:<port>|ws://127.0.0.1:<port>/mf|wss://127.0.0.1:<port>/mf|pipe://<name>|unix://<path> --trust <file> --state-dir <dir> [--realm <realm>] [--tls --tls-cert <pem> --tls-key <pem> [--tls-client-ca <pem>]] [--journal-policy <file>]
+  transport-send --endpoint <endpoint> --envelope-file <file> [--handshake-only] [--tls] [--tls-ca <pem>] [--tls-server-name <name>] [--tls-client-cert <pem> --tls-client-key <pem>]
+  transport-deliver --endpoint <endpoint> --envelope-file <file> --state-dir <dir> [--tls] [--tls-ca <pem>] [--tls-server-name <name>] [--tls-client-cert <pem> --tls-client-key <pem>]
   transport-outbox --state-dir <dir> [--id <envelope-id>]
   transport-receipt-apply --state-dir <dir> --trust <file> --receipt-file <file>
   transport-receipt-state --state-dir <dir> --msg-id <uuidv7>
@@ -211,6 +211,7 @@ func serve(args []string) {
 		TLS:               hasFlag(args, "--tls"),
 		TLSCertFile:       argValue(args, "--tls-cert", ""),
 		TLSKeyFile:        argValue(args, "--tls-key", ""),
+		TLSClientCAFile:   argValue(args, "--tls-client-ca", ""),
 		JournalPolicyFile: argValue(args, "--journal-policy", ""),
 	})
 	if err != nil {
@@ -243,6 +244,8 @@ func send(args []string) {
 	envelopeFile := argValue(args, "--envelope-file", "")
 	caFile := argValue(args, "--tls-ca", "")
 	serverName := argValue(args, "--tls-server-name", "")
+	clientCertFile := argValue(args, "--tls-client-cert", "")
+	clientKeyFile := argValue(args, "--tls-client-key", "")
 	if endpoint == "" {
 		fmt.Fprintln(os.Stderr, "transport-send requires --endpoint")
 		os.Exit(3)
@@ -268,10 +271,12 @@ func send(args []string) {
 		envelope = json.RawMessage(data)
 	}
 	client, err := transport.ConnectClientOpts(transport.ClientOptions{
-		Endpoint:   endpoint,
-		Timeout:    10 * time.Second,
-		CAFile:     caFile,
-		ServerName: serverName,
+		Endpoint:    endpoint,
+		Timeout:     10 * time.Second,
+		CAFile:      caFile,
+		ServerName:  serverName,
+		TLSCertFile: clientCertFile,
+		TLSKeyFile:  clientKeyFile,
 	})
 	if err != nil {
 		fail(err)
@@ -295,6 +300,8 @@ func deliver(args []string) {
 	stateDir := argValue(args, "--state-dir", "")
 	caFile := argValue(args, "--tls-ca", "")
 	serverName := argValue(args, "--tls-server-name", "")
+	clientCertFile := argValue(args, "--tls-client-cert", "")
+	clientKeyFile := argValue(args, "--tls-client-key", "")
 	if endpoint == "" || envelopeFile == "" || stateDir == "" {
 		fmt.Fprintln(os.Stderr, "transport-deliver requires --endpoint, --envelope-file and --state-dir")
 		os.Exit(3)
@@ -343,10 +350,12 @@ func deliver(args []string) {
 		Backoff:     backoff,
 		Connect: func(target string, connectTimeout time.Duration) (*transport.Client, error) {
 			return transport.ConnectClientOpts(transport.ClientOptions{
-				Endpoint:   target,
-				Timeout:    connectTimeout,
-				CAFile:     caFile,
-				ServerName: serverName,
+				Endpoint:    target,
+				Timeout:     connectTimeout,
+				CAFile:      caFile,
+				ServerName:  serverName,
+				TLSCertFile: clientCertFile,
+				TLSKeyFile:  clientKeyFile,
 			})
 		},
 	})

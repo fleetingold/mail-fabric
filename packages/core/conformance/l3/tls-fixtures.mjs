@@ -24,6 +24,7 @@ const OID = {
   extKeyUsage: "2.5.29.37",
   subjectAltName: "2.5.29.17",
   serverAuth: "1.3.6.1.5.5.7.3.1",
+  clientAuth: "1.3.6.1.5.5.7.3.2",
 };
 
 function derLength(length) {
@@ -159,6 +160,7 @@ function buildCertificate({
   notBefore,
   notAfter,
   serial = null,
+  extKeyUsage = ["serverAuth"],
 }) {
   const serialBytes = serial ?? crypto.randomBytes(16);
   const serialValue = Buffer.from(serialBytes);
@@ -172,7 +174,7 @@ function buildCertificate({
   } else {
     extensions.push(extension(OID.basicConstraints, true, seq()));
     extensions.push(extension(OID.keyUsage, true, tlv(0x03, Buffer.from([0x07, 0x80]))));
-    extensions.push(extension(OID.extKeyUsage, false, seq(encodeOid(OID.serverAuth))));
+    extensions.push(extension(OID.extKeyUsage, false, seq(...extKeyUsage.map((usage) => encodeOid(OID[usage])))));
     if (san && san.length > 0) extensions.push(extension(OID.subjectAltName, false, subjectAltName(san)));
   }
 
@@ -227,26 +229,19 @@ export function makeTestCa({ commonName = "mf-test-ca", notBefore, notAfter } = 
   };
 }
 
-export function issueServerCert(
-  ca,
-  {
-    commonName = "127.0.0.1",
-    san = ["IP:127.0.0.1", "DNS:localhost"],
-    notBefore,
-    notAfter,
-    serial = null,
-  } = {}
-) {
+function issueLeaf(ca, { commonName, extKeyUsage, san = null, notBefore, notAfter, serial = null }) {
   const now = Date.now();
   const pair = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const selfSigned = ca === null;
   const der = buildCertificate({
     subjectCn: commonName,
-    issuerCn: ca.commonName,
+    issuerCn: selfSigned ? commonName : ca.commonName,
     subjectKey: pair.publicKey,
-    signerKey: ca.key,
+    signerKey: selfSigned ? pair.privateKey : ca.key,
     isCa: false,
     san,
     serial,
+    extKeyUsage,
     notBefore: notBefore ?? new Date(now - 60 * 60 * 1000),
     notAfter: notAfter ?? new Date(now + 30 * 24 * 60 * 60 * 1000),
   });
@@ -257,7 +252,44 @@ export function issueServerCert(
     certDer: der,
     certPem: pemOf(der, "CERTIFICATE"),
     san,
+    selfSigned,
   };
+}
+
+export function issueServerCert(
+  ca,
+  {
+    commonName = "127.0.0.1",
+    san = ["IP:127.0.0.1", "DNS:localhost"],
+    notBefore,
+    notAfter,
+    serial = null,
+  } = {}
+) {
+  return issueLeaf(ca, { commonName, extKeyUsage: ["serverAuth"], san, notBefore, notAfter, serial });
+}
+
+// A client certificate for mTLS, signed by the given client CA. Pass
+// `ca: null` to issue a self-signed client certificate (an untrusted identity).
+export function issueClientCert(
+  ca,
+  { commonName = "mf-test-client", notBefore, notAfter, serial = null } = {}
+) {
+  return issueLeaf(ca, { commonName, extKeyUsage: ["clientAuth"], notBefore, notAfter, serial });
+}
+
+// Write a client certificate/key pair into dir. `ca` selects the issuer; a null
+// CA creates a self-signed client certificate.
+export function writeClientMaterial(dir, { ca, client = null, prefix = "client" } = {}) {
+  fs.mkdirSync(dir, { recursive: true });
+  const leaf = client ?? issueClientCert(ca);
+  const files = {
+    certFile: path.join(dir, `${prefix}.pem`),
+    keyFile: path.join(dir, `${prefix}.key.pem`),
+  };
+  fs.writeFileSync(files.certFile, leaf.certPem, "utf8");
+  fs.writeFileSync(files.keyFile, leaf.keyPem, "utf8");
+  return { ...files, leaf };
 }
 
 // Write a CA and leaf pair into dir. Returns file paths plus parsed facts.

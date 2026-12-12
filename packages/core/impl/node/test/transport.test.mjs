@@ -35,7 +35,7 @@ import {
   tamperEnvelopeBody,
   uuidv7Like,
 } from "../../../conformance/l3/fixtures.mjs";
-import { makeTestCa, writeTlsMaterial } from "../../../conformance/l3/tls-fixtures.mjs";
+import { issueClientCert, makeTestCa, writeClientMaterial, writeTlsMaterial } from "../../../conformance/l3/tls-fixtures.mjs";
 
 function tempDir(tag) {
   return fs.mkdtempSync(path.join(os.tmpdir(), `mf-node-${tag}-`));
@@ -549,6 +549,130 @@ test("TLS/WSS require material and verify the pinned CA", async () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }
+});
+
+test("mTLS requires a client certificate chained to --tls-client-ca", async () => {
+  const rik = makeRik("win-a", "rik-win-a-mtls");
+  const identity = makeIdentity({ rik, subject: { kind: "session", id: SESSION_ID } });
+  const trust = makeTrust([rik]);
+  const serverMaterial = writeTlsMaterial(tempDir("mtls-server"), { ca: makeTestCa({ commonName: "server-ca" }) });
+
+  const clientCa = makeTestCa({ commonName: "client-ca" });
+  const root = tempDir("mtls-clients");
+  const clientCaFile = path.join(root, "client-ca.pem");
+  fs.writeFileSync(clientCaFile, clientCa.certPem, "utf8");
+  const valid = writeClientMaterial(root, {
+    ca: clientCa,
+    client: issueClientCert(clientCa, { commonName: "mf-valid-client" }),
+    prefix: "valid",
+  });
+  const otherCa = makeTestCa({ commonName: "other-client-ca" });
+  const unknown = writeClientMaterial(root, {
+    ca: otherCa,
+    client: issueClientCert(otherCa, { commonName: "mf-unknown-ca-client" }),
+    prefix: "unknown",
+  });
+  const now = Date.now();
+  const expired = writeClientMaterial(root, {
+    ca: clientCa,
+    client: issueClientCert(clientCa, {
+      commonName: "mf-expired-client",
+      notBefore: new Date(now - 48 * 60 * 60 * 1000),
+      notAfter: new Date(now - 24 * 60 * 60 * 1000),
+    }),
+    prefix: "expired",
+  });
+  const selfSigned = writeClientMaterial(root, { ca: null, prefix: "self-signed" });
+
+  await assert.rejects(
+    startServer({ listen: "tcp://127.0.0.1:0", trust, stateDir: tempDir("mtls-plain"), tlsClientCa: clientCaFile }),
+    (err) => err.code === "E_TLS_CONFIG"
+  );
+  await assert.rejects(
+    TransportClient.connect({
+      endpoint: "tls://127.0.0.1:1",
+      caFile: serverMaterial.caFile,
+      clientCertFile: valid.certFile,
+    }),
+    (err) => err.code === "E_TLS_CONFIG"
+  );
+
+  for (const [listen, binding] of [
+    ["tls://127.0.0.1:0", "loopback-tls"],
+    ["wss://127.0.0.1:0/mf", "wss"],
+  ]) {
+    const dir = tempDir(`${binding}-mtls-state`);
+    const server = await startServer({
+      listen,
+      trust,
+      stateDir: dir,
+      tlsCert: serverMaterial.certFile,
+      tlsKey: serverMaterial.keyFile,
+      tlsClientCa: clientCaFile,
+    });
+    const handshakeErrors = [];
+    server.server.on("tlsClientError", (err) => handshakeErrors.push(err));
+    try {
+      assert.equal(server.tls.active, true);
+      assert.equal(server.tls.client_cert_required, true);
+      assert.equal(server.tls.client_ca_count, 1);
+
+      const client = await TransportClient.connect({
+        endpoint: server.endpoint,
+        caFile: serverMaterial.caFile,
+        clientCertFile: valid.certFile,
+        clientKeyFile: valid.keyFile,
+      });
+      try {
+        assert.equal(client.tlsInfo.authorized, true);
+        assert.equal(client.tlsInfo.client_cert_subject_cn, "mf-valid-client");
+        assert.equal(client.hello.transport.tls.authorized, true);
+        assert.equal(client.hello.transport.tls.peer_cert_present, true);
+        assert.equal(client.hello.transport.tls.peer_subject_cn, "mf-valid-client");
+        const envelope = makeEnvelope(identity, { body: `mTLS over ${binding}` });
+        assert.equal((await client.sendEnvelope(envelope)).payload.state, "accepted");
+        assert.equal((await client.sendEnvelope(envelope)).payload.state, "duplicate");
+      } finally {
+        client.close();
+      }
+
+      const rejectCase = async (label, certFile, keyFile) => {
+        const before = handshakeErrors.length;
+        let clientError = null;
+        await assert.rejects(
+          TransportClient.connect({
+            endpoint: server.endpoint,
+            caFile: serverMaterial.caFile,
+            clientCertFile: certFile,
+            clientKeyFile: keyFile,
+          }),
+          (err) => {
+            clientError = err;
+            return err.code === "E_TLS";
+          }
+        );
+        assert.match(clientError.message, /TLS channel failed before hello/i, label);
+        if (label === "no-cert") assert.match(clientError.message, /certificate required/i);
+        // The server must also have recorded a TLS handshake failure. OpenSSL
+        // does not expose the verification reason to `tlsClientError` for every
+        // case (some surface only as ECONNRESET), so the rejection itself and
+        // the accepted control case are the assertions here.
+        const deadline = Date.now() + 2000;
+        while (handshakeErrors.length <= before && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        assert.ok(handshakeErrors.length > before, `${label}: server did not record a TLS handshake failure`);
+      };
+      await rejectCase("no-cert", null, null);
+      await rejectCase("unknown-ca", unknown.certFile, unknown.keyFile);
+      await rejectCase("expired", expired.certFile, expired.keyFile);
+      await rejectCase("self-signed", selfSigned.certFile, selfSigned.keyFile);
+    } finally {
+      await server.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  fs.rmSync(root, { recursive: true, force: true });
 });
 
 test("named pipe server accepts, dedups and stops cleanly", { skip: process.platform !== "win32" }, async () => {

@@ -74,6 +74,7 @@ async function serve(args) {
   const tls = hasFlag(args, "--tls");
   const tlsCert = option(args, "--tls-cert");
   const tlsKey = option(args, "--tls-key");
+  const tlsClientCa = option(args, "--tls-client-ca");
   const journalPolicyFile = option(args, "--journal-policy");
   if (publicKey) {
     throw new Error("--public-key is no longer accepted; supply --trust <file> for certificate/SAK chain mode");
@@ -89,6 +90,7 @@ async function serve(args) {
     tls,
     tlsCert,
     tlsKey,
+    tlsClientCa,
     journalPolicyFile,
   });
   process.stdout.write(
@@ -116,6 +118,8 @@ async function send(args) {
   const envelopeFile = option(args, "--envelope-file");
   const caFile = option(args, "--tls-ca");
   const serverName = option(args, "--tls-server-name");
+  const clientCertFile = option(args, "--tls-client-cert");
+  const clientKeyFile = option(args, "--tls-client-key");
   if (!endpoint) throw new Error("transport-send requires --endpoint");
   if (hasFlag(args, "--tls")) endpoint = upgradedEndpoint(endpoint);
   let envelope = null;
@@ -130,6 +134,8 @@ async function send(args) {
     version: { min: versionMin, max: versionMax },
     caFile,
     serverName,
+    clientCertFile,
+    clientKeyFile,
   });
   try {
     if (envelope === null) {
@@ -150,6 +156,8 @@ async function deliverCommand(args) {
   const stateDir = option(args, "--state-dir");
   const caFile = option(args, "--tls-ca");
   const serverName = option(args, "--tls-server-name");
+  const clientCertFile = option(args, "--tls-client-cert");
+  const clientKeyFile = option(args, "--tls-client-key");
   if (!endpoint) throw new Error("transport-deliver requires --endpoint");
   if (hasFlag(args, "--tls")) endpoint = upgradedEndpoint(endpoint);
   if (!envelopeFile) throw new Error("transport-deliver requires --envelope-file");
@@ -163,7 +171,7 @@ async function deliverCommand(args) {
     retryWindowMs: integerOption(args, "--retry-window-ms", 3600000),
     backoffMs: backoffOption(args),
     connect: ({ endpoint: target, timeoutMs }) =>
-      TransportClient.connect({ endpoint: target, timeoutMs, caFile, serverName }),
+      TransportClient.connect({ endpoint: target, timeoutMs, caFile, serverName, clientCertFile, clientKeyFile }),
   });
   let receiptState = null;
   if (record.state === "accepted" || record.state === "duplicate") {

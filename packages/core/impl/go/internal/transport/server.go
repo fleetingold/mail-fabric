@@ -2,6 +2,7 @@ package transport
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"net"
@@ -14,6 +15,8 @@ import (
 // ServerOptions configures the local transport server. Listen accepts tcp://,
 // tls://, ws://, wss://, pipe:// (Windows) and unix:// endpoints; QUIC is a
 // fail-closed skeleton. TLS material is required only for tls:// and wss://.
+// TLSClientCAFile opts into mTLS: a currently valid client certificate chained
+// to that CA becomes mandatory during the TLS handshake.
 type ServerOptions struct {
 	Listen            string
 	TrustFile         string
@@ -24,26 +27,34 @@ type ServerOptions struct {
 	TLS               bool
 	TLSCertFile       string
 	TLSKeyFile        string
+	TLSClientCAFile   string
 	JournalPolicy     *JournalPolicy
 	JournalPolicyFile string
 	Now               func() time.Time
+	// TLSHandshakeError, when set, receives every failed inbound TLS handshake
+	// (for example an mTLS client rejected for an untrusted or expired
+	// certificate). mTLS rejections happen before the mf hello, so this hook is
+	// the server-side audit/observability surface for them.
+	TLSHandshakeError func(error)
 }
 
 // Server is a running local transport listener.
 type Server struct {
-	ln       net.Listener
-	journal  *Journal
-	opts     ServerOptions
-	wg       sync.WaitGroup
-	mu       sync.Mutex
-	conns    map[net.Conn]struct{}
-	done     chan struct{}
-	once     sync.Once
-	endpoint string
-	binding  string
-	info     endpointInfo
-	material *tlsMaterial
-	tlsConf  *tls.Config
+	ln            net.Listener
+	journal       *Journal
+	opts          ServerOptions
+	wg            sync.WaitGroup
+	mu            sync.Mutex
+	conns         map[net.Conn]struct{}
+	done          chan struct{}
+	once          sync.Once
+	endpoint      string
+	binding       string
+	info          endpointInfo
+	material      *tlsMaterial
+	tlsConf       *tls.Config
+	clientCA      *x509.CertPool
+	clientCACount int
 }
 
 // StartServer opens the journal and starts the local listener. The returned
@@ -83,15 +94,28 @@ func StartServer(opts ServerOptions) (*Server, string, error) {
 		opts.Broker = "mf-go"
 	}
 	var material *tlsMaterial
+	var clientCAPool *x509.CertPool
+	var clientCACount int
 	if info.Secure {
 		material, err = loadServerMaterial(opts.TLSCertFile, opts.TLSKeyFile)
 		if err != nil {
 			return nil, "", err
 		}
+		if opts.TLSClientCAFile != "" {
+			clientCAPool, clientCACount, err = loadCAPoolFor(opts.TLSClientCAFile, "--tls-client-ca")
+			if err != nil {
+				return nil, "", err
+			}
+		}
 	} else if opts.TLSCertFile != "" || opts.TLSKeyFile != "" {
 		return nil, "", &Error{
 			Code:    "E_TLS_CONFIG",
 			Message: "TLS material was supplied but the endpoint is not TLS; use tls:// or wss://",
+		}
+	} else if opts.TLSClientCAFile != "" {
+		return nil, "", &Error{
+			Code:    "E_TLS_CONFIG",
+			Message: "--tls-client-ca was supplied but the endpoint is not TLS; mTLS requires tls:// or wss://",
 		}
 	}
 	now := time.Now().UTC()
@@ -143,18 +167,20 @@ func StartServer(opts ServerOptions) (*Server, string, error) {
 		return nil, "", err
 	}
 	server := &Server{
-		ln:       listener,
-		journal:  journal,
-		opts:     opts,
-		conns:    make(map[net.Conn]struct{}),
-		done:     make(chan struct{}),
-		endpoint: actualEndpoint,
-		binding:  info.Binding,
-		info:     info,
-		material: material,
+		ln:            listener,
+		journal:       journal,
+		opts:          opts,
+		conns:         make(map[net.Conn]struct{}),
+		done:          make(chan struct{}),
+		endpoint:      actualEndpoint,
+		binding:       info.Binding,
+		info:          info,
+		material:      material,
+		clientCA:      clientCAPool,
+		clientCACount: clientCACount,
 	}
 	if material != nil {
-		server.tlsConf = material.serverConfig()
+		server.tlsConf = material.serverConfig(clientCAPool)
 	}
 	go server.acceptLoop()
 	return server, actualEndpoint, nil
@@ -185,6 +211,9 @@ func (s *Server) serveConn(raw net.Conn) {
 	if s.info.Secure {
 		tlsConn := tls.Server(raw, s.tlsConf)
 		if err := tlsHandshake(tlsConn, 30*time.Second); err != nil {
+			if s.opts.TLSHandshakeError != nil {
+				s.opts.TLSHandshakeError(err)
+			}
 			_ = raw.Close()
 			return
 		}
@@ -416,5 +445,5 @@ func (s *Server) TLSInfo() map[string]any {
 	if s.material == nil {
 		return map[string]any{"active": false}
 	}
-	return s.material.info()
+	return s.material.info(s.clientCACount)
 }

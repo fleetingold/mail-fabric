@@ -6,14 +6,16 @@
 // TLS trust is pinned: the caller supplies `caFile` (`--tls-ca`); the system
 // trust store is never consulted. The server certificate identity is verified
 // against the endpoint host (127.0.0.1) or `serverName` (`--tls-server-name`).
-// There is no client certificate/mTLS.
+// For an mTLS listener the caller supplies `clientCertFile`/`clientKeyFile`
+// (`--tls-client-cert`/`--tls-client-key`); both are required together and a
+// missing client certificate is rejected by the server, not downgraded.
 
 import net from "node:net";
 import tls from "node:tls";
 import { FrameDecoder, encodeFrame } from "./frame.mjs";
 import { parseEndpoint } from "./endpoints.mjs";
 import { clientTlsOptions, tlsInfoOf } from "./tls.mjs";
-import { connectWebSocket } from "./websocket.mjs";
+import { WebSocketError, connectWebSocket } from "./websocket.mjs";
 
 export class TransportError extends Error {
   constructor(code, message, frame = null) {
@@ -54,7 +56,7 @@ function waitForEvent(socket, event, timeoutMs, label) {
   });
 }
 
-async function openStream(parsed, { timeoutMs, caFile, serverName }) {
+async function openStream(parsed, { timeoutMs, caFile, serverName, clientCertFile, clientKeyFile }) {
   if (parsed.kind === "tcp" || parsed.kind === "pipe" || parsed.kind === "unix") {
     const socket =
       parsed.kind === "tcp"
@@ -67,20 +69,47 @@ async function openStream(parsed, { timeoutMs, caFile, serverName }) {
   }
 
   if (parsed.kind === "tls" || parsed.kind === "wss") {
-    const { options } = clientTlsOptions({ caFile, serverName, host: parsed.host });
+    const { options, clientIdentity } = clientTlsOptions({
+      caFile,
+      serverName,
+      host: parsed.host,
+      clientCertFile,
+      clientKeyFile,
+    });
     const socket = tls.connect({ host: parsed.host, port: parsed.port, ...options });
     socket.once("error", () => {});
     await waitForEvent(socket, "secureConnect", timeoutMs, "TLS handshake");
-    const tlsInfo = { ...tlsInfoOf(socket), servername: socket.servername || serverName || null };
+    const tlsInfo = {
+      ...tlsInfoOf(socket),
+      ...(clientIdentity ?? {}),
+      servername: socket.servername || serverName || null,
+    };
     if (parsed.kind === "tls") {
       if (typeof socket.setNoDelay === "function") socket.setNoDelay(true);
       return { stream: socket, tlsInfo };
     }
-    const stream = await connectWebSocket(socket, {
-      host: `${parsed.host}:${parsed.port}`,
-      path: parsed.path,
-      timeoutMs,
-    });
+    let stream;
+    try {
+      stream = await connectWebSocket(socket, {
+        host: `${parsed.host}:${parsed.port}`,
+        path: parsed.path,
+        timeoutMs,
+      });
+    } catch (err) {
+      // On wss, an mTLS rejection can arrive while reading the HTTP upgrade
+      // response (the TLS alert/close fails the read). Report that as a TLS
+      // channel failure, not a WebSocket protocol error. An HTTP-level
+      // rejection still exits as E_WS.
+      if (
+        socket.encrypted === true &&
+        err instanceof WebSocketError &&
+        !/upgrade rejected/i.test(err.message) &&
+        /socket error|closed during handshake|timeout/i.test(err.message)
+      ) {
+        throw new TransportError("E_TLS", `TLS channel failed before hello: ${err.message}`);
+      }
+      throw err;
+    }
     return { stream, tlsInfo };
   }
 
@@ -106,18 +135,30 @@ export class TransportClient {
     this.hello = null;
     this.pending = [];
     this.closed = false;
+    this.helloReceived = false;
     this.binding = binding;
     this.endpoint = endpoint;
     this.tlsInfo = tlsInfo;
+    const channelFailure = (err) => {
+      // An mTLS listener validates the client certificate at the TLS layer. In
+      // TLS 1.3 the server may have already sent its Finished, so a rejected
+      // client can see a post-handshake alert instead of a failed handshake.
+      // Before the mf hello, that is a TLS channel failure, not application
+      // protocol noise.
+      if (this.tlsInfo?.active === true && !this.helloReceived) {
+        return new TransportError("E_TLS", `TLS channel failed before hello: ${err.message}`);
+      }
+      return new TransportError("E_INTERNAL", err.message);
+    };
     this.decoder = new FrameDecoder(
       (frame) => this.#onFrame(frame),
       (err) => this.#failAll(new TransportError(err.code ?? "E_PROTO", err.message))
     );
     socket.on("data", (chunk) => this.decoder.push(chunk));
-    socket.on("error", (err) => this.#failAll(new TransportError("E_INTERNAL", err.message)));
+    socket.on("error", (err) => this.#failAll(channelFailure(err)));
     socket.on("close", () => {
       this.closed = true;
-      this.#failAll(new TransportError("E_INTERNAL", "connection closed"));
+      this.#failAll(channelFailure(new Error("connection closed")));
     });
   }
 
@@ -127,11 +168,13 @@ export class TransportClient {
     timeoutMs = 10000,
     caFile = null,
     serverName = null,
+    clientCertFile = null,
+    clientKeyFile = null,
   } = {}) {
     const parsed = parseEndpoint(endpoint, { role: "connect" });
     let opened;
     try {
-      opened = await openStream(parsed, { timeoutMs, caFile, serverName });
+      opened = await openStream(parsed, { timeoutMs, caFile, serverName, clientCertFile, clientKeyFile });
     } catch (err) {
       if (err instanceof TransportError) throw err;
       throw new TransportError(err.code ?? "E_INTERNAL", err.message);
@@ -169,6 +212,7 @@ export class TransportClient {
       throw new TransportError("E_PROTO", "server did not answer hello", frame);
     }
     this.hello = frame;
+    this.helloReceived = true;
   }
 
   #onFrame(frame) {

@@ -5,8 +5,10 @@
 //     caller-pinned CA file (`--tls-ca`), never the system trust store;
 //   - the certificate host must match the endpoint host (127.0.0.1, IP SAN) or
 //     an explicit `--tls-server-name`;
-//   - there is no client certificate / mTLS; the envelope certificate/SAK chain
-//     remains the only client identity proof;
+//   - mTLS is opt-in: `--tls-client-ca` makes a verified client certificate
+//     mandatory (chain pinned to that CA, currently valid), and a client
+//     presents `--tls-client-cert`/`--tls-client-key`; without a client CA the
+//     envelope certificate/SAK chain remains the only client identity proof;
 //   - TLS 1.2 is the floor; negotiated protocol and cipher are reported, not
 //     assumed.
 
@@ -38,33 +40,33 @@ function readPem(file, label) {
   return text;
 }
 
-// The server certificate/key pair. `tls.createSecureContext` accepts both, but
-// a mismatched pair can fail only at the first handshake; compare the SPKI up
+// The certificate/key pair. `tls.createSecureContext` accepts both, but a
+// mismatched pair can fail only at the first handshake; compare the SPKI up
 // front so a broken configuration is rejected at startup.
-export function loadServerMaterial({ certFile, keyFile } = {}) {
-  const certPem = readPem(certFile, "TLS certificate");
-  const keyPem = readPem(keyFile, "TLS private key");
+function loadKeyMaterial({ certFile, keyFile, label }) {
+  const certPem = readPem(certFile, `${label} certificate`);
+  const keyPem = readPem(keyFile, `${label} private key`);
   let parsed;
   let keyObject;
   try {
     parsed = new crypto.X509Certificate(certPem);
   } catch (err) {
-    throw new TlsMaterialError(`TLS certificate is not a valid X.509 certificate: ${err.message}`, "E_TLS_CONFIG");
+    throw new TlsMaterialError(`${label} certificate is not a valid X.509 certificate: ${err.message}`, "E_TLS_CONFIG");
   }
   try {
     keyObject = crypto.createPrivateKey(keyPem);
   } catch (err) {
-    throw new TlsMaterialError(`TLS private key is not a valid PEM private key: ${err.message}`, "E_TLS_CONFIG");
+    throw new TlsMaterialError(`${label} private key is not a valid PEM private key: ${err.message}`, "E_TLS_CONFIG");
   }
   let derivedPublic;
   try {
     derivedPublic = crypto.createPublicKey(keyObject).export({ type: "spki", format: "der" });
   } catch (err) {
-    throw new TlsMaterialError(`TLS private key cannot be used: ${err.message}`, "E_TLS_CONFIG");
+    throw new TlsMaterialError(`${label} private key cannot be used: ${err.message}`, "E_TLS_CONFIG");
   }
   const certPublic = parsed.publicKey.export({ type: "spki", format: "der" });
   if (!derivedPublic.equals(certPublic)) {
-    throw new TlsMaterialError("TLS private key does not match the certificate public key", "E_TLS_CONFIG");
+    throw new TlsMaterialError(`${label} private key does not match the certificate public key`, "E_TLS_CONFIG");
   }
   const fingerprint = `SHA256:${crypto.createHash("sha256").update(parsed.raw).digest("hex")}`;
   const commonNameOf = (subject) => subject.match(/(?:^|\n)CN=([^\n]+)/)?.[1] ?? null;
@@ -90,37 +92,63 @@ export function loadServerMaterial({ certFile, keyFile } = {}) {
   };
 }
 
-export function serverTlsOptions(material) {
-  return {
+export function loadServerMaterial({ certFile, keyFile } = {}) {
+  return loadKeyMaterial({ certFile, keyFile, label: "TLS" });
+}
+
+// A client certificate pair for mTLS. Both files are required together; a
+// single missing half is a configuration error, never a silent downgrade.
+export function loadClientMaterial({ certFile, keyFile } = {}) {
+  if ((certFile === null || certFile === undefined) !== (keyFile === null || keyFile === undefined)) {
+    throw new TlsMaterialError(
+      "mTLS requires both --tls-client-cert <pem> and --tls-client-key <pem>",
+      "E_TLS_CONFIG"
+    );
+  }
+  return loadKeyMaterial({ certFile, keyFile, label: "TLS client" });
+}
+
+export function serverTlsOptions(material, { clientCa = null } = {}) {
+  const options = {
     key: material.key,
     cert: material.cert,
     minVersion: material.minVersion,
-    // No mTLS: the envelope certificate/SAK chain is the identity proof.
-    requestCert: false,
-    rejectUnauthorized: false,
   };
+  if (clientCa === null) {
+    // No mTLS: the envelope certificate/SAK chain remains the identity proof.
+    options.requestCert = false;
+    options.rejectUnauthorized = false;
+    return options;
+  }
+  // mTLS: a client certificate is mandatory and must chain to the pinned
+  // client CA. Node/OpenSSL verifies it during the handshake, before any mf
+  // frame is admitted.
+  options.ca = clientCa.pem;
+  options.requestCert = true;
+  options.rejectUnauthorized = true;
+  return options;
 }
 
 // A pinned trust anchor. Only the supplied CA is trusted; `ca` replaces, never
 // augments, Node's default root store.
-export function loadCaFile(caFile) {
-  const pem = readPem(caFile, "TLS CA");
+export function loadCaFile(caFile, label = "TLS CA") {
+  const pem = readPem(caFile, label);
   const certs = pem.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) ?? [];
   if (certs.length === 0) {
-    throw new TlsMaterialError(`TLS CA file has no CERTIFICATE block: ${caFile}`, "E_TLS_CONFIG");
+    throw new TlsMaterialError(`${label} file has no CERTIFICATE block: ${caFile}`, "E_TLS_CONFIG");
   }
   for (const cert of certs) {
     try {
       // eslint-disable-next-line no-new
       new crypto.X509Certificate(cert);
     } catch (err) {
-      throw new TlsMaterialError(`TLS CA file contains an invalid certificate: ${err.message}`, "E_TLS_CONFIG");
+      throw new TlsMaterialError(`${label} file contains an invalid certificate: ${err.message}`, "E_TLS_CONFIG");
     }
   }
   return { pem, count: certs.length };
 }
 
-export function clientTlsOptions({ caFile, serverName = null, host = "127.0.0.1" } = {}) {
+export function clientTlsOptions({ caFile, serverName = null, host = "127.0.0.1", clientCertFile = null, clientKeyFile = null } = {}) {
   const ca = loadCaFile(caFile);
   const options = {
     ca: ca.pem,
@@ -131,7 +159,18 @@ export function clientTlsOptions({ caFile, serverName = null, host = "127.0.0.1"
     // `host` and works without an SNI override.
     ...(serverName ? { servername: serverName } : {}),
   };
-  return { options, caCount: ca.count, verifyHost: serverName ?? host };
+  let clientIdentity = null;
+  if (clientCertFile !== null || clientKeyFile !== null) {
+    const material = loadClientMaterial({ certFile: clientCertFile, keyFile: clientKeyFile });
+    options.cert = material.cert;
+    options.key = material.key;
+    clientIdentity = {
+      client_cert_subject_cn: material.subjectCn,
+      client_cert_issuer_cn: material.issuerCn,
+      client_cert_fingerprint: material.fingerprint,
+    };
+  }
+  return { options, caCount: ca.count, verifyHost: serverName ?? host, clientIdentity };
 }
 
 export function tlsInfoOf(socket) {
@@ -143,13 +182,14 @@ export function tlsInfoOf(socket) {
     protocol: typeof socket.getProtocol === "function" ? socket.getProtocol() : null,
     cipher: cipher?.name ?? null,
     authorized: socket.authorized === true,
+    peer_cert_present: Boolean(peer && peer.raw),
     peer_fingerprint:
       peer && peer.raw ? `SHA256:${crypto.createHash("sha256").update(peer.raw).digest("hex")}` : null,
     peer_subject_cn: peer?.subject?.CN ?? null,
   };
 }
 
-export function serverTlsInfo(material) {
+export function serverTlsInfo(material, { clientCaCount = 0 } = {}) {
   return {
     active: true,
     min_version: material.minVersion,
@@ -159,6 +199,8 @@ export function serverTlsInfo(material) {
     cert_san: material.san,
     cert_valid_from: material.validFromIso,
     cert_valid_to: material.validToIso,
+    client_cert_required: clientCaCount > 0,
+    client_ca_count: clientCaCount,
   };
 }
 

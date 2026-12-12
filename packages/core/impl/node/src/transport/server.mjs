@@ -10,8 +10,10 @@
 //   unix-socket  (unix://<path>, POSIX)     TLS not layered
 //
 // Scope limits, stated so they are not mistaken for conformance:
-//   - TLS protects the channel only; there is no client certificate/mTLS. The
-//     envelope signature + certificate/SAK chain remains the identity proof;
+//   - TLS protects the channel; mTLS is opt-in via `--tls-client-ca`, which
+//     makes a currently valid client certificate chained to that CA mandatory.
+//     Without it the envelope signature + certificate/SAK chain remains the
+//     identity proof;
 //   - no peer/topic/principal policy or role checks;
 //   - no revocation distribution beyond the caller-supplied trust file.
 //
@@ -33,7 +35,7 @@ import { BROKER_ID } from "./status.mjs";
 import { parseEndpoint, canonicalEndpoint } from "./endpoints.mjs";
 import { BINDINGS, TransportNotImplementedError, TransportConfigError } from "./bindings.mjs";
 import { TrustStore, loadTrustFile } from "./trust.mjs";
-import { loadServerMaterial, serverTlsOptions, serverTlsInfo, tlsInfoOf } from "./tls.mjs";
+import { loadCaFile, loadServerMaterial, serverTlsOptions, serverTlsInfo, tlsInfoOf } from "./tls.mjs";
 import { acceptWebSocket } from "./websocket.mjs";
 
 const HANDSHAKE_VERSION = { min: 0, max: 0 };
@@ -113,6 +115,7 @@ export async function startServer({
   tls: tlsFlag = false,
   tlsCert = null,
   tlsKey = null,
+  tlsClientCa = null,
   journalPolicy = null,
   journalPolicyFile = null,
   now = () => new Date(),
@@ -154,8 +157,17 @@ export async function startServer({
       "TLS material was supplied but the endpoint is not TLS; use tls:// or wss://",
       "E_TLS_CONFIG"
     );
+  } else if (tlsClientCa) {
+    throw new TransportConfigError(
+      "--tls-client-ca was supplied but the endpoint is not TLS; mTLS requires tls:// or wss://",
+      "E_TLS_CONFIG"
+    );
   }
   const material = parsed.secure ? loadServerMaterial({ certFile: tlsCert, keyFile: tlsKey }) : null;
+  // A client CA turns the listener into an mTLS endpoint: no client
+  // certificate, an untrusted chain, an expired certificate or a self-signed
+  // certificate is rejected during the TLS handshake, before the mf hello.
+  const clientCa = parsed.secure && tlsClientCa ? loadCaFile(tlsClientCa, "TLS client CA") : null;
   if (parsed.kind === "unix") prepareUnixSocketPath(parsed.path);
 
   const policy = journalPolicy ?? (journalPolicyFile ? loadJournalPolicy(journalPolicyFile) : null);
@@ -327,12 +339,12 @@ export async function startServer({
   };
 
   let server;
+  const tlsOptions = material ? serverTlsOptions(material, { clientCa }) : null;
   if (parsed.kind === "ws") {
     server = net.createServer({ allowHalfOpen: false }, (socket) => {
       void handleWebSocket(socket, { active: false });
     });
   } else if (parsed.kind === "wss") {
-    const tlsOptions = serverTlsOptions(material);
     server = tls.createServer(tlsOptions, (socket) => {
       void handleWebSocket(socket, tlsInfoOf(socket));
     });
@@ -340,7 +352,7 @@ export async function startServer({
       if (socket && !socket.destroyed) socket.destroy();
     });
   } else if (parsed.kind === "tls") {
-    server = tls.createServer(serverTlsOptions(material), (socket) => {
+    server = tls.createServer(tlsOptions, (socket) => {
       handleConnection(socket, tlsInfoOf(socket));
     });
     server.on("tlsClientError", (err, socket) => {
@@ -366,7 +378,7 @@ export async function startServer({
   return {
     endpoint: actualEndpoint,
     binding: parsed.binding,
-    tls: material ? serverTlsInfo(material) : { active: false },
+    tls: material ? serverTlsInfo(material, { clientCaCount: clientCa?.count ?? 0 }) : { active: false },
     journal,
     trust,
     server,

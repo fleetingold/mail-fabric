@@ -5,20 +5,24 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"strings"
 	"time"
 )
 
 // ClientOptions configures a transport client. TLS trust is pinned: CAFile
 // (--tls-ca) replaces the system root store, and ServerName (--tls-server-name)
-// overrides the endpoint host for certificate identity. There is no client
-// certificate/mTLS.
+// overrides the endpoint host for certificate identity. TLSCertFile/TLSKeyFile
+// (--tls-client-cert/--tls-client-key) present a client certificate for an
+// mTLS listener; both are required together.
 type ClientOptions struct {
-	Endpoint   string
-	VersionMin int
-	VersionMax int
-	Timeout    time.Duration
-	CAFile     string
-	ServerName string
+	Endpoint    string
+	VersionMin  int
+	VersionMax  int
+	Timeout     time.Duration
+	CAFile      string
+	ServerName  string
+	TLSCertFile string
+	TLSKeyFile  string
 }
 
 // Client is a minimal local transport client.
@@ -61,7 +65,7 @@ func ConnectClientOpts(opts ClientOptions) (*Client, error) {
 	}
 	tlsInfo := map[string]any{"active": false}
 	if info.Secure {
-		config, err := clientTLSConfig(opts.CAFile, opts.ServerName)
+		config, clientInfo, err := clientTLSConfig(opts.CAFile, opts.ServerName, opts.TLSCertFile, opts.TLSKeyFile)
 		if err != nil {
 			return closeOnError(err)
 		}
@@ -71,10 +75,19 @@ func ConnectClientOpts(opts ClientOptions) (*Client, error) {
 		}
 		conn = tlsConn
 		tlsInfo = tlsInfoOf(tlsConn)
+		for key, value := range clientInfo {
+			tlsInfo[key] = value
+		}
 	}
 	if info.WS {
 		wsStream, err := dialWebSocket(conn, net.JoinHostPort(info.Host, fmt.Sprintf("%d", info.Port)), info.Path, opts.Timeout)
 		if err != nil {
+			// On wss, an mTLS rejection can arrive while reading the HTTP
+			// upgrade response (the TLS alert fails the read). Report that as a
+			// TLS channel failure instead of a WebSocket protocol error.
+			if info.Secure && strings.Contains(err.Error(), "remote error: tls:") {
+				return closeOnError(&Error{Code: "E_TLS", Message: "TLS channel failed before hello: " + err.Error()})
+			}
 			return closeOnError(err)
 		}
 		conn = wsStream
@@ -89,10 +102,16 @@ func ConnectClientOpts(opts ClientOptions) (*Client, error) {
 		"capabilities": []string{"ack", "dedup"},
 		"transport":    map[string]any{"binding": info.Binding, "tls": tlsInfo},
 	}); err != nil {
+		if info.Secure {
+			return closeOnError(&Error{Code: "E_TLS", Message: "TLS channel failed before hello: " + err.Error()})
+		}
 		return closeOnError(err)
 	}
 	raw, err := ReadFrame(conn)
 	if err != nil {
+		if info.Secure {
+			return closeOnError(&Error{Code: "E_TLS", Message: "TLS channel failed before hello: " + err.Error()})
+		}
 		return closeOnError(err)
 	}
 	var frame map[string]any
