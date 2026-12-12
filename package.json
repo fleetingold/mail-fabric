@@ -10,6 +10,10 @@
   "engines": {
     "node": ">=20"
   },
+  "optionalDependencies": {
+    "@matrixai/quic": "2.0.9",
+    "@matrixai/quic-win32-x64": "2.0.9"
+  },
   "scripts": {
     "verify:freeze": "node scripts/freeze-manifest.mjs --check",
     "freeze:manifest": "node scripts/freeze-manifest.mjs",
