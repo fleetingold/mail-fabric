@@ -48,6 +48,8 @@ type testIdentityOptions struct {
 	sak             ed25519.PrivateKey
 	sakPub          ed25519.PublicKey
 	signCertWithSak bool
+	certSigner      *testRik
+	certOverrides   map[string]any
 	validFrom       time.Time
 	validUntil      time.Time
 }
@@ -79,21 +81,28 @@ func newTestIdentity(t *testing.T, rik *testRik, subjectID string, options testI
 		"valid_until":  options.validUntil.UTC().Format("2006-01-02T15:04:05.000Z"),
 		"rik_key_id":   rik.keyID,
 	}
+	for key, value := range options.certOverrides {
+		body[key] = value
+	}
 	canonical, err := CanonicalizeJSON(body)
 	if err != nil {
 		t.Fatalf("canonicalize cert: %v", err)
 	}
 	signer := rik.priv
+	if options.certSigner != nil {
+		signer = options.certSigner.priv
+	}
 	if options.signCertWithSak {
 		signer = sakPriv
 	}
+	certKeyID, _ := body["rik_key_id"].(string)
 	cert := map[string]any{}
 	for key, value := range body {
 		cert[key] = value
 	}
 	cert["sig"] = map[string]any{
 		"alg":    "Ed25519",
-		"key_id": rik.keyID,
+		"key_id": certKeyID,
 		"value":  base64.RawURLEncoding.EncodeToString(ed25519.Sign(signer, canonical)),
 	}
 	raw, err := json.Marshal(cert)
@@ -130,6 +139,40 @@ func testTrust(t *testing.T, riks ...*testRik) *TrustStore {
 		t.Fatalf("trust store: %v", err)
 	}
 	return trust
+}
+
+func tamperTestCert(t *testing.T, identity *testIdentity, mutate func(map[string]any)) *testIdentity {
+	t.Helper()
+	raw, err := base64.RawURLEncoding.DecodeString(identity.certB64)
+	if err != nil {
+		t.Fatalf("decode cert: %v", err)
+	}
+	var cert map[string]any
+	if err := json.Unmarshal(raw, &cert); err != nil {
+		t.Fatalf("unmarshal cert: %v", err)
+	}
+	mutate(cert)
+	raw, err = json.Marshal(cert)
+	if err != nil {
+		t.Fatalf("marshal tampered cert: %v", err)
+	}
+	clone := *identity
+	clone.certB64 = base64.RawURLEncoding.EncodeToString(raw)
+	return &clone
+}
+
+func tamperTestEnvelopeBody(t *testing.T, raw json.RawMessage, body string) json.RawMessage {
+	t.Helper()
+	var envelope map[string]any
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		t.Fatalf("unmarshal envelope: %v", err)
+	}
+	envelope["body"] = body
+	tampered, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatalf("marshal tampered envelope: %v", err)
+	}
+	return tampered
 }
 
 func newTestEnvelope(t *testing.T, identity *testIdentity, overrides map[string]any, signer *testIdentity) json.RawMessage {
@@ -396,6 +439,132 @@ func TestServerRejectsSelfSignedExpiredAndKeySwap(t *testing.T) {
 	ack = sendEnvelope(t, endpoint, newTestEnvelope(t, newTestIdentity(t, rik, subjectID, testIdentityOptions{}), nil, other))
 	if ack["payload"].(map[string]any)["code"] != "E_SIGNATURE" {
 		t.Fatalf("key swap must be E_SIGNATURE: %v", ack)
+	}
+}
+
+func TestRejectsChainBindingAndTamperedMaterial(t *testing.T) {
+	rik := newTestRik(t, "win-a", "rik-win-a-1")
+	subjectID := "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70"
+	now := time.Now().UTC()
+	trust := testTrust(t, rik)
+	server, endpoint := startTestServer(t, trust, t.TempDir())
+	defer server.Close()
+
+	assertCode := func(envelope json.RawMessage, code string) {
+		t.Helper()
+		ack := sendEnvelope(t, endpoint, envelope)
+		payload := ack["payload"].(map[string]any)
+		if payload["state"] != "rejected" || payload["code"] != code {
+			t.Fatalf("expected rejected/%s: %v", code, ack)
+		}
+	}
+
+	identity := newTestIdentity(t, rik, subjectID, testIdentityOptions{})
+
+	notYetValid := newTestIdentity(t, rik, subjectID, testIdentityOptions{
+		validFrom:  now.Add(time.Hour),
+		validUntil: now.Add(2 * time.Hour),
+	})
+	assertCode(newTestEnvelope(t, notYetValid, nil, nil), "E_KEY_EXPIRED")
+
+	realmMismatch := newTestIdentity(t, rik, subjectID, testIdentityOptions{
+		certOverrides: map[string]any{"realm": "win-other"},
+	})
+	assertCode(newTestEnvelope(t, realmMismatch, nil, nil), "E_SIGNATURE")
+
+	// The certificate claims the pinned RIK key id but is signed by an
+	// unpinned RIK: the signature check, not the key-id comparison, must fail.
+	unpinnedRik := newTestRik(t, "win-a", "rik-unpinned")
+	wrongIssuer := newTestIdentity(t, unpinnedRik, subjectID, testIdentityOptions{
+		certOverrides: map[string]any{"rik_key_id": rik.keyID},
+	})
+	wrongIssuer.fingerprint = rik.fingerprint
+	assertCode(newTestEnvelope(t, wrongIssuer, nil, nil), "E_SIGNATURE")
+
+	tamperedCert := tamperTestCert(t, identity, func(cert map[string]any) {
+		cert["capabilities"] = []any{"receive"}
+	})
+	assertCode(newTestEnvelope(t, tamperedCert, nil, nil), "E_SIGNATURE")
+
+	tamperedBody := tamperTestEnvelopeBody(t, newTestEnvelope(t, identity, nil, nil), "changed after signing")
+	assertCode(tamperedBody, "E_SIGNATURE")
+
+	longTTL := newTestEnvelope(t, identity, map[string]any{
+		"expires_at": now.Add(31 * 24 * time.Hour).UTC().Format("2006-01-02T15:04:05.000Z"),
+	}, nil)
+	assertCode(longTTL, "E_PROTO")
+
+	reversed := newTestEnvelope(t, identity, map[string]any{
+		"issued_at":  now.Add(-time.Second).UTC().Format("2006-01-02T15:04:05.000Z"),
+		"expires_at": now.Add(-2 * time.Second).UTC().Format("2006-01-02T15:04:05.000Z"),
+	}, nil)
+	assertCode(reversed, "E_PROTO")
+}
+
+func TestRejectsRevokedKeyIDRikAndSakPub(t *testing.T) {
+	rik := newTestRik(t, "win-a", "rik-win-a-1")
+	subjectID := "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70"
+	identity := newTestIdentity(t, rik, subjectID, testIdentityOptions{})
+
+	cases := []struct {
+		name   string
+		mutate func(*TrustRealm)
+	}{
+		{"key-id", func(realm *TrustRealm) { realm.RevokedKeyIDs = []string{identity.keyID} }},
+		{"rik", func(realm *TrustRealm) { realm.RevokedKeyIDs = []string{rik.keyID} }},
+		{"sak-pub", func(realm *TrustRealm) {
+			realm.RevokedSakPubs = []string{base64.RawURLEncoding.EncodeToString(identity.sakPub)}
+		}},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			document := testTrustDocument(rik)
+			realm := document.Realms["win-a"]
+			testCase.mutate(&realm)
+			document.Realms["win-a"] = realm
+			trust, err := NewTrustStore(document)
+			if err != nil {
+				t.Fatalf("trust store: %v", err)
+			}
+			server, endpoint := startTestServer(t, trust, t.TempDir())
+			defer server.Close()
+			ack := sendEnvelope(t, endpoint, newTestEnvelope(t, identity, nil, nil))
+			payload := ack["payload"].(map[string]any)
+			if payload["state"] != "rejected" || payload["code"] != "E_KEY_REVOKED" {
+				t.Fatalf("expected rejected/E_KEY_REVOKED: %v", ack)
+			}
+		})
+	}
+}
+
+func TestReplayCacheSurvivesRestart(t *testing.T) {
+	rik := newTestRik(t, "win-a", "rik-win-a-1")
+	subjectID := "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70"
+	identity := newTestIdentity(t, rik, subjectID, testIdentityOptions{})
+	trust := testTrust(t, rik)
+	dir := t.TempDir()
+
+	server, endpoint := startTestServer(t, trust, dir)
+	base := newTestEnvelope(t, identity, nil, nil)
+	ack := sendEnvelope(t, endpoint, base)
+	if ack["payload"].(map[string]any)["state"] != "accepted" {
+		t.Fatalf("base envelope must be accepted: %v", ack)
+	}
+	server.Close()
+
+	server, endpoint = startTestServer(t, trust, dir)
+	defer server.Close()
+	replayed := newTestEnvelope(t, identity, map[string]any{
+		"id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71",
+	}, nil)
+	ack = sendEnvelope(t, endpoint, replayed)
+	payload := ack["payload"].(map[string]any)
+	if payload["state"] != "rejected" || payload["code"] != "E_REPLAY" {
+		t.Fatalf("durable replay must be E_REPLAY: %v", ack)
+	}
+	ack = sendEnvelope(t, endpoint, base)
+	if ack["payload"].(map[string]any)["state"] != "duplicate" {
+		t.Fatalf("base envelope must stay duplicate after restart: %v", ack)
 	}
 }
 

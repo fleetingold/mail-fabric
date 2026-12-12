@@ -56,6 +56,8 @@ frozen P0/P1 paths and scripts still reference their current locations.
 |---|---|
 | [migration-import-20261211.md](./migration-import-20261211.md) | v1 importer design |
 | [dogfood-plan-20261211.md](./dogfood-plan-20261211.md) | Core-only dogfood plan |
+| [quickstart-standalone-20261212.md](./quickstart-standalone-20261212.md) | Standalone quickstart without DSH |
+| [m4.2-security-regression-20261212.md](./m4.2-security-regression-20261212.md) | M4.2 security regression slice |
 | [documentation-gap-audit-20261211.md](./documentation-gap-audit-20261211.md) | Documentation gap audit |
 
 ## P0 design and ADRs

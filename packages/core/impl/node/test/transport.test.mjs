@@ -31,6 +31,8 @@ import {
   SESSION_ID,
   RECEIVER_SESSION_ID,
   tamperSignature,
+  tamperCertBody,
+  tamperEnvelopeBody,
   uuidv7Like,
 } from "../../../conformance/l3/fixtures.mjs";
 import { makeTestCa, writeTlsMaterial } from "../../../conformance/l3/tls-fixtures.mjs";
@@ -207,14 +209,87 @@ test("self-signed, expired and key-swapped certificates are rejected", () => {
   assert.equal(validateEnvelopeChain(swapped, trust).code, "E_SIGNATURE");
 });
 
-test("revocation list rejects a revoked SAK key id", () => {
+test("certificate chain rejects wrong issuer, realm mismatch, not-yet-valid and tampered bodies", () => {
+  const now = Date.now();
   const rik = makeRik("win-a", "rik-win-a-1");
-  const document = trustDocument([rik]);
+  const trust = makeTrust([rik]);
+  const subject = { kind: "session", id: SESSION_ID };
+
+  const notYetValid = makeIdentity({
+    rik,
+    subject,
+    validFrom: new Date(now + 60 * 60 * 1000),
+    validUntil: new Date(now + 2 * 60 * 60 * 1000),
+  });
+  assert.equal(validateEnvelopeChain(makeEnvelope(notYetValid), trust).code, "E_KEY_EXPIRED");
+
+  const realmMismatch = makeIdentity({
+    rik,
+    subject,
+    certOverrides: { realm: "win-other" },
+  });
+  assert.equal(validateEnvelopeChain(makeEnvelope(realmMismatch), trust).code, "E_SIGNATURE");
+
+  // Claims the pinned RIK key id but is signed by a different, unpinned RIK.
+  const unpinnedRik = makeRik("win-a", "rik-unpinned");
+  const wrongIssuer = makeIdentity({
+    rik: unpinnedRik,
+    subject,
+    certOverrides: { rik_key_id: rik.keyId },
+  });
+  const wrongIssuerEnvelope = makeEnvelope(wrongIssuer, {
+    certOverrides: { rik_fingerprint: rik.fingerprint },
+  });
+  assert.equal(validateEnvelopeChain(wrongIssuerEnvelope, trust).code, "E_SIGNATURE");
+
+  // The certificate body no longer matches its signature.
+  const tamperedCert = tamperCertBody(
+    makeIdentity({ rik, subject }),
+    (cert) => {
+      cert.capabilities = ["receive"];
+    }
+  );
+  assert.equal(validateEnvelopeChain(makeEnvelope(tamperedCert), trust).code, "E_SIGNATURE");
+});
+
+test("time window and envelope body tampering are rejected", () => {
+  const rik = makeRik("win-a", "rik-win-a-1");
+  const trust = makeTrust([rik]);
   const identity = makeIdentity({ rik, subject: { kind: "session", id: SESSION_ID } });
-  document.realms["win-a"].revoked_key_ids = [identity.keyId];
-  const trust = new TrustStore(document);
-  const result = validateEnvelopeChain(makeEnvelope(identity), trust);
-  assert.equal(result.code, "E_KEY_REVOKED");
+
+  const longTtl = makeEnvelope(identity, {
+    expires_at: new Date(Date.now() + 31 * 24 * 60 * 60 * 1000).toISOString(),
+  });
+  assert.equal(validateEnvelopeChain(longTtl, trust).code, "E_PROTO");
+
+  const reversed = makeEnvelope(identity, {
+    issued_at: new Date(Date.now() - 1000).toISOString(),
+    expires_at: new Date(Date.now() - 2000).toISOString(),
+  });
+  assert.equal(validateEnvelopeChain(reversed, trust).code, "E_PROTO");
+
+  const tamperedBody = tamperEnvelopeBody(makeEnvelope(identity), (copy) => {
+    copy.body = "changed after signing";
+  });
+  assert.equal(validateEnvelopeChain(tamperedBody, trust).code, "E_SIGNATURE");
+});
+
+test("revocation list rejects a revoked key id, RIK and SAK public key", () => {
+  const rik = makeRik("win-a", "rik-win-a-1");
+  const identity = makeIdentity({ rik, subject: { kind: "session", id: SESSION_ID } });
+  const envelope = makeEnvelope(identity);
+
+  const revokedKeyId = trustDocument([rik]);
+  revokedKeyId.realms["win-a"].revoked_key_ids = [identity.keyId];
+  assert.equal(validateEnvelopeChain(envelope, new TrustStore(revokedKeyId)).code, "E_KEY_REVOKED");
+
+  const revokedRik = trustDocument([rik]);
+  revokedRik.realms["win-a"].revoked_key_ids = [rik.keyId];
+  assert.equal(validateEnvelopeChain(envelope, new TrustStore(revokedRik)).code, "E_KEY_REVOKED");
+
+  const revokedSakPub = trustDocument([rik]);
+  revokedSakPub.realms["win-a"].revoked_sak_pubs = [identity.sak.publicKeyB64];
+  assert.equal(validateEnvelopeChain(envelope, new TrustStore(revokedSakPub)).code, "E_KEY_REVOKED");
 });
 
 test("server accepts, dedups and rejects a chain-invalid envelope", async () => {

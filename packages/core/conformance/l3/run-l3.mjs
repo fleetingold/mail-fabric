@@ -41,6 +41,8 @@ import {
   SESSION_ID,
   RECEIVER_SESSION_ID,
   tamperSignature,
+  tamperCertBody,
+  tamperEnvelopeBody,
 } from "./fixtures.mjs";
 import { makeTestCa, issueServerCert, writeTlsMaterial } from "./tls-fixtures.mjs";
 
@@ -474,8 +476,32 @@ async function runSecurityCases(cases, impl, world) {
       assertAck(await nodeSend(endpoint, env), env.id, "rejected", "E_SIGNATURE");
     });
 
+    await check(cases, `${impl.id}-security.sak-equals-rik.rejected`, async () => {
+      const equalKeys = makeIdentity({
+        rik: world.rikA,
+        subject: { kind: "session", id: SESSION_ID },
+        sak: {
+          privateKey: world.rikA.privateKey,
+          publicKey: world.rikA.publicKey,
+          publicKeyB64: world.rikA.publicKeyB64,
+        },
+      });
+      const env = makeEnvelope(equalKeys);
+      assertAck(await nodeSend(endpoint, env), env.id, "rejected", "E_SIGNATURE");
+    });
+
     await check(cases, `${impl.id}-server.tampered-signature.rejected`, async () => {
       const env = tamperSignature(makeEnvelope(world.sender, { body: `tampered signature via ${impl.id}` }));
+      assertAck(await nodeSend(endpoint, env), env.id, "rejected", "E_SIGNATURE");
+    });
+
+    await check(cases, `${impl.id}-security.envelope-body-tampered.rejected`, async () => {
+      const env = tamperEnvelopeBody(
+        makeEnvelope(world.sender, { body: `body before tamper via ${impl.id}` }),
+        (copy) => {
+          copy.body = "body changed after signing";
+        }
+      );
       assertAck(await nodeSend(endpoint, env), env.id, "rejected", "E_SIGNATURE");
     });
 
@@ -488,6 +514,35 @@ async function runSecurityCases(cases, impl, world) {
     await check(cases, `${impl.id}-security.expired-cert.rejected`, async () => {
       const env = makeEnvelope(expired);
       assertAck(await nodeSend(endpoint, env), env.id, "rejected", "E_KEY_EXPIRED");
+    });
+
+    const notYetValid = makeIdentity({
+      rik: world.rikA,
+      subject: { kind: "session", id: SESSION_ID },
+      validFrom: new Date(Date.now() + 3600_000),
+      validUntil: new Date(Date.now() + 2 * 3600_000),
+    });
+    await check(cases, `${impl.id}-security.not-yet-valid-cert.rejected`, async () => {
+      const env = makeEnvelope(notYetValid);
+      assertAck(await nodeSend(endpoint, env), env.id, "rejected", "E_KEY_EXPIRED");
+    });
+
+    await check(cases, `${impl.id}-security.cert-body-tampered.rejected`, async () => {
+      const tampered = tamperCertBody(world.sender, (cert) => {
+        cert.capabilities = ["receive"];
+      });
+      const env = makeEnvelope(tampered);
+      assertAck(await nodeSend(endpoint, env), env.id, "rejected", "E_SIGNATURE");
+    });
+
+    await check(cases, `${impl.id}-security.cert-realm-mismatch.rejected`, async () => {
+      const mismatched = makeIdentity({
+        rik: world.rikA,
+        subject: { kind: "session", id: SESSION_ID },
+        certOverrides: { realm: "win-other" },
+      });
+      const env = makeEnvelope(mismatched);
+      assertAck(await nodeSend(endpoint, env), env.id, "rejected", "E_SIGNATURE");
     });
 
     await check(cases, `${impl.id}-security.subject-mismatch.rejected`, async () => {
@@ -505,6 +560,22 @@ async function runSecurityCases(cases, impl, world) {
     await check(cases, `${impl.id}-security.key-swap.rejected`, async () => {
       const other = makeIdentity({ rik: makeRik("win-a"), subject: { kind: "session", id: SESSION_ID } });
       const env = makeEnvelope(world.sender, { signer: other });
+      assertAck(await nodeSend(endpoint, env), env.id, "rejected", "E_SIGNATURE");
+    });
+
+    await check(cases, `${impl.id}-security.cert-wrong-issuer.rejected`, async () => {
+      // The certificate claims the pinned RIK key id but is signed by a
+      // different, unpinned RIK: the chain must fail on the signature, not on
+      // the key-id comparison.
+      const unpinnedRik = makeRik("win-a", "rik-unpinned");
+      const wrongIssuer = makeIdentity({
+        rik: unpinnedRik,
+        subject: { kind: "session", id: SESSION_ID },
+        certOverrides: { rik_key_id: world.rikA.keyId },
+      });
+      const env = makeEnvelope(wrongIssuer, {
+        certOverrides: { rik_fingerprint: world.rikA.fingerprint },
+      });
       assertAck(await nodeSend(endpoint, env), env.id, "rejected", "E_SIGNATURE");
     });
 
@@ -526,6 +597,13 @@ async function runSecurityCases(cases, impl, world) {
         expires_at: new Date(Date.now() - 1000).toISOString(),
       });
       assertAck(await nodeSend(endpoint, env), env.id, "rejected", "E_TTL_EXPIRED");
+    });
+
+    await check(cases, `${impl.id}-security.ttl-too-long.rejected`, async () => {
+      const env = makeEnvelope(world.sender, {
+        expires_at: new Date(Date.now() + 31 * 24 * 3600_000).toISOString(),
+      });
+      assertAck(await nodeSend(endpoint, env), env.id, "rejected", "E_PROTO");
     });
 
     const replayBase = makeEnvelope(world.sender, { body: "replay base" });
@@ -589,22 +667,59 @@ async function runSecurityCases(cases, impl, world) {
     cleanup(stateDir);
   }
 
-  const revokedDir = tempDir(`revoked-${impl.id}`);
-  const revokedDocument = trustDocument([world.rikA, world.rikB]);
-  revokedDocument.realms["win-a"].revoked_key_ids = [world.sender.keyId];
-  const revokedTrust = path.join(revokedDir, "trust.json");
-  fs.writeFileSync(revokedTrust, `${JSON.stringify(revokedDocument, null, 2)}\n`);
-  let revokedServer = null;
+  async function checkRevokedTrust(tag, mutateRealm) {
+    const revokedDir = tempDir(`revoked-${tag}-${impl.id}`);
+    const revokedDocument = trustDocument([world.rikA, world.rikB]);
+    mutateRealm(revokedDocument.realms["win-a"]);
+    const revokedTrust = path.join(revokedDir, "trust.json");
+    fs.writeFileSync(revokedTrust, `${JSON.stringify(revokedDocument, null, 2)}\n`);
+    let revokedServer = null;
+    try {
+      revokedServer = startServer(impl, { trustFile: revokedTrust, stateDir: path.join(revokedDir, "state") });
+      await revokedServer.ready;
+      await check(cases, `${impl.id}-security.${tag}.rejected`, async () => {
+        const env = makeEnvelope(world.sender);
+        assertAck(await nodeSend(await revokedServer.endpoint(), env), env.id, "rejected", "E_KEY_REVOKED");
+      });
+    } finally {
+      await stopServer(revokedServer);
+      cleanup(revokedDir);
+    }
+  }
+
+  await checkRevokedTrust("revoked-key", (realm) => {
+    realm.revoked_key_ids = [world.sender.keyId];
+  });
+  await checkRevokedTrust("revoked-rik", (realm) => {
+    realm.revoked_key_ids = [world.rikA.keyId];
+  });
+  await checkRevokedTrust("revoked-sak-pub", (realm) => {
+    realm.revoked_sak_pubs = [world.sender.sak.publicKeyB64];
+  });
+
+  const durableReplayDir = tempDir(`durable-replay-${impl.id}`);
+  let durableServer = null;
   try {
-    revokedServer = startServer(impl, { trustFile: revokedTrust, stateDir: path.join(revokedDir, "state") });
-    await revokedServer.ready;
-    await check(cases, `${impl.id}-security.revoked-key.rejected`, async () => {
-      const env = makeEnvelope(world.sender);
-      assertAck(await nodeSend(await revokedServer.endpoint(), env), env.id, "rejected", "E_KEY_REVOKED");
+    const durableBase = makeEnvelope(world.sender, { body: "durable replay base" });
+    durableServer = startServer(impl, { trustFile: world.trustFile, stateDir: durableReplayDir });
+    await durableServer.ready;
+    await check(cases, `${impl.id}-security.replay-durable.accepted`, async () => {
+      assertAck(await nodeSend(await durableServer.endpoint(), durableBase), durableBase.id, "accepted", null);
+    });
+    await stopServer(durableServer);
+    durableServer = startServer(impl, { trustFile: world.trustFile, stateDir: durableReplayDir });
+    await durableServer.ready;
+    await check(cases, `${impl.id}-security.replay-durable.rejected`, async () => {
+      const replayed = makeEnvelope(world.sender, {
+        nonce: durableBase.nonce,
+        body: "durable replay copy",
+      });
+      assertAck(await nodeSend(await durableServer.endpoint(), replayed), replayed.id, "rejected", "E_REPLAY");
+      assertAck(await nodeSend(await durableServer.endpoint(), durableBase), durableBase.id, "duplicate", null);
     });
   } finally {
-    await stopServer(revokedServer);
-    cleanup(revokedDir);
+    await stopServer(durableServer);
+    cleanup(durableReplayDir);
   }
 
   const unknownDir = tempDir(`unknown-${impl.id}`);
@@ -1468,8 +1583,8 @@ async function main() {
     passed: cases.filter((c) => c.ok).length,
     failed: cases.filter((c) => !c.ok).length,
   };
-  if (summary.total !== 162) {
-    console.warn(`L3 union count is ${summary.total}, expected 162 unique IDs`);
+  if (summary.total !== 184) {
+    console.warn(`L3 union count is ${summary.total}, expected 184 unique IDs`);
   }
   const report = {
     ok: summary.failed === 0,

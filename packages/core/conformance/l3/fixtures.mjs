@@ -243,3 +243,22 @@ export function tamperSignature(envelope) {
   copy.sig.value = bytes.toString("base64url");
   return copy;
 }
+
+// Re-encode a signed certificate after changing one body field without
+// re-signing it, so the certificate signature no longer covers the body.
+export function tamperCertBody(identity, mutate) {
+  const cert = structuredClone(identity.cert);
+  mutate(cert);
+  return {
+    ...identity,
+    cert,
+    certB64: Buffer.from(JSON.stringify(cert), "utf8").toString("base64url"),
+  };
+}
+
+// Change one signed envelope field after the signature was produced.
+export function tamperEnvelopeBody(envelope, mutate) {
+  const copy = structuredClone(envelope);
+  mutate(copy);
+  return copy;
+}
