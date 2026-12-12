@@ -1,6 +1,7 @@
 # policy/1 observe layer — 2026-12-13
 
-Status: **Node `IMPLEMENTED`, Go `IMPLEMENTED`, Rust `NOT_IMPLEMENTED` (status only).**
+Status: **Node `IMPLEMENTED`, Go `IMPLEMENTED`, Rust observe `IMPLEMENTED` (strict
+parse/R1-R4; `enforce`, transport, registry and grants `NOT_IMPLEMENTED`).**
 This is an additive test/P2 slice for the design in
 [`policy-design-20261213.md`](./policy-design-20261213.md); `spec/` is untouched and
 `mf/1.0.0` (wire `mf/0`) still verifies against its freeze manifest. No push, no
@@ -12,6 +13,9 @@ Anchors:
   `feat/policy-v1-observe`.
 - WIP scaffold: `7c59628`.
 - Implementation: `f2eeed6`.
+- Rust observe slice: `192610c`, worktree `..\mail-fabric-rust-policy`, branch
+  `feat/rust-policy-v1-observe`, base `29cf70e`; see
+  [`rust-policy-v1-observe-20261213.md`](./rust-policy-v1-observe-20261213.md).
 
 ## Scope
 
@@ -30,10 +34,12 @@ Implemented:
   not block; R1–R4, unknown `policy.v`, and registry-unavailable are hard `deny`
   in every implemented mode.
 - Test-only control ops `l2.policy.info` and `l2.policy.evaluate`, wired in Node
-  (`src/policy.mjs`) and Go (`internal/policy`).
-- Node/Go `hello` advertises the wire capability `policy/1`. The manifest
-  capability bit is `policy-v1` because the frozen manifest schema's capability
-  pattern (`^[a-z][a-z0-9-]*$`) forbids `/`; the two names denote the same slice.
+  (`src/policy.mjs`), Go (`internal/policy`) and Rust
+  (`impl/rust/src/policy.rs`, observe/off only).
+- Node/Go/Rust control `hello` advertises the wire capability `policy/1`. The
+  manifest capability bit is `policy-v1` because the frozen manifest schema's
+  capability pattern (`^[a-z][a-z0-9-]*$`) forbids `/`; the two names denote the
+  same slice.
 
 Not implemented here (deferred by O9 and the observe slice):
 
@@ -45,8 +51,10 @@ Not implemented here (deferred by O9 and the observe slice):
 - `enforce` mode: `context.mode = "enforce"` is rejected with `E_UNSUPPORTED`
   instead of being silently accepted.
 - Transport/data-plane wiring and frozen L2/L3 conformance scenarios.
-- Rust: no policy field evaluation, no `policy/1` capability; reported in
-  `impl/rust/mf-impl.json` notes.
+- Rust `enforce`: the Rust slice implements strict parsing and off/observe only;
+  `context.mode = "enforce"` is rejected with `E_UNSUPPORTED`. Its transport,
+  registry, grant and lease stores are not wired, so every cross-realm delivery
+  is `would-deny` and a caller-supplied `context.grant` is ignored.
 
 ## Policy object (v1)
 
@@ -208,6 +216,14 @@ No test reads DSH session state, the mailbox, role files, credentials or a
 production directory. Registry/peer/lease values are literal fixtures passed in
 the request payload.
 
+Rust observe parity: the 11 `off`/`observe` vectors in the shared Node-generated
+`conformance/policy-parity/vectors.json` were evaluated live by Node and by
+`target/release/mf-broker.exe conformance` (`l2.policy.evaluate`); a semantic
+comparison reported `11 compared, 0 mismatches`, and Rust also matched the
+committed expected fields. `cargo test --locked` reported 73 unit tests plus 1
+control-channel test, all pass; see
+[`rust-policy-v1-observe-20261213.md`](./rust-policy-v1-observe-20261213.md).
+
 ## Verification and rollback
 
 Verification:
@@ -236,4 +252,6 @@ from this slice.
   checks (`spec/protocol-v0.md` §5.3 steps 3–4); this test slice assumes an
   authenticated envelope and does not re-validate the certificate chain.
 - `grant_id` presence never authorizes in this slice.
-- Rust remains status-only.
+- Rust implements the strict-parse observe slice
+  (`impl/rust/src/policy.rs`); `enforce`, transport wiring, registry and grants
+  remain deferred.
