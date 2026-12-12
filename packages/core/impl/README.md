@@ -28,9 +28,10 @@ skeleton). The frozen protocol release is `mf/1.0.0` (wire `mf/0`).
   for the current user and LOCAL SYSTEM (Rust keeps the default DACL); Unix sockets are
   local filesystem sockets with a stale-socket check.
 - TLS is server-authenticated only: server `--tls-cert/--tls-key`, client `--tls-ca` pinned
-  root, hostname/IP verification, TLS 1.2 floor; no client certificate/mTLS. Rust has a
-  Rust-only QUIC spike (`quic://`, TLS 1.3, ALPN `mf/0`); Node/Go QUIC remains
-  `NOT_IMPLEMENTED` and fails closed. TLS over a pipe/Unix socket is refused. See
+  root, hostname/IP verification, TLS 1.2 floor; no client certificate/mTLS. Rust has an
+  opt-in QUIC spike (`quic://`, TLS 1.3, ALPN `mf/0`) compiled only with `--features quic`;
+  the default build reports it `NOT_IMPLEMENTED` and needs no C toolchain. Node/Go QUIC
+  remains `NOT_IMPLEMENTED` and fails closed. TLS over a pipe/Unix socket is refused. See
   [`docs/quic-spike-20261213.md`](../../../docs/quic-spike-20261213.md).
 - No mailbox, `owner.json`, `roleOwners`, `.credentials.yaml`, DPAPI or key-store access.
   Test CA/leaf keys are generated into a temp dir, never committed.

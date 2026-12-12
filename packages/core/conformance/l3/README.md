@@ -57,7 +57,8 @@ exactly **162**.
 ## Explicit non-claims
 
 - **Node/Go QUIC remain NOT_IMPLEMENTED**; the 4 `quic.*` cases in this harness only prove
-  those two implementations fail closed. The Rust-only QUIC spike is covered by
+  those two implementations fail closed. Rust QUIC is opt-in via `--features quic`; the
+  default L3 status case expects `NOT_IMPLEMENTED`, while the feature build is covered by
   `impl/rust/tests/quic-spike.mjs`, not by these 162 Node/Go cases.
 - **Rust named pipe and Unix socket** are covered by the separate Rust interop slice, not by
   these 162 Node/Go cases.
