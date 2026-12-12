@@ -7,8 +7,9 @@ package transport
 // only the byte stream differs.
 //
 // Scope limits (stated in docs/transport-v0.md, not hidden):
-//   - byte-mode named pipes with the default process DACL, PIPE_REJECT_REMOTE_CLIENTS;
-//   - no explicit security descriptor/ACL hardening in this slice;
+//   - byte-mode named pipes with PIPE_REJECT_REMOTE_CLIENTS and an explicit
+//     protected DACL that grants full control only to the current user and
+//     LOCAL SYSTEM; Everyone and ANONYMOUS LOGON are not granted;
 //   - SetDeadline/SetReadDeadline/SetWriteDeadline are no-ops (synchronous
 //     ReadFile/WriteFile cannot be cancelled with a deadline);
 //   - Windows caps one pipe name at 255 concurrent instances, so the bench runs
@@ -50,17 +51,21 @@ func (a pipeAddr) String() string  { return string(a) }
 
 func pipePath(name string) string { return `\\.\pipe\` + name }
 
-func createPipeInstance(name string) (syscall.Handle, error) {
+func createPipeInstance(name string, security *pipeSecurity) (syscall.Handle, error) {
 	ptr, err := syscall.UTF16PtrFromString(pipePath(name))
 	if err != nil {
 		return syscall.InvalidHandle, err
+	}
+	var securityAttributes uintptr
+	if security != nil {
+		securityAttributes = uintptr(unsafe.Pointer(&security.attributes))
 	}
 	r1, _, e1 := procCreateNamedPipeW.Call(
 		uintptr(unsafe.Pointer(ptr)),
 		uintptr(pipeAccessDuplex),
 		uintptr(pipeTypeByte|pipeReadmodeByte|pipeWait|pipeRejectRemote),
 		uintptr(pipeUnlimitedInstances),
-		64*1024, 64*1024, 0, 0,
+		64*1024, 64*1024, 0, securityAttributes,
 	)
 	if syscall.Handle(r1) == syscall.InvalidHandle {
 		return syscall.InvalidHandle, e1
@@ -120,24 +125,31 @@ func (c *pipeConn) SetReadDeadline(time.Time) error  { return nil }
 func (c *pipeConn) SetWriteDeadline(time.Time) error { return nil }
 
 type pipeListener struct {
-	name   string
-	addr   pipeAddr
-	conns  chan net.Conn
-	closed chan struct{}
-	once   sync.Once
-	wg     sync.WaitGroup
+	name     string
+	addr     pipeAddr
+	conns    chan net.Conn
+	closed   chan struct{}
+	once     sync.Once
+	wg       sync.WaitGroup
+	security *pipeSecurity
 }
 
 func listenNamedPipe(name string) (net.Listener, error) {
-	first, err := createPipeInstance(name)
+	security, err := newPipeSecurity()
 	if err != nil {
+		return nil, fmt.Errorf("named pipe ACL for %q: %w", name, err)
+	}
+	first, err := createPipeInstance(name, security)
+	if err != nil {
+		security.free()
 		return nil, fmt.Errorf("create named pipe %q: %w", name, err)
 	}
 	listener := &pipeListener{
-		name:   name,
-		addr:   pipeAddr(pipePath(name)),
-		conns:  make(chan net.Conn),
-		closed: make(chan struct{}),
+		name:     name,
+		addr:     pipeAddr(pipePath(name)),
+		conns:    make(chan net.Conn),
+		closed:   make(chan struct{}),
+		security: security,
 	}
 	listener.wg.Add(1)
 	go listener.acceptLoop(first)
@@ -184,7 +196,7 @@ func (l *pipeListener) nextInstance() syscall.Handle {
 		if isClosed(l.closed) {
 			return syscall.InvalidHandle
 		}
-		handle, err := createPipeInstance(l.name)
+		handle, err := createPipeInstance(l.name, l.security)
 		if err == nil {
 			return handle
 		}
@@ -215,6 +227,7 @@ func (l *pipeListener) Close() error {
 		}()
 	})
 	l.wg.Wait()
+	l.security.free()
 	return nil
 }
 

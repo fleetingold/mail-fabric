@@ -14,6 +14,10 @@
 //     makes a currently valid client certificate chained to that CA mandatory.
 //     Without it the envelope signature + certificate/SAK chain remains the
 //     identity proof;
+//   - the Windows named pipe is tightened after listen() with an explicit DACL
+//     for the current user and LOCAL SYSTEM (no Everyone/anonymous/remote);
+//     Node has no create-time SECURITY_ATTRIBUTES API, so there is a short
+//     post-listen window before the DACL is applied;
 //   - no peer/topic/principal policy or role checks;
 //   - no revocation distribution beyond the caller-supplied trust file.
 //
@@ -36,6 +40,7 @@ import { parseEndpoint, canonicalEndpoint } from "./endpoints.mjs";
 import { BINDINGS, TransportNotImplementedError, TransportConfigError } from "./bindings.mjs";
 import { TrustStore, loadTrustFile } from "./trust.mjs";
 import { loadCaFile, loadServerMaterial, serverTlsOptions, serverTlsInfo, tlsInfoOf } from "./tls.mjs";
+import { hardenNamedPipeAcl } from "./pipe-acl.mjs";
 import { acceptWebSocket } from "./websocket.mjs";
 
 const HANDSHAKE_VERSION = { min: 0, max: 0 };
@@ -370,6 +375,16 @@ export async function startServer({
       server.listen({ host: parsed.host, port: parsed.port, backlog: 4096 }, resolve);
     } else {
       server.listen(parsed.path, resolve);
+      if (parsed.kind === "pipe") {
+        // Tighten the DACL immediately after the pipe exists. A failure here is
+        // fatal: never keep serving a pipe with the process default DACL.
+        try {
+          hardenNamedPipeAcl(parsed.path);
+        } catch (err) {
+          server.close(() => {});
+          reject(err);
+        }
+      }
     }
   });
   const actual = server.address();
