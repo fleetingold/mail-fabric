@@ -6,9 +6,9 @@
 
 | Impl | Status | Run | Build | Toolchain (current) |
 |---|---|---|---|---|
-| Node | runnable skeleton + local transports (TCP/TLS/ws/wss/pipe/unix); policy/1 observe layer | `node src/main.mjs conformance` | none | Node 24.14.0 (available) |
-| Go | built skeleton + local transports (TCP/TLS/ws/wss/pipe/unix); policy/1 observe layer | `bin/mf-broker.exe conformance` | `go build -trimpath -o bin/mf-broker.exe ./cmd/mf-broker` | Go 1.27.5 (available) |
-| Rust | built skeleton + local transports (TCP/TLS/ws/wss); policy/1 `NOT_IMPLEMENTED` | `target/release/mf-broker.exe conformance` | `cargo build --release` | Rust 1.99.1 + serde/rustls (available) |
+| Node | runnable skeleton + local transports (TCP/TLS/ws/wss/pipe/unix); policy/1 observe layer; registry/grant/lease CLI | `node src/main.mjs conformance` | none | Node 24.14.0 (available) |
+| Go | built skeleton + local transports (TCP/TLS/ws/wss/pipe/unix); policy/1 observe layer; registry/grant/lease CLI | `bin/mf-broker.exe conformance` | `go build -trimpath -o bin/mf-broker.exe ./cmd/mf-broker` and `go build -trimpath -o bin/mf-registry.exe ./cmd/mf-registry` | Go 1.27.5 (available) |
+| Rust | built skeleton + local transports (TCP/TLS/ws/wss); policy/1 and registry/grant/lease `NOT_IMPLEMENTED` | `target/release/mf-broker.exe conformance` | `cargo build --release` | Rust 1.99.1 + serde/rustls (available) |
 
 All three implement the same test-only control channel (`spec/control-v0.md`), the pure
 boundary guard (`docs/realm-boundary-v0.md`), and the P2 L2 slice
@@ -16,7 +16,12 @@ boundary guard (`docs/realm-boundary-v0.md`), and the P2 L2 slice
 all three pass **33/33** L2 cases. Node and Go additionally implement the additive
 **policy/1 observe layer** (`l2.policy.info`, `l2.policy.evaluate`; see
 [`docs/policy-v1-observe-20261213.md`](../../../docs/policy-v1-observe-20261213.md)).
-Rust reports policy/1 `NOT_IMPLEMENTED` and does not answer those ops. Node and Go
+Rust reports policy/1 `NOT_IMPLEMENTED` and does not answer those ops. Node and Go also
+implement the local **grant/lease/registry** store and management CLI
+(`registry.json`, leases/epochs/fence, grants, tombstones, `--dry-run`); it is not wired
+into the transport or the policy evaluator yet (no enforce, no wire grant authorization).
+See [`docs/registry-grant-lease-20261213.md`](../../../docs/registry-grant-lease-20261213.md);
+Rust reports that slice `NOT_IMPLEMENTED` too. Node and Go
 implement **loopback IPC, raw TLS, WebSocket
 (ws/wss), the Windows named pipe and (Go) the Unix socket**; Rust implements **loopback IPC,
 raw TLS, WebSocket ws/wss** (`docs/transport-v0.md`). Node/Go pass **162/162** L3 cases and
@@ -79,6 +84,18 @@ node impl/node/src/main.mjs transport-deliver --endpoint <endpoint> `
 node impl/node/src/main.mjs transport-outbox --state-dir <dir>
 node impl/node/src/main.mjs transport-receipt-apply --state-dir <dir> `
   --trust <trust.json> --receipt-file <file>
+
+# Registry management CLI (Node/Go, test-only local state)
+node impl/node/src/registry-cli.mjs init --state-dir <dir> --realm win-a
+node impl/node/src/registry-cli.mjs lease-claim --state-dir <dir> --role main `
+  --holder session-<uuid> --expected-epoch 0 --topics task,info [--dry-run]
+node impl/node/src/registry-cli.mjs grant-create --state-dir <dir> --from-realm win-a `
+  --to-realm wsl-b --from-role main --to-role ops --topics task `
+  --valid-from <ts> --valid-until <ts> [--dry-run]
+node impl/node/src/registry-cli.mjs grant-check --state-dir <dir> --grant-id <id> `
+  --to-realm wsl-b --to-role ops --topic task
+node impl/node/src/registry-cli.mjs report --state-dir <dir>
+node impl/node/src/registry-cli.mjs maintain --state-dir <dir> [--apply]
 
 # Go
 $env:PATH = 'C:\Program Files\Go\bin;' + $env:PATH
