@@ -10,6 +10,7 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [architecture-boundary-20261211.md](./architecture-boundary-20261211.md) | Core vs DSH adapter boundary and hard rules |
 | [repository-strategy-20261211.md](./repository-strategy-20261211.md) | Independent monorepo target and layout |
 | [open-source-plan-20261211.md](./open-source-plan-20261211.md) | M0–M5 open-source readiness plan |
+| [roadmap-20261212.md](./roadmap-20261212.md) | Current roadmap and next slices |
 | [naming-decision-20261211.md](./naming-decision-20261211.md) | Naming policy and not-selected candidates |
 | [m4-name-availability-20261212.md](./m4-name-availability-20261212.md) | Report-only name availability checks |
 
