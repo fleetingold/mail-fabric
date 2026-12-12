@@ -146,7 +146,7 @@ request/ack; it is not extrapolated to a production sizing claim.
 | `go build -trimpath -o bin/mf-broker.exe ./cmd/mf-broker` | exit 0 |
 | `go test ./...` | all packages ok |
 | `node packages/core/impl/rust/tests/interop.mjs` | 33/33 passed |
-| `node packages/core/conformance/l3/run-l3.mjs` | updated Rust status row; result recorded in run log |
+| `node packages/core/conformance/l3/run-l3.mjs` | 184/184 passed; updated Rust status row |
 | focused Rust named-pipe bench | 4 rows measured, 2 samples each |
 
 Raw logs and JSON live outside the repo under
