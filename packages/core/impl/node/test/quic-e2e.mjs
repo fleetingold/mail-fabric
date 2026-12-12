@@ -149,6 +149,11 @@ main()
     process.exitCode = code;
   })
   .catch((err) => {
+    if (err instanceof QuicFeatureError) {
+      process.stderr.write(`${err.message}\n`);
+      process.exitCode = err.exitCode;
+      return;
+    }
     process.stderr.write(`${err?.stack ?? err}\n`);
-    process.exitCode = err instanceof QuicFeatureError ? err.exitCode : 1;
+    process.exitCode = 1;
   });
