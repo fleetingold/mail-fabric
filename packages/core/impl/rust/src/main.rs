@@ -1,9 +1,4 @@
-mod boundary;
-mod control;
-mod l2;
-mod manifest;
-mod policy;
-mod transport;
+use mf_broker::{boundary, control, manifest, transport};
 
 use std::env;
 use std::fs;
