@@ -29,7 +29,7 @@
     "test": "node --test packages/core/conformance/test/canonical-json.test.mjs packages/core/conformance/test/spec-lint.test.mjs packages/core/conformance/test/schema-validator.test.mjs packages/core/conformance/test/mf-boundary-check.test.mjs packages/core/impl/node/test/boundary.test.mjs packages/core/impl/node/test/manifest.test.mjs packages/core/impl/node/test/policy.test.mjs packages/core/impl/node/test/policy-enforce.test.mjs packages/core/impl/node/test/cross-realm-rik.test.mjs packages/core/impl/node/test/registry.test.mjs packages/core/impl/node/test/registry-parity.test.mjs packages/core/impl/node/test/transport.test.mjs packages/core/impl/node/test/journal-retention.test.mjs packages/core/impl/node/test/quic-feature.test.mjs migrate/test/v1-import.test.mjs adapters/dsh-v1/test/adapter-boundary.test.mjs scripts/check-oss-hygiene.test.mjs",
     "registry:test": "node --test packages/core/impl/node/test/registry.test.mjs",
     "registry:parity": "node --test packages/core/impl/node/test/registry-parity.test.mjs",
-    "registry:rust-test": "cargo test --manifest-path packages/core/impl/rust/Cargo.toml --test registry_cli",
+    "registry:rust-test": "cd packages/core/impl/rust && cargo test --test registry_cli",
     "registry:rust-parity": "node packages/core/impl/rust/tests/registry-parity.mjs",
     "conformance:node": "node packages/core/bin/mf-conformance.mjs run --impl node",
     "conformance:all": "node packages/core/bin/mf-conformance.mjs run --impl all",

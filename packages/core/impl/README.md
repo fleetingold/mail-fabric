@@ -8,7 +8,7 @@
 |---|---|---|---|---|
 | Node | runnable skeleton + local transports (TCP/TLS/ws/wss/pipe/unix); policy/1 observe layer; registry/grant/lease CLI | `node src/main.mjs conformance` | none | Node 24.14.0 (available) |
 | Go | built skeleton + local transports (TCP/TLS/ws/wss/pipe/unix); policy/1 observe layer; registry/grant/lease CLI | `bin/mf-broker.exe conformance` | `go build -trimpath -o bin/mf-broker.exe ./cmd/mf-broker` and `go build -trimpath -o bin/mf-registry.exe ./cmd/mf-registry` | Go 1.27.5 (available) |
-| Rust | built skeleton + local transports (TCP/TLS/ws/wss); policy/1 observe slice (strict v1 parse, R1-R4; `enforce`/transport NOT_IMPLEMENTED); registry/grant/lease `NOT_IMPLEMENTED` | `target/release/mf-broker.exe conformance` | `cargo build --release` | Rust 1.99.1 + serde/rustls (available) |
+| Rust | built skeleton + local transports (TCP/TLS/ws/wss); policy/1 observe slice (strict v1 parse, R1-R4; `enforce`/transport NOT_IMPLEMENTED); registry/grant/lease CLI | `target/release/mf-broker.exe conformance`; `target/release/mf-registry.exe <op>` | `cargo build --release` | Rust 1.99.1 + serde/rustls (available) |
 
 All three implement the same test-only control channel (`spec/control-v0.md`), the pure
 boundary guard (`docs/realm-boundary-v0.md`), and the P2 L2 slice
@@ -18,13 +18,15 @@ all three pass **33/33** L2 cases. All three implement the additive
 [`docs/policy-v1-observe-20261213.md`](../../../docs/policy-v1-observe-20261213.md)):
 Rust (`impl/rust/src/policy.rs`) strictly parses `policy.v=1`, applies R1-R4 and answers
 off/observe; Node and Go additionally implement `enforce`. Rust rejects `enforce` with
-`E_UNSUPPORTED` and does not wire policy into the transport. Node and Go also
+`E_UNSUPPORTED` and does not wire policy into the transport. Node, Go and Rust
 implement the local **grant/lease/registry** store and management CLI
 (`registry.json`, leases/epochs/fence, grants, tombstones, `--dry-run`); it is not wired
 into the transport or the policy evaluator yet (no enforce, no wire grant authorization).
-See [`docs/registry-grant-lease-20261213.md`](../../../docs/registry-grant-lease-20261213.md);
-Rust reports that slice `NOT_IMPLEMENTED` too. Node and Go
-implement **loopback IPC, raw TLS, WebSocket
+Node/Go and Rust share the same schema and CLI semantics; Rust is checked against a
+fixed Node-generated fixture (27 commands, stdout and snapshot bytes identical).
+See [`docs/registry-grant-lease-20261213.md`](../../../docs/registry-grant-lease-20261213.md)
+and [`docs/rust-registry-grant-lease-20261213.md`](../../../docs/rust-registry-grant-lease-20261213.md).
+Node and Go implement **loopback IPC, raw TLS, WebSocket
 (ws/wss), the Windows named pipe and (Go) the Unix socket**; Rust implements **loopback IPC,
 raw TLS, WebSocket ws/wss** (`docs/transport-v0.md`). Node/Go pass **162/162** L3 cases and
 Rust has its own Node↔Rust/Go↔Rust interop suite (`impl/rust/tests/interop.mjs`). Rust named
@@ -87,7 +89,7 @@ node impl/node/src/main.mjs transport-outbox --state-dir <dir>
 node impl/node/src/main.mjs transport-receipt-apply --state-dir <dir> `
   --trust <trust.json> --receipt-file <file>
 
-# Registry management CLI (Node/Go, test-only local state)
+# Registry management CLI (Node/Go/Rust, test-only local state)
 node impl/node/src/registry-cli.mjs init --state-dir <dir> --realm win-a
 node impl/node/src/registry-cli.mjs lease-claim --state-dir <dir> --role main `
   --holder session-<uuid> --expected-epoch 0 --topics task,info [--dry-run]
@@ -98,6 +100,7 @@ node impl/node/src/registry-cli.mjs grant-check --state-dir <dir> --grant-id <id
   --to-realm wsl-b --to-role ops --topic task
 node impl/node/src/registry-cli.mjs report --state-dir <dir>
 node impl/node/src/registry-cli.mjs maintain --state-dir <dir> [--apply]
+# Rust: same ops/flags with target/release/mf-registry.exe
 
 # Go
 $env:PATH = 'C:\Program Files\Go\bin;' + $env:PATH
@@ -111,9 +114,11 @@ cd impl/rust
 cargo test
 cargo build --release
 target/release/mf-broker.exe transport-status
+target/release/mf-registry.exe init --state-dir <dir> --realm win-a
 target/release/mf-broker.exe transport-serve --listen tls://127.0.0.1:0 `
   --trust <trust.json> --state-dir <dir> --tls-cert <pem> --tls-key <pem>
 node impl/rust/tests/interop.mjs   # from packages/core
+node impl/rust/tests/registry-parity.mjs   # from packages/core: Node<->Rust 27 steps
 ```
 
 Then from `packages/core`:

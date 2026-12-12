@@ -1,6 +1,6 @@
 # grant/lease/registry 切片 — 2026-12-13
 
-Status: **Node `IMPLEMENTED`，Go `IMPLEMENTED`，Rust `NOT_IMPLEMENTED`（仅状态）。**
+Status: **Node `IMPLEMENTED`，Go `IMPLEMENTED`，Rust `IMPLEMENTED`（本地 store/CLI；未接 transport enforce/RIK）。**
 这是 O9 拆分后的第二段（`policy/1` observe 先行，grant/lease 随后）。本切片只做
 **本地 registry store + 管理 CLI**，不接 transport enforce，不改 `policy/1` 求值器，
 不改 `spec/`，不 push，不读 DSH/mailbox/role/credential/生产状态。
@@ -11,6 +11,8 @@ Anchors:
   `feat/grant-lease-registry`。
 - WIP：`c327eb0`（`wip(registry): scaffold grant/lease/registry slice`）。
 - 实现：`60c9aab`（`feat(registry): add local grant/lease store and management CLIs`）。
+- Rust 对齐：`feat/rust-registry-grant-lease` @ `5f8cc73`，详见
+  [`rust-registry-grant-lease-20261213.md`](./rust-registry-grant-lease-20261213.md)。
 - 证据（仓外）：`~/.dsh/obs-local/evidence/registry-grant-lease-20261213/`
   （`node-test.txt`、`parity.txt`、`go-registry-verbose.txt`、`go-test.txt`、
   `npm-test.txt`、`freeze-lint.txt`、`conformance.txt`、`cli-demo.txt`、`anchors.txt`）。
@@ -120,6 +122,17 @@ maintain --state-dir <dir> [--now <ts>] [--apply] [--dry-run]
 `{"ok":false,"error":{code,message,retryable,reason?,detail?}}`，退出 2；用法错误退出 3。
 不新增 wire 错误码，复用 `spec/errors.v0.json` 的现有码。
 
+### 1.6 Rust 实现（本切片补齐）
+
+Rust 在 `packages/core/impl/rust/src/registry/` 实现同一 `mf-registry/1` schema、
+同一 CLI 语义和同一字节快照格式；入口为独立 bin
+`target/release/mf-registry.exe`（crate 增加 `src/lib.rs`，`mf-broker` 行为不变）。
+严格 JSON 复用 Rust transport scanner；写路径为 tmp + fsync + rename；
+损坏 fail-closed；lease/grant/tombstone/audit、`--dry-run`、180d 保留期与 Node/Go
+一致。固定 fixture 由 Node CLI 生成：27 条确定性命令的 stdout 与每一步
+`registry.json` 快照均与 Rust 逐字节一致。详见
+[`rust-registry-grant-lease-20261213.md`](./rust-registry-grant-lease-20261213.md)。
+
 ## 2. 测试
 
 | 区域 | Node/Go 用例 | 结果 |
@@ -133,6 +146,7 @@ maintain --state-dir <dir> [--now <ts>] [--apply] [--dry-run]
 | dry-run/报告 | 所有 mutation、maintain preview/apply | 不写文件；`report` 计数/问题列表 |
 | 原子写 | 成功/失败/dry-run 后无 `*.tmp`，快照可重新 strict load | 通过 |
 | Node↔Go parity | 16 条固定命令（含成功与拒绝），JSON 深比较 + `registry.json` 字节比较 | 16/16 一致；sha256 相同 |
+| Node↔Rust parity | 27 条固定命令（含成功与拒绝），stdout 与每步快照逐字节比较 | 27/27 一致 |
 
 实际执行（2026-12-13 05:02–05:04 +08:00）：
 
@@ -157,6 +171,13 @@ npm run lint:spec
 # L0 135/135 PASS
 git diff master -- spec
 # empty
+cd packages/core/impl/rust; cargo test
+# 91 lib + 1 policy_control + 10 registry_cli = 102 passed
+cd ../../../..
+npm run registry:rust-test
+# 10 passed
+npm run registry:rust-parity
+# PASS: 27 Node/Rust registry steps byte-identical
 ```
 
 CLI demo（同一固定命令序列跑 Node 与 Go）：
@@ -194,8 +215,9 @@ npm test
   没有 wire grant 授权、没有 lease 公告（`topic=lease`）、没有受理/投递双查。
 - **RIK 签名未做**：grant 目前是本地 authority 记录，尚无 Ed25519 RIK 签名/验签
   （本切片不引入密钥材料）。跨 realm 真正互操作前需补签名、双方确认与审计。
-- **Rust 仅状态**：无 registry store、lease、grant、tombstone 实现；`mf-impl.json`
-  只记录 `NOT_IMPLEMENTED`。
+- **Rust 本地切片已补齐**：Rust `registry.json` store、lease/grant/tombstone/audit、
+  `--dry-run`、180d 保留期与独立 `mf-registry` CLI 已实现，并与 Node 固定 fixture
+  逐字节对齐；Rust registry 仍未接入 transport enforce 或 `policy/1` 求值器。
 - **未做**：`role.transfer` 的 successor/handover 策略、presence、配额、
   `E_RATE_LIMIT` 限流、transport 侧受理/投递复核、frozen L2/L3 scenario 变更。
 - **限制**：holder 全量只在本地管理 CLI 可见，冲突错误只给 16 字符前缀；管理 CLI
