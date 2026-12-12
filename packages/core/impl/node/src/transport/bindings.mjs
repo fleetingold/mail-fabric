@@ -7,7 +7,8 @@ const WINDOWS = process.platform === "win32";
 
 const TLS_NOTE =
   "TLS over loopback TCP using Node's built-in tls stack; the client pins a CA file " +
-  "and verifies the server certificate. No client certificate/mTLS.";
+  "and verifies the server certificate. Opt-in mTLS via --tls-client-ca; without it no " +
+  "client certificate is requested.";
 
 export const BINDINGS = {
   "loopback-ipc": {

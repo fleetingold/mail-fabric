@@ -22,7 +22,8 @@ type BindingInfo struct {
 }
 
 const tlsNote = "TLS over loopback TCP using Go's crypto/tls; the client pins a CA file " +
-	"and verifies the server certificate. No client certificate/mTLS."
+	"and verifies the server certificate. Opt-in mTLS via --tls-client-ca; without it no " +
+	"client certificate is requested."
 
 // bindingMatrix is the single source for the status output and the factory.
 func bindingMatrix() map[string]BindingInfo {

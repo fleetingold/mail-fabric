@@ -7,6 +7,6 @@
   "run": ["node", "src/main.mjs", "conformance"],
   "build": null,
   "toolchain": { "command": "node", "version_args": ["--version"] },
-  "capabilities": ["boundary-guard", "local-ipc", "tls", "wss"],
-  "notes": "P2 skeleton: L2 Ed25519/dedup/spool plus local transports (loopback TCP, raw TLS, WebSocket ws/wss, Windows named pipe; POSIX unix-socket code path) with Node<->Go L3 interop and pinned-CA server verification. QUIC remains NOT_IMPLEMENTED. No production key/store, no committed certificate private key, no mailbox or credential access; control channel is test-only."
+  "capabilities": ["boundary-guard", "local-ipc", "tls", "wss", "mtls"],
+  "notes": "P2 skeleton: L2 Ed25519/dedup/spool plus local transports (loopback TCP, raw TLS, WebSocket ws/wss, Windows named pipe; POSIX unix-socket code path) with Node<->Go L3 interop and pinned-CA server verification. Opt-in mTLS (--tls-client-ca; client cert/key) is implemented. QUIC remains NOT_IMPLEMENTED. No production key/store, no committed certificate private key, no mailbox or credential access; control channel is test-only."
 }
