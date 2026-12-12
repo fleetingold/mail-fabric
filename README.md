@@ -114,8 +114,11 @@ Security policy, reporting and scope: [`SECURITY.md`](SECURITY.md).
 Current guarantees and limits:
 
 - TCP binds loopback only (`127.0.0.1`); wildcard/public binds are refused.
-- TLS is server-authenticated only (pinned CA, hostname/IP verification, TLS 1.2 floor);
-  there is no client certificate/mTLS. Envelope signatures are the client identity proof.
+- TLS is server-authenticated by default (pinned CA, hostname/IP verification, TLS 1.2
+  floor). Node and Go also support opt-in mTLS: `--tls-client-ca` makes a currently valid
+  client certificate chained to that CA mandatory; clients present
+  `--tls-client-cert`/`--tls-client-key`. Without mTLS, envelope signatures remain the
+  client identity proof.
 - QUIC is `NOT_IMPLEMENTED` and `quic://` fails closed.
 - Test certificates and keys are generated in temporary directories; no production key
   store, DPAPI or `.credentials.yaml` is read, and no private key is committed.

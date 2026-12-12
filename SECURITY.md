@@ -93,8 +93,10 @@ you to understand and resolve the issue. This is not a waiver of any third party
 
 These are documented limitations, not vulnerabilities by themselves:
 
-- TLS is server-authenticated only; there is no client certificate/mTLS. Envelope
-  signatures are the client identity proof.
+- TLS is server-authenticated by default. Node and Go support opt-in mTLS
+  (`--tls-client-ca`, with clients presenting `--tls-client-cert`/`--tls-client-key`);
+  without it, envelope signatures are the client identity proof. Rust TLS is
+  server-authenticated only.
 - Servers bind loopback only; public/wildcard binds are refused.
 - QUIC is `NOT_IMPLEMENTED` and `quic://` fails closed.
 - The Windows named pipe keeps the process default DACL; explicit ACL hardening is future

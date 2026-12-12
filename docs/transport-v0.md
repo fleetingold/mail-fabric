@@ -6,7 +6,8 @@ slice used by the transport/L3 code so the two agree. It is **not** a new protoc
 and it does not change `spec/`. Peer/topic/principal policy and QUIC remain later slices;
 TLS and WebSocket are implemented for Node/Go in the round 3 slice described in §13 and
 for Rust in the round 4 slice described in §14. Round 5 (§15) adds the Rust named pipe,
-Unix socket (POSIX), sender outbox and receipt state machine; QUIC and mTLS remain out.
+Unix socket (POSIX), sender outbox and receipt state machine. A later Node/Go mTLS first
+slice adds opt-in client-certificate verification in §13; QUIC and Rust mTLS remain out.
 
 ## 1. Binding matrix
 
@@ -419,9 +420,11 @@ is the only writer; stop the server before applying maintenance against a live d
   client constant; 2 samples). 1000 is **NOT_RUN** and Windows AF_UNIX is Go↔Go only, so
   the Windows rows are not bench-comparable; see
   `bench/reports/20261211-transport-wsl-unix.md` and `docs/wsl-unix-bench-20261211.md`.
-- TLS is **server-authenticated only**: there is no client certificate/mTLS. The envelope
-  Ed25519 certificate/SAK chain remains the client identity proof; TLS is channel
-  protection, not authorization.
+- TLS is server-authenticated by default. Node and Go support opt-in mTLS
+  (`--tls-client-ca` plus `--tls-client-cert`/`--tls-client-key`): a client certificate
+  chained to the pinned client CA and currently valid is mandatory. Without mTLS the
+  envelope Ed25519 certificate/SAK chain remains the client identity proof; TLS is channel
+  protection, not authorization. Rust TLS remains server-authenticated only.
 - QUIC is **NOT_IMPLEMENTED**; `quic://` fails closed.
 - The Rust slice implements loopback IPC/TLS/ws/wss, the Windows named pipe, the POSIX Unix
   socket and the sender outbox/receipt state machine (round 5). QUIC remains
@@ -451,7 +454,8 @@ is the only writer; stop the server before applying maintenance against a live d
 **Scope**: Node and Go implement `tls://`, `ws://` and `wss://` over the same frozen frame,
 hello, envelope/ack, certificate/SAK chain, replay and journal path as the plaintext
 bindings. `spec/` is untouched; this is a transport profile addition, not a protocol
-version.
+version. A later first slice adds opt-in mTLS for Node/Go, described below; Rust stays
+server-authenticated only.
 
 **Certificate and trust semantics (identical in Node and Go):**
 
@@ -461,7 +465,9 @@ version.
 | Client trust | `--tls-ca` PEM CA bundle replaces (never augments) the system trust store. No CA file → `E_TLS_CONFIG`; a file with no certificate → `E_TLS_CONFIG`. |
 | Identity | The server certificate must chain to the pinned CA, be currently valid, and match `127.0.0.1` (IP SAN) or an explicit `--tls-server-name`. Wrong CA, expired certificate and hostname mismatch fail with `E_TLS`. |
 | Protocol floor | TLS 1.2; the negotiated version/cipher and peer certificate SHA256 are reported in `hello.transport.tls` and the ready line, not assumed. |
-| Client authentication | None at the TLS layer (no mTLS). The envelope chain is the client identity proof. |
+| Client authentication (mTLS) | Opt-in via `--tls-client-ca` PEM: client-certificate request and verification are enabled, so a client certificate is mandatory, must chain to that CA and must be currently valid. A client presents `--tls-client-cert` + `--tls-client-key` (both required together; a half pair is `E_TLS_CONFIG`). Without `--tls-client-ca` no client certificate is requested and the envelope chain is the client identity proof. |
+| mTLS rejection | No certificate, unknown/forged CA, expired certificate and self-signed certificate are rejected during the TLS handshake, before any mf hello or frame. In TLS 1.3 the server can send its Finished before validating the client certificate, so a rejected client may see a post-handshake alert or close; the client reports that as `E_TLS` (`TLS channel failed before hello`) and never sends a usable hello. |
+| mTLS facts | The ready line and `hello.transport.tls` carry `client_cert_required` / `client_ca_count`; the server connection reports `peer_cert_present`, peer fingerprint and CN, and the client reports `client_cert_subject_cn` / `client_cert_issuer_cn` / `client_cert_fingerprint`. |
 | Scope | Same-host, loopback-only; no public/wildcard bind. |
 
 **WebSocket mapping**: one RFC 6455 binary message carries bytes of the mf/0 frame stream;
@@ -479,6 +485,11 @@ transport-serve --listen wss://127.0.0.1:0/mf --trust trust.json --state-dir sta
   --tls-cert server.pem --tls-key server.key.pem
 # client
 transport-send --endpoint wss://127.0.0.1:<port>/mf --envelope-file env.json --tls-ca ca.pem
+# mTLS server/client: the client certificate is mandatory and pinned to client-ca.pem
+transport-serve --listen wss://127.0.0.1:0/mf --trust trust.json --state-dir state `
+  --tls-cert server.pem --tls-key server.key.pem --tls-client-ca client-ca.pem
+transport-send --endpoint wss://127.0.0.1:<port>/mf --envelope-file env.json --tls-ca ca.pem `
+  --tls-client-cert client.pem --tls-client-key client.key.pem
 # raw TLS and plaintext WebSocket use tls:// and ws:// with the same rules
 ```
 
@@ -573,6 +584,6 @@ The focused round-5 report is `bench/reports/20261213-rust-parity.md`. The trans
 profile and harness now include Rust named-pipe rows; the Rust Unix row is explicitly
 `NOT_RUN` on Windows instead of being assigned invented numbers.
 
-**Still out of scope**: QUIC, mTLS/client certificates, peer/topic/principal authorization,
-journal retention/rotation, ACL hardening/impersonation on the named pipe, Unix runtime
-interop, and any production deployment or push.
+**Still out of scope**: QUIC, Rust mTLS/client certificates, peer/topic/principal
+authorization, journal retention/rotation for Rust, ACL hardening/impersonation on the
+named pipe, Unix runtime interop, and any production deployment or push.
