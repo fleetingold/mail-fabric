@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 
 use super::endpoint::{canonical_endpoint_with_port, parse_endpoint, upgrade_tls_endpoint, Endpoint};
 use super::journal::Journal;
+use super::journal_policy::{load_journal_policy, JournalPolicy};
 use super::json::{is_realm, now_ms};
 #[cfg(windows)]
 use super::pipe;
@@ -38,6 +39,7 @@ pub struct ServerOptions {
     pub tls: bool,
     pub tls_cert: String,
     pub tls_key: String,
+    pub journal_policy_file: String,
 }
 
 struct State {
@@ -218,12 +220,50 @@ pub fn serve(options: &ServerOptions) -> Result<()> {
     } else {
         None
     };
-    let journal = Journal::open(
+    let now = now_ms();
+    let policy = if options.journal_policy_file.is_empty() {
+        JournalPolicy::default()
+    } else {
+        load_journal_policy(&options.journal_policy_file)?
+    };
+    let journal = Journal::open_with_policy(
         &options.state_dir,
         trust.defaults.replay_ttl_seconds * 1000,
         trust.defaults.replay_capacity,
-        now_ms(),
+        now,
+        policy,
     )?;
+    if policy.has_retention() {
+        // Retention/compaction never runs silently: it is applied at open only
+        // when the policy explicitly sets retention.apply_on_open. Otherwise the
+        // ready line carries the dry-run plan and an operator must run
+        // `transport-journal-maintain --apply`.
+        let report = journal.maintain(super::journal::MaintainOptions {
+            apply: policy.retention.apply_on_open,
+            now_ms: now,
+        })?;
+        if policy.retention.apply_on_open && !report.ok {
+            let details = report
+                .applied
+                .errors
+                .iter()
+                .map(|error| format!("{}:{}", error.operation, error.message))
+                .collect::<Vec<_>>()
+                .join("; ");
+            return Err(Error::new(
+                "E_INTERNAL",
+                format!(
+                    "journal maintenance failed: {}",
+                    if details.is_empty() {
+                        "unknown error".to_string()
+                    } else {
+                        details
+                    }
+                ),
+            ));
+        }
+    }
+    let journal_summary = journal.summary(now)?;
     let (mut listener, actual_endpoint) = bind_listener(&endpoint, quic_material.as_ref())?;
     #[cfg(feature = "quic")]
     let tls_info = if let Some(material) = &quic_material {
@@ -239,7 +279,6 @@ pub fn serve(options: &ServerOptions) -> Result<()> {
         .as_ref()
         .map(|material| material.info.clone())
         .unwrap_or_else(|| json!({ "active": false }));
-    let recovery = journal.recovery();
     let state = Arc::new(State {
         trust,
         journal,
@@ -255,7 +294,7 @@ pub fn serve(options: &ServerOptions) -> Result<()> {
         "pid": std::process::id(),
         "tls": tls_info,
         "trust": { "realms": state.trust.realm_names() },
-        "journal": recovery,
+        "journal": journal_summary,
     });
     println!("MF_TRANSPORT_READY {}", serde_json::to_string(&ready).unwrap_or_default());
     use std::io::Write as _;

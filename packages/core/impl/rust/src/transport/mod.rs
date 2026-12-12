@@ -14,6 +14,7 @@
 pub mod client;
 pub mod endpoint;
 pub mod journal;
+pub mod journal_policy;
 pub mod json;
 pub mod outbox;
 #[cfg(windows)]
@@ -222,7 +223,7 @@ fn usage() {
     eprintln!(
         "mf-broker (rust) transport commands:\n  \
          transport-serve --listen <endpoint> --trust <file> --state-dir <dir> [--realm <realm>]\n                 \
-         [--tls] [--tls-cert <pem> --tls-key <pem>]\n  \
+         [--tls] [--tls-cert <pem> --tls-key <pem>] [--journal-policy <file>]\n  \
          transport-send --endpoint <endpoint> --envelope-file <file> [--handshake-only]\n                \
          [--tls] [--tls-ca <pem>] [--tls-server-name <name>]\n  \
          transport-deliver --endpoint <endpoint> --envelope-file <file> --state-dir <dir>\n                 \
@@ -231,6 +232,8 @@ fn usage() {
          transport-outbox --state-dir <dir> [--id <envelope-id>]\n  \
          transport-receipt-apply --state-dir <dir> --trust <file> --receipt-file <file>\n  \
          transport-receipt-state --state-dir <dir> --msg-id <uuidv7>\n  \
+         transport-journal-maintain --state-dir <dir> [--journal-policy <file>]\n                 \
+         [--apply] [--now <RFC3339 UTC>]\n  \
          transport-spool --state-dir <dir>\n  \
          transport-status"
     );
@@ -352,6 +355,7 @@ fn run_serve(args: &[String]) -> i32 {
         tls: has_flag(args, "--tls"),
         tls_cert: arg_value(args, "--tls-cert", ""),
         tls_key: arg_value(args, "--tls-key", ""),
+        journal_policy_file: arg_value(args, "--journal-policy", ""),
     };
     match server::serve(&options) {
         Ok(()) => 0,
@@ -576,7 +580,12 @@ fn run_spool(args: &[String]) -> i32 {
         return 3;
     }
     let now = json::now_ms();
-    let journal = match journal::Journal::open(&state_dir, 24 * 3600 * 1000, 10_000, now) {
+    let journal = match journal::Journal::open(
+        &state_dir,
+        journal::DEFAULT_REPLAY_TTL_MS,
+        journal::DEFAULT_REPLAY_CAPACITY,
+        now,
+    ) {
         Ok(journal) => journal,
         Err(error) => {
             eprintln!("transport-spool: {error}");
@@ -595,8 +604,88 @@ fn run_spool(args: &[String]) -> i32 {
             })
         })
         .collect();
-    print_json(&json!({ "items": items, "journal": journal.recovery() }));
+    let summary = match journal.summary(now) {
+        Ok(summary) => summary,
+        Err(error) => return print_failure(&error, 3),
+    };
+    print_json(&json!({ "items": items, "journal": summary }));
     0
+}
+
+// `--now` is a test/evidence clock for maintenance, not a server clock
+// override. Accept UTC RFC3339 with an optional 1..=3 digit fraction so the
+// maintenance command stays easy to drive from tests.
+fn parse_now_option(args: &[String]) -> Result<i64> {
+    let raw = arg_value(args, "--now", "");
+    if raw.is_empty() {
+        return Ok(json::now_ms());
+    }
+    let value = raw.trim();
+    let Some(body) = value.strip_suffix('Z') else {
+        return Err(Error::proto(
+            "--now must be a UTC RFC3339 timestamp ending in Z",
+        ));
+    };
+    let (seconds, fraction) = match body.split_once('.') {
+        Some((seconds, fraction)) => (seconds, fraction),
+        None => (body, ""),
+    };
+    if fraction.len() > 3 || !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(Error::proto(
+            "--now must carry at most millisecond precision",
+        ));
+    }
+    let millis = format!("{fraction:0<3}");
+    let normalized = format!("{seconds}.{millis}Z");
+    json::parse_timestamp(&normalized).ok_or_else(|| {
+        Error::proto("--now must be a UTC RFC3339 timestamp, e.g. 2026-12-13T00:00:00.000Z")
+    })
+}
+
+fn run_journal_maintain(args: &[String]) -> i32 {
+    let state_dir = arg_value(args, "--state-dir", "");
+    if state_dir.is_empty() {
+        eprintln!("transport-journal-maintain requires --state-dir");
+        return 3;
+    }
+    let policy = if arg_value(args, "--journal-policy", "").is_empty() {
+        journal_policy::JournalPolicy::default()
+    } else {
+        match journal_policy::load_journal_policy(&arg_value(args, "--journal-policy", "")) {
+            Ok(policy) => policy,
+            Err(error) => return print_failure(&error, 3),
+        }
+    };
+    let now = match parse_now_option(args) {
+        Ok(now) => now,
+        Err(error) => return print_failure(&error, 3),
+    };
+    let journal = match journal::Journal::open_with_policy(
+        &state_dir,
+        journal::DEFAULT_REPLAY_TTL_MS,
+        journal::DEFAULT_REPLAY_CAPACITY,
+        now,
+        policy,
+    ) {
+        Ok(journal) => journal,
+        Err(error) => {
+            eprintln!("transport-journal-maintain: {error}");
+            return 3;
+        }
+    };
+    let report = match journal.maintain(journal::MaintainOptions {
+        apply: has_flag(args, "--apply"),
+        now_ms: now,
+    }) {
+        Ok(report) => report,
+        Err(error) => return print_failure(&error, 3),
+    };
+    print_json(&json!(report));
+    if report.ok {
+        0
+    } else {
+        2
+    }
 }
 
 pub fn run_cli(args: &[String]) -> i32 {
@@ -616,6 +705,7 @@ pub fn run_cli(args: &[String]) -> i32 {
         "transport-outbox" => run_outbox(rest),
         "transport-receipt-apply" => run_receipt_apply(rest),
         "transport-receipt-state" => run_receipt_state(rest),
+        "transport-journal-maintain" => run_journal_maintain(rest),
         "transport-spool" => run_spool(rest),
         _ => {
             usage();

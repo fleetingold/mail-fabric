@@ -10,7 +10,7 @@ use std::process;
 
 fn usage() {
     eprintln!(
-        "mf-broker (rust)\n  manifest\n  conformance\n  boundary-check --config <file>\n  transport-status\n  transport-serve --listen <endpoint> --trust <file> --state-dir <dir>\n  transport-send --endpoint <endpoint> --envelope-file <file>\n  transport-deliver --endpoint <endpoint> --envelope-file <file> --state-dir <dir>\n  transport-outbox --state-dir <dir> [--id <envelope-id>]\n  transport-receipt-apply --state-dir <dir> --trust <file> --receipt-file <file>\n  transport-receipt-state --state-dir <dir> --msg-id <uuidv7>\n  transport-spool --state-dir <dir>\n  --version"
+        "mf-broker (rust)\n  manifest\n  conformance\n  boundary-check --config <file>\n  transport-status\n  transport-serve --listen <endpoint> --trust <file> --state-dir <dir>\n  transport-send --endpoint <endpoint> --envelope-file <file>\n  transport-deliver --endpoint <endpoint> --envelope-file <file> --state-dir <dir>\n  transport-outbox --state-dir <dir> [--id <envelope-id>]\n  transport-receipt-apply --state-dir <dir> --trust <file> --receipt-file <file>\n  transport-receipt-state --state-dir <dir> --msg-id <uuidv7>\n  transport-journal-maintain --state-dir <dir> [--journal-policy <file>] [--apply] [--now <RFC3339 UTC>]\n  transport-spool --state-dir <dir>\n  --version"
     );
 }
 
