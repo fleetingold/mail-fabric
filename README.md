@@ -117,8 +117,8 @@ Current guarantees and limits:
 
 - TCP binds loopback only (`127.0.0.1`); wildcard/public binds are refused.
 - TLS is server-authenticated by default (pinned CA, hostname/IP verification, TLS 1.2
-  floor). Node and Go also support opt-in mTLS: `--tls-client-ca` makes a currently valid
-  client certificate chained to that CA mandatory; clients present
+  floor). Node, Go and Rust also support opt-in mTLS: `--tls-client-ca` makes a currently
+  valid client certificate chained to that CA mandatory; clients present
   `--tls-client-cert`/`--tls-client-key`. Without mTLS, envelope signatures remain the
   client identity proof.
 - QUIC is implemented in Go over quic-go (`quic://`, TLS 1.3, ALPN `mf/0`, pinned CA)
@@ -137,9 +137,9 @@ Current guarantees and limits:
 
 - **Early P2 skeleton, not production, not audited.** Interfaces other than the frozen
   protocol may change before 1.0.
-- Named pipe and Unix socket coverage is per implementation and platform: Node and Go
+- Named pipe and Unix socket coverage is per implementation and platform: Node, Go and Rust
   enforce a protected Windows named-pipe DACL (current user + LOCAL SYSTEM, verified on the
-  live pipe); Rust named pipe keeps the default DACL and Rust ACL hardening is not claimed.
+  live pipe); see [`docs/rust-mtls-pipe-acl-20261213.md`](docs/rust-mtls-pipe-acl-20261213.md).
 - Journal rotation/retention/compaction is Node/Go only and disabled by default; Rust keeps
   the single-file journal with startup recovery. Enabling retention bounds the dedup/replay
   window to the retained segments. See

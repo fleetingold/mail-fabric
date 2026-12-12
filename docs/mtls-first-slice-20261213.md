@@ -1,5 +1,9 @@
 # mTLS first slice (Node/Go, 2026-12-13)
 
+> **Update 2026-12-13**: Rust mTLS parity landed in
+> [`rust-mtls-pipe-acl-20261213.md`](./rust-mtls-pipe-acl-20261213.md). The
+> "Rust mTLS is NOT_IMPLEMENTED" statements below describe this Node/Go slice only.
+
 **Status**: implemented and locally verified on Windows. Base `master` `37372fa`; branch
 `feat/mtls-first-slice` in worktree `mail-fabric-mtls`. Protocol `mf/1.0.0` (wire `mf/0`)
 is unchanged: no frame, handshake, envelope or trust-file semantics moved.
