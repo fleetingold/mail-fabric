@@ -83,9 +83,11 @@ func ConnectClientOpts(opts ClientOptions) (*Client, error) {
 		wsStream, err := dialWebSocket(conn, net.JoinHostPort(info.Host, fmt.Sprintf("%d", info.Port)), info.Path, opts.Timeout)
 		if err != nil {
 			// On wss, an mTLS rejection can arrive while reading the HTTP
-			// upgrade response (the TLS alert fails the read). Report that as a
-			// TLS channel failure instead of a WebSocket protocol error.
-			if info.Secure && strings.Contains(err.Error(), "remote error: tls:") {
+			// upgrade response: the TLS alert or a connection reset fails the
+			// read. Report that as a TLS channel failure instead of a WebSocket
+			// protocol error; an HTTP-level rejection still exits as E_PROTO.
+			if info.Secure && (strings.Contains(err.Error(), "remote error: tls:") ||
+				strings.Contains(err.Error(), "invalid websocket upgrade response")) {
 				return closeOnError(&Error{Code: "E_TLS", Message: "TLS channel failed before hello: " + err.Error()})
 			}
 			return closeOnError(err)
