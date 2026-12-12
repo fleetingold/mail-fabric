@@ -126,10 +126,10 @@ Measured (2 process samples; medians):
 
 | Size | Conns | Throughput (msg/s) | Ack p50 (ms) | Server RSS (MiB) | Peak RSS (MiB) |
 |---|---:|---:|---:|---:|---:|
-| 1 KB | 1 | 392.6 | 1.740 | 6.0 | 6.0 |
-| 1 KB | 100 | 534.5 | 178.851 | 13.1 | 13.1 |
-| 64 KB | 1 | 203.8 | 3.227 | 12.6 | 12.6 |
-| 64 KB | 100 | 363.5 | 235.214 | 43.8 | 49.2 |
+| 1 KB | 1 | 426.2 | 1.635 | 6.0 | 6.0 |
+| 1 KB | 100 | 609.1 | 162.376 | 13.2 | 13.2 |
+| 64 KB | 1 | 246.1 | 2.976 | 12.6 | 12.6 |
+| 64 KB | 100 | 406.6 | 241.420 | 43.9 | 49.7 |
 
 1000 named-pipe connections: `NOT_IMPLEMENTED` (Windows 255-instance cap).
 Rust Unix socket: `NOT_RUN` (SYSTEM/WSL). QUIC: `NOT_IMPLEMENTED`.
