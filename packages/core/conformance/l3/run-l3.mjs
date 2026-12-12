@@ -44,7 +44,7 @@ import {
   tamperCertBody,
   tamperEnvelopeBody,
 } from "./fixtures.mjs";
-import { makeTestCa, issueServerCert, writeTlsMaterial } from "./tls-fixtures.mjs";
+import { issueClientCert, issueServerCert, makeTestCa, writeClientMaterial, writeTlsMaterial } from "./tls-fixtures.mjs";
 
 const root = path.resolve(import.meta.dirname, "..", "..");
 const argv = process.argv.slice(2);
@@ -1488,6 +1488,124 @@ async function runTlsWssCases(cases, impls, world, goImpl) {
   }
 }
 
+async function runMTLSCases(cases, impls, world, goImpl) {
+  const tls = world.tls;
+  const mtls = tls.mtls;
+  const envDir = tempDir("mtls-env");
+  const schemes = [
+    { scheme: "tls", listen: "tls://127.0.0.1:0" },
+    { scheme: "wss", listen: "wss://127.0.0.1:0/mf" },
+  ];
+  try {
+    for (const impl of impls) {
+      for (const { scheme, listen } of schemes) {
+        const stateDir = tempDir(`mtls-${scheme}-${impl.id}`);
+        const server = startServer(impl, {
+          trustFile: world.trustFile,
+          stateDir,
+          listen,
+          extraArgs: [
+            "--tls-cert", tls.certFile,
+            "--tls-key", tls.keyFile,
+            "--tls-client-ca", mtls.caFile,
+          ],
+        });
+        try {
+          const ready = await server.ready;
+          const endpoint = ready.endpoint;
+
+          await check(cases, `mtls.${impl.id}.${scheme}.ready`, async () => {
+            if (ready.tls?.active !== true) throw new Error("mTLS ready line has no TLS facts");
+            if (ready.tls.client_cert_required !== true) {
+              throw new Error(`client_cert_required ${ready.tls.client_cert_required} != true`);
+            }
+            if (ready.tls.client_ca_count !== 1) {
+              throw new Error(`client_ca_count ${ready.tls.client_ca_count} != 1`);
+            }
+            return `${ready.binding} mTLS on`;
+          });
+
+          await check(cases, `mtls.${impl.id}.${scheme}.node-client.accepted`, async () => {
+            const envelope = makeEnvelope(world.sender, { body: `mTLS node ${impl.id} ${scheme}` });
+            const client = await TransportClient.connect({
+              endpoint,
+              caFile: tls.caFile,
+              clientCertFile: mtls.valid.certFile,
+              clientKeyFile: mtls.valid.keyFile,
+            });
+            try {
+              assertAck(await client.sendEnvelope(envelope), envelope.id, "accepted", null);
+              const serverTLS = client.hello.transport?.tls;
+              if (serverTLS?.authorized !== true) throw new Error("server did not authorize the client certificate");
+              if (serverTLS?.peer_subject_cn !== mtls.validCn) {
+                throw new Error(`server peer CN ${serverTLS?.peer_subject_cn} != ${mtls.validCn}`);
+              }
+              if (client.tlsInfo.client_cert_subject_cn !== mtls.validCn) {
+                throw new Error(`client cert CN ${client.tlsInfo.client_cert_subject_cn} != ${mtls.validCn}`);
+              }
+              return `${mtls.validCn} authorized`;
+            } finally {
+              client.close();
+            }
+          });
+
+          await check(cases, `mtls.${impl.id}.${scheme}.go-client.accepted`, async () => {
+            const envelope = makeEnvelope(world.sender, { body: `mTLS go ${impl.id} ${scheme}` });
+            const result = await goSend(goImpl, endpoint, envelope, envDir, [
+              "--tls-ca", tls.caFile,
+              "--tls-client-cert", mtls.valid.certFile,
+              "--tls-client-key", mtls.valid.keyFile,
+            ]);
+            assertAck(result.ack, envelope.id, "accepted", null);
+            const serverTLS = result.hello?.transport?.tls;
+            if (serverTLS?.authorized !== true) throw new Error("Go client: server did not authorize the client certificate");
+            if (serverTLS?.peer_subject_cn !== mtls.validCn) {
+              throw new Error(`Go client: server peer CN ${serverTLS?.peer_subject_cn} != ${mtls.validCn}`);
+            }
+            if (result.tls?.client_cert_subject_cn !== mtls.validCn) {
+              throw new Error(`Go client: local cert CN ${result.tls?.client_cert_subject_cn} != ${mtls.validCn}`);
+            }
+          });
+
+          const negatives = [
+            { name: "no-cert", cert: null, key: null },
+            { name: "unknown-ca", cert: mtls.unknown.certFile, key: mtls.unknown.keyFile },
+            { name: "expired", cert: mtls.expired.certFile, key: mtls.expired.keyFile },
+            { name: "self-signed", cert: mtls.selfSigned.certFile, key: mtls.selfSigned.keyFile },
+          ];
+          for (const negative of negatives) {
+            await check(cases, `mtls.${impl.id}.${scheme}.node-client.${negative.name}`, async () => {
+              await assert.rejects(
+                TransportClient.connect({
+                  endpoint,
+                  caFile: tls.caFile,
+                  clientCertFile: negative.cert,
+                  clientKeyFile: negative.key,
+                }),
+                (err) => err.code === "E_TLS"
+              );
+            });
+            await check(cases, `mtls.${impl.id}.${scheme}.go-client.${negative.name}`, async () => {
+              const args = [
+                "transport-send", "--endpoint", endpoint, "--handshake-only",
+                "--tls-ca", tls.caFile,
+              ];
+              if (negative.cert) args.push("--tls-client-cert", negative.cert, "--tls-client-key", negative.key);
+              const result = await runCli(goImpl, args);
+              assertTlsRejected(result, `mtls.${impl.id}.${scheme}.go-client.${negative.name}`);
+            });
+          }
+        } finally {
+          await stopServer(server);
+          cleanup(stateDir);
+        }
+      }
+    }
+  } finally {
+    cleanup(envDir);
+  }
+}
+
 async function runCrossImpl(cases, world, nodeImpl, goImpl) {
   const nodeDir = tempDir("cross-node");
   const goDir = tempDir("cross-go");
@@ -1561,6 +1679,41 @@ async function main() {
     prefix: "expired",
   });
 
+  // mTLS first slice: a dedicated client CA and four client identities. The
+  // "unknown CA" identity is signed by a different key carrying the trusted
+  // CA's distinguished name, so a client that filters on the server's
+  // acceptable-CA list still offers it and the server must verify and reject it.
+  const clientCa = makeTestCa({ commonName: "mf-l3-client-ca" });
+  const forgedClientCa = makeTestCa({ commonName: "mf-l3-client-ca" });
+  const clientCaFile = path.join(tlsRoot, "client-ca.pem");
+  fs.writeFileSync(clientCaFile, clientCa.certPem, "utf8");
+  const clientsDir = path.join(tlsRoot, "clients");
+  const validClientCn = "mf-l3-valid-client";
+  world.tls.mtls = {
+    caFile: clientCaFile,
+    validCn: validClientCn,
+    valid: writeClientMaterial(clientsDir, {
+      ca: clientCa,
+      client: issueClientCert(clientCa, { commonName: validClientCn }),
+      prefix: "valid",
+    }),
+    unknown: writeClientMaterial(clientsDir, {
+      ca: forgedClientCa,
+      client: issueClientCert(forgedClientCa, { commonName: "mf-l3-unknown-ca-client" }),
+      prefix: "unknown",
+    }),
+    expired: writeClientMaterial(clientsDir, {
+      ca: clientCa,
+      client: issueClientCert(clientCa, {
+        commonName: "mf-l3-expired-client",
+        notBefore: new Date(Date.now() - 96 * 3600_000),
+        notAfter: new Date(Date.now() - 48 * 3600_000),
+      }),
+      prefix: "expired",
+    }),
+    selfSigned: writeClientMaterial(clientsDir, { ca: null, prefix: "self-signed" }),
+  };
+
   const cases = [];
   const startedAt = new Date().toISOString();
   try {
@@ -1577,6 +1730,7 @@ async function main() {
     await runUnixGroup(cases, goImpl, world);
     await runQuicFailClosed(cases, [nodeImpl, goImpl], world);
     await runTlsWssCases(cases, [nodeImpl, goImpl], world, goImpl);
+    await runMTLSCases(cases, [nodeImpl, goImpl], world, goImpl);
     await runCrossImpl(cases, world, nodeImpl, goImpl);
     const ids = new Set(cases.map((c) => c.name));
     if (ids.size !== cases.length) {
@@ -1592,8 +1746,8 @@ async function main() {
     passed: cases.filter((c) => c.ok).length,
     failed: cases.filter((c) => !c.ok).length,
   };
-  if (summary.total !== 184) {
-    console.warn(`L3 union count is ${summary.total}, expected 184 unique IDs`);
+  if (summary.total !== 228) {
+    console.warn(`L3 union count is ${summary.total}, expected 228 unique IDs`);
   }
   const report = {
     ok: summary.failed === 0,
@@ -1607,7 +1761,7 @@ async function main() {
       "QUIC: NOT_IMPLEMENTED skeleton",
       "Node↔Go Unix-socket interop: Node AF_UNIX is NOT_IMPLEMENTED on win32; Go↔Go only",
       "Rust transport: loopback IPC/TLS/ws/wss plus the platform-local binding and sender outbox/receipts are implemented; its Node↔Rust and Go↔Rust interop is the separate packages/core/impl/rust/tests/interop.mjs slice, not these Node/Go L3 groups. Unix-socket runtime on this Windows host is NOT_RUN (WSL is unavailable to the SYSTEM process)",
-      "TLS client-certificate/mTLS authentication: not implemented (server certificate only)",
+      "TLS client-certificate/mTLS authentication: Node and Go implement the first slice (valid/no-cert/unknown-CA/expired/self-signed); Rust is NOT_IMPLEMENTED (server certificate only). L3 asserts admission/rejection; per-case server-side verification reasons are covered by the Go TestMTLS unit test",
       "peer/topic/principal/role policy: not in this slice",
       "rotation/retention/compaction: not in this slice",
     ],
