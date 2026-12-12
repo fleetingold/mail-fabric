@@ -31,6 +31,9 @@ Payload:
   `v, id, issued_at, expires_at, from, to, topic, body, body_type, reply_to, expect, seq,
   nonce, headers, ext` using RFC 8785 JCS, then verify `sig.value` (base64url, 64 bytes)
   with Ed25519 over the JCS UTF-8 bytes.
+- policy/1 additive rule: when an envelope declares a top-level `policy`, that field is
+  also canonicalized into the signed set (after `ext`). An envelope without `policy`
+  canonicalizes exactly as the frozen v0 set above; the existing vectors are unchanged.
 - `sig.alg` MUST be `Ed25519`; `sig.key_id` is not required to match `from.key_id` for this
   slice (the cert slice is later).
 - Result: `{ "valid": true }` on success; `{ "valid": false, "code": "E_SIGNATURE",
@@ -57,6 +60,28 @@ Append payload: `{ "item": <any JSON object> }`.
 - `l2.spool.list` payload `{}` → `{ "items": [<parsed objects in append order>] }`.
 - Corrupt lines → `E_INTERNAL` (do not silently drop).
 - Missing `MF_L2_STATE_DIR` or invalid payload → `E_PROTO`.
+
+### `l2.policy.info` / `l2.policy.evaluate` (policy/1 observe slice)
+
+This is an additive, test-only probe; it does not change `mf/0` or the frozen L2 cases.
+Node and Go implement it, Rust reports `policy/1` `NOT_IMPLEMENTED` and does not answer
+these ops.
+
+- `l2.policy.info` payload `{}` → `{ v: 1, capability: "policy/1", modes: ["off","observe"],
+  default_mode: "observe", enforce: "NOT_IMPLEMENTED", grant: "NOT_IMPLEMENTED", ... }`.
+- `l2.policy.evaluate` payload `{ envelope, context }`; the envelope is v0-shaped and may
+  carry the declared top-level `policy`. `context` injects the caller's realm view:
+  `mode` (`off`/`observe`), `direction` (`receive`/`send`), `local_realm`, `now`, `peer`
+  (`capabilities`, `required_capabilities`) and `registry` (`available`, `registry_epoch`,
+  `roles[role]` with `holder`, `role_epoch`, optional `lease_id`/`lease_expires_at`,
+  `topics`, `revoked`).
+- Result: structured `{ policy, mode, decision, allowed, code, retryable, detail, checks,
+  audit }`. Authorization failures are `decision:"would-deny"` with `allowed:true` in
+  observe mode; R1-R4, unknown `policy.v`, malformed v1 policy and registry-unavailable
+  are hard `deny` with `allowed:false`. Denials are `ok:true` control results; malformed
+  control payloads are `E_PROTO`; `mode:"enforce"` is `E_UNSUPPORTED`.
+- No grant/lease acquisition, no registry store, no production/DSH/mailbox access. Details
+  and the test matrix live in `docs/policy-v1-observe-20261213.md`.
 
 ### `l2.transport.info`
 
@@ -105,6 +130,9 @@ implementation.
 - Go: `impl/go/internal/l2/l2.go`; wire into `impl/go/internal/control/control.go`.
 - Rust: `impl/rust/src/l2.rs`; add `ed25519-dalek`; wire into `impl/rust/src/control.rs`
   and `main.rs`.
+- policy/1: Node `impl/node/src/policy.mjs`, Go `impl/go/internal/policy/policy.go`;
+  Rust is `NOT_IMPLEMENTED` (status only). The policy field joins the signed set only when
+  present.
 - Bound the request size in the existing line reader (1 MiB); the 1 MB lab envelope may
   approach that bound, so the L2 harness keeps body sizes at 1 KB / 64 KB for the shared
   cases and treats 1 MB as a separate lab-only check.

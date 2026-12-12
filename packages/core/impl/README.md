@@ -6,14 +6,18 @@
 
 | Impl | Status | Run | Build | Toolchain (current) |
 |---|---|---|---|---|
-| Node | runnable skeleton + local transports (TCP/TLS/ws/wss/pipe/unix) | `node src/main.mjs conformance` | none | Node 24.14.0 (available) |
-| Go | built skeleton + local transports (TCP/TLS/ws/wss/pipe/unix) | `bin/mf-broker.exe conformance` | `go build -trimpath -o bin/mf-broker.exe ./cmd/mf-broker` | Go 1.27.5 (available) |
-| Rust | built skeleton + local transports (TCP/TLS/ws/wss) | `target/release/mf-broker.exe conformance` | `cargo build --release` | Rust 1.99.1 + serde/rustls (available) |
+| Node | runnable skeleton + local transports (TCP/TLS/ws/wss/pipe/unix); policy/1 observe layer | `node src/main.mjs conformance` | none | Node 24.14.0 (available) |
+| Go | built skeleton + local transports (TCP/TLS/ws/wss/pipe/unix); policy/1 observe layer | `bin/mf-broker.exe conformance` | `go build -trimpath -o bin/mf-broker.exe ./cmd/mf-broker` | Go 1.27.5 (available) |
+| Rust | built skeleton + local transports (TCP/TLS/ws/wss); policy/1 `NOT_IMPLEMENTED` | `target/release/mf-broker.exe conformance` | `cargo build --release` | Rust 1.99.1 + serde/rustls (available) |
 
 All three implement the same test-only control channel (`spec/control-v0.md`), the pure
 boundary guard (`docs/realm-boundary-v0.md`), and the P2 L2 slice
 (`l2.envelope.verify`, `l2.dedup.check`, `l2.spool.append/list`, `l2.transport.info`);
-all three pass **33/33** L2 cases. Node and Go implement **loopback IPC, raw TLS, WebSocket
+all three pass **33/33** L2 cases. Node and Go additionally implement the additive
+**policy/1 observe layer** (`l2.policy.info`, `l2.policy.evaluate`; see
+[`docs/policy-v1-observe-20261213.md`](../../../docs/policy-v1-observe-20261213.md)).
+Rust reports policy/1 `NOT_IMPLEMENTED` and does not answer those ops. Node and Go
+implement **loopback IPC, raw TLS, WebSocket
 (ws/wss), the Windows named pipe and (Go) the Unix socket**; Rust implements **loopback IPC,
 raw TLS, WebSocket ws/wss** (`docs/transport-v0.md`). Node/Go pass **162/162** L3 cases and
 Rust has its own Node↔Rust/Go↔Rust interop suite (`impl/rust/tests/interop.mjs`). Rust named
