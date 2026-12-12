@@ -92,7 +92,11 @@ fn control_policy_info_and_evaluate() {
     assert_eq!(info["result"]["default_mode"], "observe");
     assert_eq!(info["result"]["enforce"], "IMPLEMENTED");
     assert_eq!(info["result"]["transport"], "WIRED");
-    assert_eq!(info["result"]["grant"], "LOCAL_OUTBOUND_ONLY");
+    assert_eq!(
+        info["result"]["grant"],
+        "INBOUND_RIK_VERIFIED_LOCAL_OUTBOUND"
+    );
+    assert_eq!(info["result"]["grant_rik_signature"], "IMPLEMENTED");
     assert_eq!(info["result"]["modes"], json!(["off", "observe", "enforce"]));
 
     let hello = request(&mut stdin, &mut stdout, 2, json!({"op": "hello"}));

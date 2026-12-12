@@ -86,8 +86,14 @@ The confirmed record lives in `<state-dir>/peer-grants.json`:
   `GateOptions.InboundGrant` in `internal/policy/{gate,policy}.go`.
 - `policy.info` now reports `grant_rik_signature: IMPLEMENTED` and
   `grant: INBOUND_RIK_VERIFIED_LOCAL_OUTBOUND`.
-- Rust: `mf-impl.json` records cross-realm RIK grant verification as
-  **NOT_IMPLEMENTED** (policy/1 was already absent in Rust).
+- Rust: `packages/core/impl/rust/src/transport/peer_grants.rs`
+  (`parse_peer_grant_store`, `verify_inbound_grant`, `confirm_peer_grant` /
+  `revoke_peer_grant`), wired by `transport/policy_gate.rs` and
+  `transport/server.rs`; `policy.info` reports
+  `grant_rik_signature: IMPLEMENTED` and
+  `grant: INBOUND_RIK_VERIFIED_LOCAL_OUTBOUND`. The store writer is strict-JSON
+  and atomic (temp + fsync + rename); the confirmed record is still populated
+  out of band, with no wire import path.
 
 ## Tests
 
@@ -102,13 +108,21 @@ Go: `go test ./...` and `go vet ./...` pass. New coverage:
 `TestServerRejectsForgedAndRevokedCrossRealmRIKGrant`; policy evaluator/gate
 tests updated for the inbound branch.
 
-Cases covered by both implementations: valid, principal-bound valid, unknown
-grant, expired window, not-yet-valid window, forged RIK signature, tampered
-body, cross-realm role forgery, target-role mismatch, principal mismatch,
-role-epoch rollback, registry-epoch rollback, topic denied, topic-scope escape,
-revoked, revoked-replay, forged revoke, corrupt store, unpinned issuer.
+Rust: `cargo test` passes (109 lib + 7 cross-realm integration + 11 other
+integration tests); `cargo build --release --locked` passes with 0 errors. New
+coverage: `tests/cross-realm-rik.rs` replays the same 19 cases, plus missing
+store, strict duplicate/unknown-key/non-canonical timestamp rejection, atomic
+save round-trip, out-of-band confirm + sticky revoke, forged confirmation and
+gate wiring (valid/forged/revoked/corrupt/missing/unpinned).
 
-Node↔Go parity: both suites replay
+Cases covered by all three implementations: valid, principal-bound valid,
+unknown grant, expired window, not-yet-valid window, forged RIK signature,
+tampered body, cross-realm role forgery, target-role mismatch, principal
+mismatch, role-epoch rollback, registry-epoch rollback, topic denied,
+topic-scope escape, revoked, revoked-replay, forged revoke, corrupt store,
+unpinned issuer.
+
+Node↔Go↔Rust parity: all three suites replay
 `packages/core/impl/fixtures/cross-realm-rik/cases.json` (fixed synthetic
 Ed25519 test seeds; committed signed bytes) and must produce identical
 allowed/code/reason. Regenerate with
@@ -136,16 +150,19 @@ Full gates run on this branch:
   re-confirming the grant (fail-closed by design).
 - Revocation is local to the confirmed store (no online revocation propagation);
   a store that never receives the signed revoke keeps the grant valid.
-- No `spec/`, `packages/core/conformance/`, Rust implementation or production
-  state was changed; no push.
+- Rust has no end-to-end accept-path test with a signed mf/0 envelope in this
+  slice; the gate seam and server wiring are covered, while Node/Go exercise the
+  real accept path.
+- No `spec/`, `packages/core/conformance/` or production state was changed; no
+  push.
 
 ## Not done
 
 - Wire announcement of `grant`/`revoke` records and an import CLI
-  (`peer-grants` management ops, audit trail for confirmations).
+  (`peer-grants` management ops, audit trail for confirmations). The Rust
+  out-of-band confirmation API is local-only; no wire import exists.
 - Quota accounting, per-grant rate limits and envelope-level replay cache keyed
   to grants (transport nonce replay is unchanged and independent).
-- Rust implementation of policy/1 or RIK-signed grants.
 - Lease/topic double-check at delivery time for inbound cross-realm traffic.
 
 ## Verify / rollback

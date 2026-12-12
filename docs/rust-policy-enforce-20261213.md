@@ -7,8 +7,10 @@ slice aligns the Rust transport with the merged Node/Go enforce wiring:
 registry-backed gate on serve/send/outbox, the Node deny-code set and hard R1-R4
 downgrade gates.
 
-Scope is local-realm policy enforcement. Cross-realm RIK-signed grant
-verification is deliberately deferred; inbound cross-realm stays fail-closed.
+Scope is local-realm policy enforcement. Inbound cross-realm RIK-signed grant
+verification was added by the follow-up branch `feat/rust-cross-realm-rik`
+(`docs/rust-cross-realm-rik-20261213.md`); this slice alone stayed fail-closed
+for that path.
 
 ## Enforce surface
 
@@ -52,10 +54,11 @@ builds the evaluator view from `registry::policy_view`:
   never authorize.
 
 Cross-realm: outbound grants are resolved from the local grant store through
-`registry::check_grant`; inbound cross-realm has no RIK verifier yet and every
-delivery is denied with `E_REALM_DENIED` /
-`grant_rik_verification_not_implemented`. That reason is explicit; it is not a
-fake grant check.
+`registry::check_grant`. Inbound grants are now resolved by the gate through the
+confirmed peer-grant store and verified against the sending realm's pinned RIK
+(`transport/peer_grants.rs`, follow-up `feat/rust-cross-realm-rik`); without a
+verifier or usable grant the delivery stays denied (`E_REALM_DENIED`) and never
+falls back to allow.
 
 Deny codes are the Node set: `E_UNSUPPORTED`, `E_POLICY`, `E_ROLE_FORBIDDEN`,
 `E_REALM_DENIED`, `E_FENCE_STALE`, `E_LEASE_EXPIRED`, `E_UNAVAILABLE` (plus
@@ -67,7 +70,8 @@ Deny codes are the Node set: `E_UNSUPPORTED`, `E_POLICY`, `E_ROLE_FORBIDDEN`,
 | --- | --- |
 | Evaluator off/observe/enforce | `policy::tests` (forged role, expired lease/revoked, topic enumeration, registry unavailable, R1-R4, 32 shared vectors) |
 | Mode state (O10) | `policy_state::tests` (authority refusal, preview/apply, revision, audit from/to, corrupt mode file, allow not logged) |
-| Gate seams | `transport::policy_gate::tests` (observe records/enforce blocks, off inert, missing+corrupt registry, lease/epoch/revoke, topic enumeration, R3, R4, inbound fail-closed, outbound local grant) |
+| Gate seams | `transport::policy_gate::tests` (observe records/enforce blocks, off inert, missing+corrupt registry, lease/epoch/revoke, topic enumeration, R3, R4, inbound verifier-missing fail-closed, outbound local grant) |
+| Cross-realm RIK | `tests/cross-realm-rik.rs` (shared 19-case Node/Go fixture parity, strict store, atomic write, confirm/revoke, gate wiring) |
 | Control edge | `tests/policy_control.rs` (info, enforce decision, forged role deny, malformed input) |
 | Real transport | `tests/policy-enforce.mjs` (10 cases: hello capability by mode, observe vs enforce accept + no journal, bound holder accepted, R2, registry required, send R4/allow, deliver rejected-before-wire, mode switch authority+audit, audited-mode precedence/conflict) |
 | Node parity | 32/32 shared vectors, `tests/policy-parity.mjs` |
@@ -99,8 +103,10 @@ state is modified. Do not push from this slice.
 
 ## Not done
 
-- Inbound cross-realm RIK-signed grant verification: explicitly deferred and
-  fail-closed; the Rust registry/grant/lease CLI still has no RIK verifier.
+- Inbound cross-realm RIK-signed grant verification is implemented on the
+  follow-up `feat/rust-cross-realm-rik` branch; this slice's `cargo test` count
+  (109 lib + 11 integration) predates that branch's 7 cross-realm tests. The
+  Rust registry/grant/lease CLI still has no RIK verifier.
 - Lease acquisition/TTL bookkeeping: the gate enforces the bindings the registry
   view exposes, it does not renew leases.
 - R3 pinned capabilities are available to `Gate` (unit tests) but no

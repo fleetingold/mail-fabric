@@ -78,9 +78,8 @@ struct PolicyObject {
     grant_id: Option<String>,
 }
 
-/// `l2.policy.info` result. Enforce and the registry/transport wiring are
-/// implemented; inbound cross-realm RIK verification is still deferred, so the
-/// grant status says so instead of claiming a signature check.
+/// `l2.policy.info` result. Enforce, the registry/transport wiring and inbound
+/// cross-realm RIK verification are implemented.
 pub fn info() -> Value {
     json!({
         "v": POLICY_VERSION,
@@ -88,12 +87,12 @@ pub fn info() -> Value {
         "modes": POLICY_MODES,
         "default_mode": DEFAULT_POLICY_MODE,
         "enforce": "IMPLEMENTED",
-        "grant": "LOCAL_OUTBOUND_ONLY",
-        "grant_rik_signature": "NOT_IMPLEMENTED",
+        "grant": "INBOUND_RIK_VERIFIED_LOCAL_OUTBOUND",
+        "grant_rik_signature": "IMPLEMENTED",
         "lease": "CALLER_PROVIDED_VIEW",
         "registry": "STORE_READ_BY_GATE",
         "transport": "WIRED",
-        "note": "Rust policy/1 off/observe/enforce: R1-R4 always reject; same-realm role/epoch/lease/topic enforced from the registry store; outbound cross-realm grants use the local store; inbound cross-realm stays fail-closed until RIK-signed grant verification exists",
+        "note": "Rust policy/1 off/observe/enforce: R1-R4 always reject; same-realm role/epoch/lease/topic enforced from the registry store; inbound cross-realm grants require a confirmed peer-RIK-signed record; outbound grants use the local store",
     })
 }
 
@@ -333,10 +332,10 @@ fn evaluate_values(envelope: &Value, context: &Value) -> Result<Value, PolicyErr
         return Ok(decide(&mode, None, None, checks, audit, false, false));
     };
 
-    // A role claim can only be proven against the realm that issued it. Grants
-    // are deferred in this slice: every cross-realm delivery is would-deny, and
-    // a caller-supplied `context.grant` is deliberately ignored (the evaluator
-    // never trusts `grant_id` on its own).
+    // A role claim can only be proven against the realm that issued it. Inbound
+    // cross-realm authorization is proven by a grant that the gate verified
+    // against the peer's pinned RIK; outbound grants are this realm's own
+    // records. The evaluator itself never trusts `grant_id` on its own.
     let Some(local_realm) = context.get("local_realm").and_then(Value::as_str) else {
         checks.insert("realm".to_string(), json!("local_realm_missing"));
         return Ok(decide(
@@ -376,9 +375,9 @@ fn evaluate_values(envelope: &Value, context: &Value) -> Result<Value, PolicyErr
                 ));
             }
             // Inbound cross-realm material can only be authorized by a grant
-            // verified against the sending realm's pinned RIK. The RIK verifier
-            // is a later slice, so a caller-supplied grant is the only trusted
-            // input here; without one the delivery stays denied (fail-closed).
+            // verified against the sending realm's pinned RIK. The gate resolves
+            // that decision through the confirmed peer-grant store; without one
+            // the delivery stays denied (fail-closed).
             let Some(grant) = context.get("grant").and_then(Value::as_object) else {
                 if policy.grant_id.is_none() {
                     checks.insert("realm".to_string(), json!("foreign_realm"));

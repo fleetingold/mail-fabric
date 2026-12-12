@@ -237,6 +237,9 @@ pub fn serve(options: &ServerOptions) -> Result<()> {
         state_dir: policy_state_dir,
         required_capabilities: options.required_capabilities.clone(),
         now_ms: None,
+        // The accept path needs the pinned peer RIKs to verify inbound
+        // cross-realm grants; the same trust store is held by `State`.
+        trust: Some(trust.clone()),
     })?;
     #[cfg(feature = "quic")]
     let quic_material = if endpoint.kind == "quic" {

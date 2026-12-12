@@ -442,6 +442,7 @@ fn gate_from(
         state_dir: state_dir.to_string(),
         required_capabilities,
         now_ms: None,
+        trust: None,
     })
     .map(Some)
 }

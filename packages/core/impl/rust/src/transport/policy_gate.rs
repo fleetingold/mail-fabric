@@ -8,9 +8,9 @@
 //
 // Fail-closed rules (docs/policy-design-20261213.md §2.4, O7):
 //   - a missing or unreadable registry view is `available: false`, never allow;
-//   - inbound cross-realm grants require RIK verification, which is a later
-//     slice: every inbound cross-realm delivery is denied with an explicit
-//     reason instead of pretending the grant was checked;
+//   - an inbound cross-realm grant is verified through the confirmed peer-grant
+//     store (peer_grants.rs) against the sending realm's pinned RIK; a missing
+//     verifier, store or usable grant keeps the envelope denied;
 //   - an outbound cross-realm grant is our own local record and is resolved
 //     from the registry store (we are the issuer).
 
@@ -22,10 +22,12 @@ use crate::registry;
 use crate::registry::Store;
 
 use super::json::{format_timestamp, is_realm, now_ms};
+use super::peer_grants;
+use super::trust::TrustStore;
 use super::Result;
 use super::Error;
 
-const GRANT_RIK_REASON: &str = "grant_rik_verification_not_implemented";
+const GRANT_RIK_VERIFIER_MISSING: &str = "grant_rik_verifier_missing";
 
 #[derive(Debug, Clone, Default)]
 pub struct GateOptions {
@@ -34,6 +36,9 @@ pub struct GateOptions {
     pub state_dir: String,
     pub required_capabilities: Vec<String>,
     pub now_ms: Option<i64>,
+    /// Pinned realm RIKs. Required for inbound cross-realm grant verification;
+    /// without it that path stays fail-closed.
+    pub trust: Option<TrustStore>,
 }
 
 #[derive(Debug, Clone)]
@@ -43,6 +48,7 @@ pub struct Gate {
     state_dir: String,
     pinned: Vec<String>,
     now_ms: Option<i64>,
+    trust: Option<TrustStore>,
 }
 
 impl Gate {
@@ -68,6 +74,7 @@ impl Gate {
             state_dir: options.state_dir,
             pinned: options.required_capabilities,
             now_ms: options.now_ms,
+            trust: options.trust,
         })
     }
 
@@ -153,14 +160,40 @@ impl Gate {
                 }
             }
         } else if cross_realm && direction == "receive" {
-            // No verifier yet: fail closed with a reason that says so. This is
-            // not a fake grant check, and a caller cannot inject trust through
-            // the envelope.
-            grant = Some(json!({
-                "allowed": false,
-                "code": "E_REALM_DENIED",
-                "reason": GRANT_RIK_REASON,
-            }));
+            // Inbound: the grant belongs to the sending realm and is verified
+            // against its pinned RIK through the confirmed store. A verifier
+            // result of `None` means "no grant reference"; the evaluator then
+            // keeps its historical default-deny reason.
+            match self.trust.as_ref() {
+                Some(trust) => {
+                    let (store, store_error) =
+                        peer_grants::load_peer_grant_store(&self.state_dir, &self.realm);
+                    grant = peer_grants::verify_inbound_grant(
+                        envelope,
+                        store.as_ref(),
+                        store_error,
+                        trust,
+                        &self.realm,
+                        &at,
+                    )
+                    .map(|decision| {
+                        json!({
+                            "allowed": decision.allowed,
+                            "code": decision.code,
+                            "reason": decision.reason,
+                        })
+                    });
+                }
+                None => {
+                    // No pinned trust means no verifier: never pretend a grant
+                    // was checked.
+                    grant = Some(json!({
+                        "allowed": false,
+                        "code": "E_REALM_DENIED",
+                        "reason": GRANT_RIK_VERIFIER_MISSING,
+                    }));
+                }
+            }
         }
 
         let context = json!({
@@ -305,6 +338,7 @@ mod tests {
             state_dir: dir.to_str().unwrap().to_string(),
             required_capabilities: Vec::new(),
             now_ms: Some(crate::transport::json::parse_timestamp(T0).unwrap()),
+            trust: None,
         })
         .expect("gate")
     }
@@ -402,6 +436,7 @@ mod tests {
             state_dir: dir.to_str().unwrap().to_string(),
             required_capabilities: Vec::new(),
             now_ms: Some(crate::transport::json::parse_timestamp(T1).unwrap()),
+            trust: None,
         })
         .unwrap();
         let expired = expired_gate
@@ -460,7 +495,7 @@ mod tests {
     }
 
     #[test]
-    fn inbound_cross_realm_is_fail_closed() {
+    fn inbound_cross_realm_without_a_verifier_is_fail_closed() {
         let dir = seeded("inbound");
         let mut cross = envelope(OTHER, "task");
         cross["from"]["realm"] = json!("win-b");
@@ -471,7 +506,7 @@ mod tests {
             .unwrap();
         assert_eq!(decision["allowed"], false);
         assert_eq!(decision["code"], "E_REALM_DENIED");
-        assert_eq!(decision["detail"]["reason"], GRANT_RIK_REASON);
+        assert_eq!(decision["detail"]["reason"], GRANT_RIK_VERIFIER_MISSING);
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -546,6 +581,7 @@ mod tests {
             state_dir: dir.to_str().unwrap().to_string(),
             required_capabilities: vec!["policy/1".to_string()],
             now_ms: Some(crate::transport::json::parse_timestamp(T0).unwrap()),
+            trust: None,
         })
         .unwrap();
         // R3 fires before the registry: a v0 envelope from a peer that does not
