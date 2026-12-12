@@ -17,6 +17,7 @@ pub mod journal;
 pub mod journal_policy;
 pub mod json;
 pub mod outbox;
+pub mod peer_grants;
 #[cfg(windows)]
 pub mod pipe;
 #[cfg(windows)]
