@@ -22,7 +22,7 @@
 # Exit codes: 0 all runnable checks passed; 1 a runnable check failed;
 #             2 not running on a POSIX host (nothing executed).
 
-set -u
+set -u -o pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUST_DIR="$ROOT/packages/core/impl/rust"
