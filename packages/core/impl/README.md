@@ -8,15 +8,17 @@
 |---|---|---|---|---|
 | Node | runnable skeleton + local transports (TCP/TLS/ws/wss/pipe/unix); policy/1 observe layer; registry/grant/lease CLI | `node src/main.mjs conformance` | none | Node 24.14.0 (available) |
 | Go | built skeleton + local transports (TCP/TLS/ws/wss/pipe/unix); policy/1 observe layer; registry/grant/lease CLI | `bin/mf-broker.exe conformance` | `go build -trimpath -o bin/mf-broker.exe ./cmd/mf-broker` and `go build -trimpath -o bin/mf-registry.exe ./cmd/mf-registry` | Go 1.27.5 (available) |
-| Rust | built skeleton + local transports (TCP/TLS/ws/wss); policy/1 and registry/grant/lease `NOT_IMPLEMENTED` | `target/release/mf-broker.exe conformance` | `cargo build --release` | Rust 1.99.1 + serde/rustls (available) |
+| Rust | built skeleton + local transports (TCP/TLS/ws/wss); policy/1 observe slice (strict v1 parse, R1-R4; `enforce`/transport NOT_IMPLEMENTED); registry/grant/lease `NOT_IMPLEMENTED` | `target/release/mf-broker.exe conformance` | `cargo build --release` | Rust 1.99.1 + serde/rustls (available) |
 
 All three implement the same test-only control channel (`spec/control-v0.md`), the pure
 boundary guard (`docs/realm-boundary-v0.md`), and the P2 L2 slice
 (`l2.envelope.verify`, `l2.dedup.check`, `l2.spool.append/list`, `l2.transport.info`);
-all three pass **33/33** L2 cases. Node and Go additionally implement the additive
+all three pass **33/33** L2 cases. All three implement the additive
 **policy/1 observe layer** (`l2.policy.info`, `l2.policy.evaluate`; see
-[`docs/policy-v1-observe-20261213.md`](../../../docs/policy-v1-observe-20261213.md)).
-Rust reports policy/1 `NOT_IMPLEMENTED` and does not answer those ops. Node and Go also
+[`docs/policy-v1-observe-20261213.md`](../../../docs/policy-v1-observe-20261213.md)):
+Rust (`impl/rust/src/policy.rs`) strictly parses `policy.v=1`, applies R1-R4 and answers
+off/observe; Node and Go additionally implement `enforce`. Rust rejects `enforce` with
+`E_UNSUPPORTED` and does not wire policy into the transport. Node and Go also
 implement the local **grant/lease/registry** store and management CLI
 (`registry.json`, leases/epochs/fence, grants, tombstones, `--dry-run`); it is not wired
 into the transport or the policy evaluator yet (no enforce, no wire grant authorization).

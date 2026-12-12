@@ -2,6 +2,7 @@ mod boundary;
 mod control;
 mod l2;
 mod manifest;
+mod policy;
 mod transport;
 
 use std::env;

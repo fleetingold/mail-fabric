@@ -2,7 +2,7 @@ use std::io::{self, BufRead, Write};
 
 use serde_json::{json, Value};
 
-use crate::{boundary, l2, manifest, transport};
+use crate::{boundary, l2, manifest, policy, transport};
 
 fn error_meta(code: &str) -> (u32, bool) {
     match code {
@@ -81,7 +81,7 @@ pub fn run() -> i32 {
                 json!({
                     "protocol": "mf/0",
                     "impl": "rust",
-                    "capabilities": [],
+                    "capabilities": [policy::POLICY_CAPABILITY],
                     "realm": Value::Null
                 }),
             ),
@@ -96,7 +96,8 @@ pub fn run() -> i32 {
                         "control.unknown-op",
                         "control.malformed-json",
                         "control.boundary.*",
-                        "control.shutdown"
+                        "control.shutdown",
+                        "l2.policy.*"
                     ],
                     "pending": ["L2-full", "L3-quic-wss", "L4-chaos"]
                 }),
@@ -141,6 +142,14 @@ pub fn run() -> i32 {
                 }
             }
             "l2.transport.info" => send_ok(&mut out, id, transport::l2_info()),
+            "l2.policy.info" => send_ok(&mut out, id, policy::info()),
+            "l2.policy.evaluate" => {
+                let payload = req.get("payload").cloned().unwrap_or(Value::Null);
+                match policy::evaluate(&payload) {
+                    Ok(result) => send_ok(&mut out, id, result),
+                    Err(err) => send_err(&mut out, id, err.code, &err.message),
+                }
+            }
             "l3.transport.status" => send_ok(&mut out, id, transport::status()),
             "shutdown" => {
                 send_ok(&mut out, id, json!({ "ok": true }));

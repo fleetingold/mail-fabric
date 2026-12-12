@@ -64,8 +64,9 @@ Append payload: `{ "item": <any JSON object> }`.
 ### `l2.policy.info` / `l2.policy.evaluate` (policy/1 observe slice)
 
 This is an additive, test-only probe; it does not change `mf/0` or the frozen L2 cases.
-Node and Go implement it, Rust reports `policy/1` `NOT_IMPLEMENTED` and does not answer
-these ops.
+Node, Go and Rust answer these ops: Node/Go implement off/observe/enforce, while Rust
+implements the strict-parse observe slice (off/observe) in `impl/rust/src/policy.rs` and
+rejects `enforce` with `E_UNSUPPORTED`.
 
 - `l2.policy.info` payload `{}` → `{ v: 1, capability: "policy/1", modes: ["off","observe"],
   default_mode: "observe", enforce: "NOT_IMPLEMENTED", grant: "NOT_IMPLEMENTED", ... }`.

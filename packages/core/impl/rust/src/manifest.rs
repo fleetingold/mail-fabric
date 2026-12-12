@@ -42,7 +42,7 @@ pub fn get() -> Manifest {
             status: "skeleton",
             build: "cargo build --release (Rust 1.75+); serde/serde_json",
         },
-        capabilities: vec!["boundary-guard"],
+        capabilities: vec!["boundary-guard", "policy-v1"],
         conformance: Conformance {
             control: 0,
             tiers: vec!["L0-static", "L1-control"],
