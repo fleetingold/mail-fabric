@@ -1,0 +1,71 @@
+# Docs index
+
+This is a navigation index only. Files are **not moved** here, because some
+frozen P0/P1 paths and scripts still reference their current locations.
+
+## Current architecture & strategy
+
+| Document | Purpose |
+|---|---|
+| [architecture-boundary-20261211.md](./architecture-boundary-20261211.md) | Core vs DSH adapter boundary and hard rules |
+| [repository-strategy-20261211.md](./repository-strategy-20261211.md) | Independent monorepo target and layout |
+| [open-source-plan-20261211.md](./open-source-plan-20261211.md) | M0–M5 open-source readiness plan |
+| [naming-decision-20261211.md](./naming-decision-20261211.md) | Naming policy and not-selected candidates |
+| [m4-name-availability-20261212.md](./m4-name-availability-20261212.md) | Report-only name availability checks |
+
+## Delivery status
+
+| Document | Purpose |
+|---|---|
+| [engineering-status-20261212.md](./engineering-status-20261212.md) | Consolidated engineering status |
+| [p1-status.md](./p1-status.md) | P1 status, verification and limits |
+| [m1-dogfood-boundary-20261211.md](./m1-dogfood-boundary-20261211.md) | Core dogfood + boundary guard |
+| [m2-adapter-boundary-20261211.md](./m2-adapter-boundary-20261211.md) | DSH v1 adapter boundary |
+| [m3-monorepo-layout-20261212.md](./m3-monorepo-layout-20261212.md) | Monorepo layout slice |
+| [m4-oss-hygiene-20261212.md](./m4-oss-hygiene-20261212.md) | Open-source hygiene slice |
+| [worktrees.md](./worktrees.md) | Worktree ownership and merge gates |
+
+## Protocol, transport and conformance
+
+| Document | Purpose |
+|---|---|
+| [freeze-mf-1.0.0.md](./freeze-mf-1.0.0.md) | Frozen protocol decisions |
+| [realm-boundary-v0.md](./realm-boundary-v0.md) | Realm boundary configuration guard |
+| [transport-v0.md](./transport-v0.md) | Transport binding profile |
+| [toolchain-conformance-20261211.md](./toolchain-conformance-20261211.md) | Post-freeze toolchain conformance |
+| [l2-conformance-20261211.md](./l2-conformance-20261211.md) | L2 behavior slice |
+| [l3-close-20261211.md](./l3-close-20261211.md) | L3 security/state-machine close-out |
+| [wss-tls-round3-20261211.md](./wss-tls-round3-20261211.md) | WSS/TLS slice |
+| [wsl-unix-interop-20261211.md](./wsl-unix-interop-20261211.md) | WSL unix interop |
+| [wsl-unix-bench-20261211.md](./wsl-unix-bench-20261211.md) | WSL unix bench |
+| [rust-transport-20261211.md](./rust-transport-20261211.md) | Rust transport slice |
+| [transport-l3-20261211.md](./transport-l3-20261211.md) | Transport L3 result |
+| [transport-l3-round2-20261211.md](./transport-l3-round2-20261211.md) | Transport L3 round 2 |
+
+## Migration and compatibility
+
+| Document | Purpose |
+|---|---|
+| [migration-import-20261211.md](./migration-import-20261211.md) | v1 importer design |
+| [dogfood-plan-20261211.md](./dogfood-plan-20261211.md) | Core-only dogfood plan |
+| [documentation-gap-audit-20261211.md](./documentation-gap-audit-20261211.md) | Documentation gap audit |
+
+## P0 design and ADRs
+
+The original P0 package is under [`v2-p0/`](./v2-p0/).
+
+Main entry:
+
+- [DSH-Mail-Fabric-v2-P0-设计-20261211.md](./v2-p0/DSH-Mail-Fabric-v2-P0-设计-20261211.md)
+- [Mail-Fabric-v2-P0-Protocol-v0-20261211.md](./v2-p0/Mail-Fabric-v2-P0-Protocol-v0-20261211.md)
+- [Mail-Fabric-v2-P1-输入冻结-20261211.md](./v2-p0/Mail-Fabric-v2-P1-输入冻结-20261211.md)
+
+ADRs:
+
+- [ADR-001 Realm与身份边界](./v2-p0/ADR/ADR-001-Realm与身份边界-20261211.md)
+- [ADR-002 Broker技术栈](./v2-p0/ADR/ADR-002-Broker技术栈-20261211.md)
+- [ADR-003 跨网络传输](./v2-p0/ADR/ADR-003-跨网络传输-20261211.md)
+- [ADR-004 身份与信封签名](./v2-p0/ADR/ADR-004-身份与信封签名-20261211.md)
+- [ADR-005 Role注册与租约](./v2-p0/ADR/ADR-005-Role注册与租约-20261211.md)
+- [ADR-006 投递语义与去重回执](./v2-p0/ADR/ADR-006-投递语义与去重回执-20261211.md)
+- [ADR-007 移动端范围](./v2-p0/ADR/ADR-007-移动端范围-20261211.md)
