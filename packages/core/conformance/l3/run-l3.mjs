@@ -1609,7 +1609,7 @@ async function main() {
       "Rust transport: loopback IPC/TLS/ws/wss plus the platform-local binding and sender outbox/receipts are implemented; its Node↔Rust and Go↔Rust interop is the separate packages/core/impl/rust/tests/interop.mjs slice, not these Node/Go L3 groups. Unix-socket runtime on this Windows host is NOT_RUN (WSL is unavailable to the SYSTEM process)",
       "TLS client-certificate/mTLS authentication: not implemented (server certificate only)",
       "peer/topic/principal/role policy: not in this slice",
-      "rotation/retention/compaction: not in this slice",
+      "journal rotation/retention/compaction: Node/Go implemented in their unit suites; Rust NOT_IMPLEMENTED; not exercised by this Node/Go L3 server group",
     ],
   };
   const json = `${JSON.stringify(report, null, 2)}\n`;

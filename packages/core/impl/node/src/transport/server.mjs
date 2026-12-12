@@ -27,6 +27,7 @@ import crypto from "node:crypto";
 import { FrameDecoder, encodeFrame } from "./frame.mjs";
 import { ackFrame, errorFrame, timestamp } from "./errors.mjs";
 import { Journal } from "./journal.mjs";
+import { journalPolicyHasRetention, loadJournalPolicy } from "./journal-policy.mjs";
 import { admitEnvelope, isRealm } from "./envelope.mjs";
 import { BROKER_ID } from "./status.mjs";
 import { parseEndpoint, canonicalEndpoint } from "./endpoints.mjs";
@@ -112,6 +113,8 @@ export async function startServer({
   tls: tlsFlag = false,
   tlsCert = null,
   tlsKey = null,
+  journalPolicy = null,
+  journalPolicyFile = null,
   now = () => new Date(),
 } = {}) {
   if (binding !== null) {
@@ -155,11 +158,27 @@ export async function startServer({
   const material = parsed.secure ? loadServerMaterial({ certFile: tlsCert, keyFile: tlsKey }) : null;
   if (parsed.kind === "unix") prepareUnixSocketPath(parsed.path);
 
+  const policy = journalPolicy ?? (journalPolicyFile ? loadJournalPolicy(journalPolicyFile) : null);
   const journal = Journal.open(stateDir, {
     replayTtlMs: trust.defaults.replay_ttl_seconds * 1000,
     replayCapacity: trust.defaults.replay_capacity,
     now: now(),
+    policy,
   });
+  if (journalPolicyHasRetention(journal.policy)) {
+    // Retention/compaction never runs silently: it is applied at open only when
+    // the policy explicitly sets retention.apply_on_open. Otherwise the ready
+    // line carries the dry-run plan and an operator must run
+    // `transport-journal-maintain --apply`.
+    const maintenance = journal.maintain({
+      apply: journal.policy.retention.apply_on_open,
+      now: now(),
+    });
+    if (journal.policy.retention.apply_on_open && !maintenance.ok) {
+      const details = maintenance.applied.errors.map((error) => `${error.operation}:${error.message}`).join("; ");
+      throw new Error(`journal maintenance failed: ${details || "unknown error"}`);
+    }
+  }
 
   const sockets = new Set();
 

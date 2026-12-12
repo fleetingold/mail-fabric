@@ -22,7 +22,7 @@ func usage() {
   manifest
   conformance
   boundary-check --config <file>
-  transport-serve --listen tcp://127.0.0.1:<port>|tls://127.0.0.1:<port>|ws://127.0.0.1:<port>/mf|wss://127.0.0.1:<port>/mf|pipe://<name>|unix://<path> --trust <file> --state-dir <dir> [--realm <realm>] [--tls --tls-cert <pem> --tls-key <pem>]
+  transport-serve --listen tcp://127.0.0.1:<port>|tls://127.0.0.1:<port>|ws://127.0.0.1:<port>/mf|wss://127.0.0.1:<port>/mf|pipe://<name>|unix://<path> --trust <file> --state-dir <dir> [--realm <realm>] [--tls --tls-cert <pem> --tls-key <pem>] [--journal-policy <file>]
   transport-send --endpoint <endpoint> --envelope-file <file> [--handshake-only] [--tls] [--tls-ca <pem>] [--tls-server-name <name>]
   transport-deliver --endpoint <endpoint> --envelope-file <file> --state-dir <dir> [--tls] [--tls-ca <pem>] [--tls-server-name <name>]
   transport-outbox --state-dir <dir> [--id <envelope-id>]
@@ -30,6 +30,7 @@ func usage() {
   transport-receipt-state --state-dir <dir> --msg-id <uuidv7>
   transport-status
   transport-spool --state-dir <dir>
+  transport-journal-maintain --state-dir <dir> [--journal-policy <file>] [--apply] [--now <RFC3339>]
   --version`)
 }
 
@@ -185,6 +186,8 @@ func main() {
 		printJSON(transport.Status())
 	case "transport-spool":
 		spool(args[1:])
+	case "transport-journal-maintain":
+		journalMaintain(args[1:])
 	case "--version", "version":
 		fmt.Println(manifest.Get().Impl.Version)
 	case "--help", "-h":
@@ -201,14 +204,20 @@ func serve(args []string) {
 		os.Exit(3)
 	}
 	server, endpoint, err := transport.StartServer(transport.ServerOptions{
-		Listen:      argValue(args, "--listen", "tcp://127.0.0.1:0"),
-		TrustFile:   argValue(args, "--trust", ""),
-		StateDir:    argValue(args, "--state-dir", ""),
-		Realm:       argValue(args, "--realm", "local"),
-		TLS:         hasFlag(args, "--tls"),
-		TLSCertFile: argValue(args, "--tls-cert", ""),
-		TLSKeyFile:  argValue(args, "--tls-key", ""),
+		Listen:            argValue(args, "--listen", "tcp://127.0.0.1:0"),
+		TrustFile:         argValue(args, "--trust", ""),
+		StateDir:          argValue(args, "--state-dir", ""),
+		Realm:             argValue(args, "--realm", "local"),
+		TLS:               hasFlag(args, "--tls"),
+		TLSCertFile:       argValue(args, "--tls-cert", ""),
+		TLSKeyFile:        argValue(args, "--tls-key", ""),
+		JournalPolicyFile: argValue(args, "--journal-policy", ""),
 	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "transport-serve: %v\n", err)
+		os.Exit(3)
+	}
+	journalSummary, err := server.JournalSummary()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "transport-serve: %v\n", err)
 		os.Exit(3)
@@ -220,7 +229,7 @@ func serve(args []string) {
 		"pid":      os.Getpid(),
 		"tls":      server.TLSInfo(),
 		"trust":    map[string]any{"realms": server.TrustRealms()},
-		"journal":  server.Recovery(),
+		"journal":  journalSummary,
 	})
 	fmt.Printf("MF_TRANSPORT_READY %s\n", ready)
 	signals := make(chan os.Signal, 1)
@@ -460,7 +469,49 @@ func spool(args []string) {
 		fmt.Fprintf(os.Stderr, "transport-spool: %v\n", err)
 		os.Exit(3)
 	}
-	printJSON(map[string]any{"items": journal.List(), "journal": journal.Recovery()})
+	summary, err := journal.Summary()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "transport-spool: %v\n", err)
+		os.Exit(3)
+	}
+	printJSON(map[string]any{"items": journal.List(), "journal": summary})
+}
+
+func journalMaintain(args []string) {
+	stateDir := argValue(args, "--state-dir", "")
+	if stateDir == "" {
+		fmt.Fprintln(os.Stderr, "transport-journal-maintain requires --state-dir")
+		os.Exit(3)
+	}
+	var policy *transport.JournalPolicy
+	if policyFile := argValue(args, "--journal-policy", ""); policyFile != "" {
+		loaded, err := transport.LoadJournalPolicyFile(policyFile)
+		if err != nil {
+			fail(err)
+		}
+		policy = &loaded
+	}
+	now := time.Now().UTC()
+	if raw := argValue(args, "--now", ""); raw != "" {
+		parsed, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "transport-journal-maintain: --now must be RFC3339: %v\n", err)
+			os.Exit(3)
+		}
+		now = parsed.UTC()
+	}
+	journal, err := transport.OpenJournal(stateDir, transport.JournalOptions{Policy: policy, Now: now})
+	if err != nil {
+		fail(err)
+	}
+	report, err := journal.Maintain(transport.MaintainOptions{Apply: hasFlag(args, "--apply"), Now: now})
+	if err != nil {
+		fail(err)
+	}
+	printJSON(report)
+	if !report.OK {
+		os.Exit(2)
+	}
 }
 
 func errorCode(err error) string {

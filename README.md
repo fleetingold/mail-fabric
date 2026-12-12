@@ -128,6 +128,10 @@ Current guarantees and limits:
   protocol may change before 1.0.
 - Named pipe and Unix socket coverage is per implementation and platform: Rust named
   pipe/Unix socket are not implemented; Windows named pipe ACL hardening is future work.
+- Journal rotation/retention/compaction is Node/Go only and disabled by default; Rust keeps
+  the single-file journal with startup recovery. Enabling retention bounds the dedup/replay
+  window to the retained segments. See
+  [`docs/journal-retention-20261213.md`](docs/journal-retention-20261213.md).
 - Peer/topic/role policy, online revocation distribution, a production local API binding
   and the local realm/Windows client are later slices.
 - The boundary guard is a read-only static source/metadata scan. It does not prove runtime

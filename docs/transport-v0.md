@@ -212,7 +212,8 @@ code/num/retryable triple from `spec/errors.v0.json`. This slice can emit `E_PRO
 ## 8. Dedup, spool, replay and crash recovery: one journal record
 
 The frozen §8.1.2 rule requires dedup and inbox/accepted state to be written in the same
-transaction before delivery. This slice uses one append-only file per state directory:
+transaction before delivery. This slice uses one append-only journal per state directory,
+split into bounded segments:
 
 `<state-dir>/transport-journal.jsonl`
 
@@ -241,8 +242,67 @@ Each line is one accepted envelope:
   The L3 harness proves that a retry after either crash loses nothing and duplicates nothing.
 - `transport-spool --state-dir <dir>` returns the records in append order plus the recovery
   summary.
-- Retention, rotation and cleanup are not implemented; this is test/P2 state under a
-  caller-provided directory, never the real mailbox.
+- This is test/P2 state under a caller-provided directory, never the real mailbox.
+
+### 8.1 Rotation, retention and compaction (Node/Go; Rust `NOT_IMPLEMENTED`)
+
+The active file is `transport-journal.jsonl`; sealed files are
+`transport-journal.<seq>.jsonl`. Before an append that would exceed
+`segment_max_bytes`, the active file is fsynced, renamed to the next sequence and a new
+active file starts. Startup reads sealed segments in sequence order and then the active
+file, so dedup keys, spool order and the replay cache survive rotation and restart. A
+rotation failure is reported in `journal.rotation_error`; the append still goes to the
+active file and remains durable, so rotation is never a correctness dependency.
+
+Storage policy is a separate strict JSON file (`--journal-policy <path>`), not part of the
+trust document or the frozen protocol:
+
+```json
+{
+  "v": 0,
+  "segment_max_bytes": 67108864,
+  "retention": {
+    "max_age_days": 0,
+    "max_total_bytes": 0,
+    "apply_on_open": false
+  }
+}
+```
+
+| Key | Accepted range | Default | Meaning |
+|---|---|---|---|
+| `segment_max_bytes` | 1 KiB..1 GiB | 64 MiB | rotate before an append that would exceed this bound |
+| `retention.max_age_days` | `0` or 1..3650 | `0` (disabled) | records older than the cutoff are eligible for deletion/compaction |
+| `retention.max_total_bytes` | `0` or 1 KiB..1 TiB, and `>= segment_max_bytes` | `0` (disabled) | hard sealed-segment byte cap |
+| `retention.apply_on_open` | boolean | `false` | apply (not just report) the policy during server open |
+
+Unknown keys, out-of-range values and a `max_total_bytes` below `segment_max_bytes` are
+configuration errors. The conservative default deletes nothing and only bounds the active
+file by rotation.
+
+Maintenance (`transport-journal-maintain`) is a dry-run report unless `--apply` is given;
+the server applies it at open only when `apply_on_open` is true. A plan lists whole sealed
+segments to delete and per-segment compaction rewrites, with byte/record before/after
+counts. Safety rules:
+
+- The active file is never deleted. Age retention may rewrite it in place to drop expired
+  records; size retention reports `over_cap` instead of deleting it.
+- Whole-segment deletion and rewrite apply only to **committed, fsynced** records. An
+  incomplete or malformed sealed segment is fail-closed and is never cleanup input.
+- A partially expired sealed (or active) segment is rewritten atomically with
+  tmp-file + fsync + rename; a crash leaves either the old or the new complete file.
+- Retention bounds the dedup/replay window: a record removed with its segment is no longer
+  a dedup key and can be accepted again. The plan/report states this by listing the exact
+  removed segments; it is never silent. The replay cache is rebuilt from the retained
+  records after every apply.
+- The report is emitted by `transport-journal-maintain` and included as
+  `journal.retention` in the `MF_TRANSPORT_READY` line when a limit is configured. When the
+  server applied maintenance at open, `journal.last_maintenance` carries the applied
+  delete/compact list (so automatic `apply_on_open` is still visible, not silent).
+
+Rust still reports retention/rotation/compaction as `NOT_IMPLEMENTED`; see
+[`docs/journal-retention-20261213.md`](./journal-retention-20261213.md) for the slice
+record, tests and evidence.
 
 ## 9. Sender ack state machine (outbox)
 
@@ -300,7 +360,7 @@ transport-serve --listen tcp://127.0.0.1:<port>|tls://127.0.0.1:<port>|
                         ws://127.0.0.1:<port>/mf|wss://127.0.0.1:<port>/mf|
                         pipe://<name>|unix://<path>
                 --trust <file> --state-dir <dir> [--realm <realm>] [--tls]
-                [--tls-cert <pem> --tls-key <pem>]
+                [--tls-cert <pem> --tls-key <pem>] [--journal-policy <file>]
 transport-send  --endpoint <endpoint> --envelope-file <file> [--handshake-only]
                 [--tls] [--tls-ca <pem>] [--tls-server-name <name>]
 transport-deliver --endpoint <endpoint> --envelope-file <file> --state-dir <dir>
@@ -311,6 +371,8 @@ transport-receipt-apply --state-dir <dir> --trust <file> --receipt-file <file>
 transport-receipt-state --state-dir <dir> --msg-id <uuidv7>
 transport-status
 transport-spool --state-dir <dir>
+transport-journal-maintain --state-dir <dir> [--journal-policy <file>]
+                           [--apply] [--now <RFC3339 UTC>]
 ```
 
 `--public-key` is intentionally removed: a raw pinned SAK without a chain would defeat the
@@ -327,7 +389,14 @@ Control-channel additions (test-only, `spec/control-v0.md` channel):
 
 All three implementations expose `transport-serve`, `transport-send`, `transport-deliver`,
 `transport-outbox`, `transport-receipt-apply`, `transport-receipt-state`, `transport-spool`
-and `transport-status`.
+and `transport-status`. `transport-journal-maintain` is implemented in Node and Go; Rust
+reports the feature as `NOT_IMPLEMENTED` until a later slice. `--now` is a test/evidence
+clock for the maintenance command, not a server clock override.
+
+Apply is explicit: `transport-journal-maintain` without `--apply` emits the same plan the
+server would report and changes no file. With `--apply` it deletes only whole eligible
+sealed segments and rewrites partially expired segments atomically. The command assumes it
+is the only writer; stop the server before applying maintenance against a live directory.
 
 ## 12. Known limits and security boundaries
 
@@ -338,6 +407,14 @@ and `transport-status`.
   cancelled by a deadline); the bench and L3 cases do not depend on them.
 - Unix-socket file cleanup is best-effort; a stale socket is removed only when it is a
   socket, a non-socket path is refused.
+- Journal rotation/retention/compaction is implemented in Node and Go only. Rust has the
+  single-file journal and recovery path but no rotation/retention/compaction
+  (`NOT_IMPLEMENTED` in this slice). There is no background scheduler or daemon: retention is
+  applied at open only with `retention.apply_on_open`, or by an explicit
+  `transport-journal-maintain --apply`; the maintenance command assumes an exclusive writer.
+- Retention defaults to disabled. Enabling it bounds the dedup/replay window to the retained
+  segments; the maintenance report lists every removed segment, and a record removed with its
+  segment can be accepted again.
 - The Unix-socket bench is measured on WSL/Linux at 1/100 connections (1 KB/64 KB; Node
   client constant; 2 samples). 1000 is **NOT_RUN** and Windows AF_UNIX is Go↔Go only, so
   the Windows rows are not bench-comparable; see

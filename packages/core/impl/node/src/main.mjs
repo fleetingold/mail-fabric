@@ -13,7 +13,7 @@ function usage() {
   manifest
   conformance                 test-only JSON-lines control channel
   boundary-check --config <file>
-  transport-serve --listen tcp://127.0.0.1:<port>|tls://127.0.0.1:<port>|ws://127.0.0.1:<port>/mf|wss://127.0.0.1:<port>/mf|pipe://<name>|unix://<path> --trust <file> --state-dir <dir> [--realm <realm>] [--tls --tls-cert <pem> --tls-key <pem>]
+  transport-serve --listen tcp://127.0.0.1:<port>|tls://127.0.0.1:<port>|ws://127.0.0.1:<port>/mf|wss://127.0.0.1:<port>/mf|pipe://<name>|unix://<path> --trust <file> --state-dir <dir> [--realm <realm>] [--tls --tls-cert <pem> --tls-key <pem>] [--journal-policy <file>]
   transport-send --endpoint <endpoint> --envelope-file <file> [--handshake-only] [--tls] [--tls-ca <pem>] [--tls-server-name <name>]
   transport-deliver --endpoint <endpoint> --envelope-file <file> --state-dir <dir> [--tls] [--tls-ca <pem>] [--tls-server-name <name>]
   transport-outbox --state-dir <dir> [--id <envelope-id>]
@@ -21,6 +21,7 @@ function usage() {
   transport-receipt-state --state-dir <dir> --msg-id <uuidv7>
   transport-status
   transport-spool --state-dir <dir>
+  transport-journal-maintain --state-dir <dir> [--journal-policy <file>] [--apply] [--now <UTC timestamp>]
   --version`);
 }
 

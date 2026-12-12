@@ -8,6 +8,7 @@ import { startServer } from "./server.mjs";
 import { TransportClient, TransportError } from "./client.mjs";
 import { transportStatus } from "./status.mjs";
 import { Journal } from "./journal.mjs";
+import { JournalPolicyError, loadJournalPolicy } from "./journal-policy.mjs";
 import { TransportNotImplementedError, TransportConfigError } from "./bindings.mjs";
 import { TlsMaterialError } from "./tls.mjs";
 import { loadTrustFile, TrustError } from "./trust.mjs";
@@ -73,13 +74,23 @@ async function serve(args) {
   const tls = hasFlag(args, "--tls");
   const tlsCert = option(args, "--tls-cert");
   const tlsKey = option(args, "--tls-key");
+  const journalPolicyFile = option(args, "--journal-policy");
   if (publicKey) {
     throw new Error("--public-key is no longer accepted; supply --trust <file> for certificate/SAK chain mode");
   }
   if (!trustFile) throw new Error("transport-serve requires --trust <file>");
   if (!stateDir) throw new Error("transport-serve requires --state-dir <dir>");
   const trust = loadTrustFile(trustFile);
-  const instance = await startServer({ listen, trust, stateDir, realm, tls, tlsCert, tlsKey });
+  const instance = await startServer({
+    listen,
+    trust,
+    stateDir,
+    realm,
+    tls,
+    tlsCert,
+    tlsKey,
+    journalPolicyFile,
+  });
   process.stdout.write(
     `MF_TRANSPORT_READY ${JSON.stringify({
       impl: "node",
@@ -88,7 +99,7 @@ async function serve(args) {
       pid: process.pid,
       tls: instance.tls,
       trust: trust.status(),
-      journal: instance.journal.recovery,
+      journal: instance.journal.summary(),
     })}\n`
   );
   await new Promise((resolve) => {
@@ -213,8 +224,31 @@ function spool(args) {
   const stateDir = option(args, "--state-dir");
   if (!stateDir) throw new Error("transport-spool requires --state-dir");
   const journal = Journal.open(stateDir);
-  writeJson({ items: journal.list(), journal: journal.recovery });
+  writeJson({ items: journal.list(), journal: journal.summary() });
   return 0;
+}
+
+function nowOption(args) {
+  const raw = option(args, "--now");
+  if (raw === null) return new Date();
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(raw)) {
+    throw new Error("--now must be a UTC RFC3339 timestamp, e.g. 2026-12-13T00:00:00.000Z");
+  }
+  const value = new Date(raw);
+  if (Number.isNaN(value.getTime())) throw new Error("--now is not a valid timestamp");
+  return value;
+}
+
+function journalMaintain(args) {
+  const stateDir = option(args, "--state-dir");
+  if (!stateDir) throw new Error("transport-journal-maintain requires --state-dir");
+  const policyFile = option(args, "--journal-policy");
+  const policy = policyFile === null ? null : loadJournalPolicy(policyFile);
+  const now = nowOption(args);
+  const journal = Journal.open(stateDir, { policy, now });
+  const report = journal.maintain({ apply: hasFlag(args, "--apply"), now });
+  writeJson(report);
+  return report.ok ? 0 : 2;
 }
 
 export async function runTransportCli(args) {
@@ -237,6 +271,8 @@ export async function runTransportCli(args) {
         return status();
       case "transport-spool":
         return spool(args.slice(1));
+      case "transport-journal-maintain":
+        return journalMaintain(args.slice(1));
       default:
         throw new Error(`unknown transport command: ${command}`);
     }
@@ -247,7 +283,8 @@ export async function runTransportCli(args) {
       err instanceof OutboxError ||
       err instanceof ReceiptError ||
       err instanceof TlsMaterialError ||
-      err instanceof TransportConfigError
+      err instanceof TransportConfigError ||
+      err instanceof JournalPolicyError
     ) {
       writeJson({ ok: false, error: { code: err.code, message: err.message } });
       return 2;

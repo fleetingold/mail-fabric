@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -14,16 +15,18 @@ import (
 // tls://, ws://, wss://, pipe:// (Windows) and unix:// endpoints; QUIC is a
 // fail-closed skeleton. TLS material is required only for tls:// and wss://.
 type ServerOptions struct {
-	Listen      string
-	TrustFile   string
-	Trust       *TrustStore
-	StateDir    string
-	Realm       string
-	Broker      string
-	TLS         bool
-	TLSCertFile string
-	TLSKeyFile  string
-	Now         func() time.Time
+	Listen            string
+	TrustFile         string
+	Trust             *TrustStore
+	StateDir          string
+	Realm             string
+	Broker            string
+	TLS               bool
+	TLSCertFile       string
+	TLSKeyFile        string
+	JournalPolicy     *JournalPolicy
+	JournalPolicyFile string
+	Now               func() time.Time
 }
 
 // Server is a running local transport listener.
@@ -95,13 +98,45 @@ func StartServer(opts ServerOptions) (*Server, string, error) {
 	if opts.Now != nil {
 		now = opts.Now().UTC()
 	}
+	policy := DefaultJournalPolicy()
+	switch {
+	case opts.JournalPolicy != nil:
+		policy = *opts.JournalPolicy
+	case opts.JournalPolicyFile != "":
+		loaded, err := LoadJournalPolicyFile(opts.JournalPolicyFile)
+		if err != nil {
+			return nil, "", err
+		}
+		policy = loaded
+	}
+	if err := policy.Validate(); err != nil {
+		return nil, "", err
+	}
 	journal, err := OpenJournal(opts.StateDir, JournalOptions{
 		ReplayTTL:      time.Duration(opts.Trust.Defaults.ReplayTTLSeconds) * time.Second,
 		ReplayCapacity: opts.Trust.Defaults.ReplayCapacity,
 		Now:            now,
+		Policy:         &policy,
 	})
 	if err != nil {
 		return nil, "", err
+	}
+	if policy.HasRetention() {
+		// Retention/compaction never runs silently: it is applied at open only
+		// when the policy explicitly sets retention.apply_on_open. Otherwise the
+		// ready line carries the dry-run plan and an operator must run
+		// `transport-journal-maintain --apply`.
+		report, err := journal.Maintain(MaintainOptions{Apply: policy.Retention.ApplyOnOpen, Now: now})
+		if err != nil {
+			return nil, "", err
+		}
+		if policy.Retention.ApplyOnOpen && !report.OK {
+			details := make([]string, 0, len(report.Applied.Errors))
+			for _, item := range report.Applied.Errors {
+				details = append(details, item.Operation+":"+item.Message)
+			}
+			return nil, "", journalError("journal maintenance failed: %s", strings.Join(details, "; "))
+		}
 	}
 	listener, actualEndpoint, info, err := openListener(endpoint)
 	if err != nil {
@@ -348,6 +383,11 @@ func (s *Server) Close() error {
 // Recovery exposes the journal startup repair summary.
 func (s *Server) Recovery() Recovery {
 	return s.journal.Recovery()
+}
+
+// JournalSummary exposes rotation/retention/recovery facts for the ready line.
+func (s *Server) JournalSummary() (JournalSummary, error) {
+	return s.journal.Summary()
 }
 
 // TrustRealms exposes the configured peer realm names for the ready line.
