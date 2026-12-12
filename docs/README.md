@@ -43,6 +43,7 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [journal-retention-20261213.md](./journal-retention-20261213.md) | Journal rotation/retention/compaction slice (Node/Go/Rust) |
 | [policy-v1-observe-20261213.md](./policy-v1-observe-20261213.md) | policy/1 observe layer (Node/Go enforce; Rust observe; R1-R4, no grant/lease/transport) |
 | [rust-policy-v1-observe-20261213.md](./rust-policy-v1-observe-20261213.md) | Rust policy/1 observe slice (strict v1 parse, R1-R4, Node↔Rust vectors; no enforce/transport) |
+| [rust-policy-enforce-20261213.md](./rust-policy-enforce-20261213.md) | Rust policy/1 enforce wiring (off/observe/enforce, realm-authority mode file + audit, serve/send/outbox gates, registry fail-closed, R1-R4; inbound RIK deferred) |
 | [registry-grant-lease-20261213.md](./registry-grant-lease-20261213.md) | Local grant/lease/registry store + CLI (Node/Go; Rust parity) |
 | [rust-registry-grant-lease-20261213.md](./rust-registry-grant-lease-20261213.md) | Rust registry/grant/lease slice (store, CLI, Node↔Rust fixture parity; no transport enforce/RIK) |
 | [toolchain-conformance-20261211.md](./toolchain-conformance-20261211.md) | Post-freeze toolchain conformance |
