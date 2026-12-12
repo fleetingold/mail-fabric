@@ -65,13 +65,13 @@ Payload `{}`; result after the P2 transport slice:
 ```json
 {
   "local_ipc": "IMPLEMENTED",
-  "quic": "NOT_IMPLEMENTED",
+  "quic": "NOT_IMPLEMENTED (Node/Go) | IMPLEMENTED (Rust spike)",
   "wss": "NOT_IMPLEMENTED",
   "binding": "loopback-ipc",
   "unix_socket": "NOT_IMPLEMENTED | IMPLEMENTED (platform/impl)",
   "named_pipe": "NOT_IMPLEMENTED | IMPLEMENTED (platform/impl)",
   "tls": "NOT_IMPLEMENTED",
-  "note": "P2 transport slice: loopback IPC plus platform-local socket/named pipe; QUIC/WSS/TLS NOT_IMPLEMENTED"
+  "note": "P2 transport slice: loopback IPC plus platform-local socket/named pipe; Rust-only QUIC spike; Node/Go QUIC NOT_IMPLEMENTED"
 }
 ```
 

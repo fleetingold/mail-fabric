@@ -119,7 +119,9 @@ Current guarantees and limits:
   client certificate chained to that CA mandatory; clients present
   `--tls-client-cert`/`--tls-client-key`. Without mTLS, envelope signatures remain the
   client identity proof.
-- QUIC is `NOT_IMPLEMENTED` and `quic://` fails closed.
+- QUIC has a Rust-only `quic://` spike over quinn/rustls TLS 1.3 (pinned CA, ALPN
+  `mf/0`); Node and Go QUIC remain `NOT_IMPLEMENTED` and fail closed. See
+  [`docs/quic-spike-20261213.md`](docs/quic-spike-20261213.md).
 - Test certificates and keys are generated in temporary directories; no production key
   store, DPAPI or `.credentials.yaml` is read, and no private key is committed.
 - No production deployment, Windows service or systemd unit is provided.

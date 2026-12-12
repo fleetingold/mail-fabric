@@ -11,7 +11,9 @@ This slice closes the three Rust gaps recorded in §14 of `docs/transport-v0.md`
 2. POSIX Unix-socket binding (`unix://<absolute-path>`);
 3. sender outbox and receipt state machine, including the Node/Go CLI surface.
 
-QUIC and mTLS are deliberately out of this slice.
+QUIC and mTLS are deliberately out of this slice. A separate Rust-only QUIC spike landed
+later on `feat/quic-spike-20261213` (`docs/quic-spike-20261213.md`); it does not change any
+result in this round-5 record.
 
 ## 1. Binding implementation
 
@@ -157,7 +159,8 @@ Raw logs and JSON live outside the repo under
 
 ## 7. Not done / limits
 
-- QUIC: `NOT_IMPLEMENTED` everywhere; no stack wired.
+- QUIC: was `NOT_IMPLEMENTED` in this round-5 slice; a later Rust-only spike is recorded in
+  `docs/quic-spike-20261213.md` (Node/Go still `NOT_IMPLEMENTED`).
 - mTLS/client certificates: not implemented; TLS is server-authenticated only.
 - Rust Unix-socket runtime interop and bench: `NOT_RUN` (SYSTEM/WSL); Linux-target
   type-check only.

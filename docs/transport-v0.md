@@ -3,11 +3,13 @@
 **Status**: P2 implementation profile. The frozen release `mf/1.0.0` (wire `mf/0`) does
 not define transport bindings; this document records the bindings and the P2 hardening
 slice used by the transport/L3 code so the two agree. It is **not** a new protocol version
-and it does not change `spec/`. Peer/topic/principal policy and QUIC remain later slices;
-TLS and WebSocket are implemented for Node/Go in the round 3 slice described in §13 and
-for Rust in the round 4 slice described in §14. Round 5 (§15) adds the Rust named pipe,
-Unix socket (POSIX), sender outbox and receipt state machine. A later Node/Go mTLS first
-slice adds opt-in client-certificate verification in §13; QUIC and Rust mTLS remain out.
+and it does not change `spec/`. Peer/topic/principal policy remains a later slice; a
+Rust-only QUIC spike is recorded in §16 and in `docs/quic-spike-20261213.md`, while Node/Go
+QUIC remains `NOT_IMPLEMENTED`. TLS and WebSocket are implemented for Node/Go in the round 3
+slice described in §13 and for Rust in the round 4 slice described in §14. Round 5 (§15) adds
+the Rust named pipe, Unix socket (POSIX), sender outbox and receipt state machine. A later
+Node/Go mTLS first slice adds opt-in client-certificate verification in §13; Rust mTLS
+remains out.
 
 ## 1. Binding matrix
 
@@ -22,13 +24,13 @@ reported `NOT_IMPLEMENTED`, never as zero and never as a measured result.
 | Unix socket (`unix-socket`) | IMPLEMENTED on POSIX (Node↔Go PASS in WSL, 2026-12-11); NOT_IMPLEMENTED on Windows | IMPLEMENTED (AF_UNIX; Windows 10 + WSL Linux) | IMPLEMENTED on POSIX (Linux-target type-checked; runtime NOT_RUN on this Windows host because WSL is unavailable to SYSTEM); NOT_IMPLEMENTED on Windows | `unix://<path>` |
 | WebSocket (`ws`) | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | `ws://127.0.0.1:<port>/mf` |
 | WebSocket over TLS (`wss`) | IMPLEMENTED | IMPLEMENTED | IMPLEMENTED | `wss://127.0.0.1:<port>/mf` |
-| QUIC (`quic`) | skeleton / NOT_IMPLEMENTED | skeleton / NOT_IMPLEMENTED | NOT_IMPLEMENTED | `quic://…` fails closed |
+| QUIC (`quic`) | skeleton / NOT_IMPLEMENTED | skeleton / NOT_IMPLEMENTED | IMPLEMENTED (Rust-only spike; Windows runtime verified) | `quic://127.0.0.1:<port>` |
 
 `transport-status` and `l3.transport.status` return this matrix per implementation and a
 top-level `tls` block. The transport factory (`createServer` in Node, `NewServer` in Go)
 resolves only `IMPLEMENTED` bindings; every other binding fails closed with a
-`NOT_IMPLEMENTED` error. QUIC is parsed only to fail closed, so a caller cannot silently
-believe it ran.
+`NOT_IMPLEMENTED` error. Node/Go parse QUIC only to fail closed; Rust resolves `quic://` to
+the spike in §16. No implementation silently pretends a different implementation's QUIC ran.
 
 **Why the loopback binding stays first:** it is the only same-host binding Node, Go and Rust
 can all implement on this Windows host without new system services, and it satisfies the
@@ -438,18 +440,21 @@ is the only writer; stop the server before applying maintenance against a live d
   chained to the pinned client CA and currently valid is mandatory. Without mTLS the
   envelope Ed25519 certificate/SAK chain remains the client identity proof; TLS is channel
   protection, not authorization. Rust TLS remains server-authenticated only.
-- QUIC is **NOT_IMPLEMENTED**; `quic://` fails closed.
+- QUIC is a Rust-only spike (§16); Node/Go `quic://` remain `NOT_IMPLEMENTED` and fail
+  closed. There is no cross-implementation QUIC interop, 0-RTT, migration, datagram or
+  multi-stream claim.
 - The Rust slice implements loopback IPC/TLS/ws/wss, the Windows named pipe, the POSIX Unix
-  socket and the sender outbox/receipt state machine (round 5). QUIC remains
-  `NOT_IMPLEMENTED`. The Rust Unix socket is Linux-target type-checked but its runtime was
+  socket, the sender outbox/receipt state machine (round 5) and the QUIC spike (Windows
+  runtime verified). The Rust Unix socket is Linux-target type-checked but its runtime was
   **NOT_RUN** on this Windows host because WSL is unavailable to the SYSTEM process; it is
   not claimed as measured.
-- Rust TLS uses rustls 0.23 with the pure-Rust RustCrypto provider because the frozen GNU
-  Rust host has no C compiler for `ring`/`aws-lc-rs`. That provider is explicitly
-  test/P2-grade, not FIPS-validated and not a production crypto claim; TLS is
-  server-authenticated only. `impl/rust/.cargo/config.toml` selects getrandom's
-  `windows_legacy` backend through the bundled `advapi32` import library so the crate builds
-  without a C toolchain.
+- Rust TCP TLS uses rustls 0.23 with the pure-Rust RustCrypto provider; the QUIC binding uses
+  rustls' TLS 1.3 QUIC cipher-suite wiring from the `ring` provider. Both are test/P2-grade,
+  not FIPS-validated and not production crypto claims; TLS is server-authenticated only.
+  `impl/rust/.cargo/config.toml` selects getrandom's `windows_legacy` backend through the
+  bundled `advapi32` import library. Because `ring` is now linked, a Windows GNU build needs
+  MinGW `gcc`/`dlltool` on `PATH`; this is a build-environment requirement, not a protocol
+  change.
 - The Rust server uses one thread per connection (256 KiB stack); the 1 MB-lab row at 1000
   connections reached about 1.0 GiB peak working set. The 1 KB/64 KB rows stayed at or below
   213 MiB peak across the four bindings.
@@ -592,12 +597,31 @@ it does not prove runtime behavior, and no Unix throughput or interop number is 
 | loopback-ipc, loopback-tls, ws, wss | MEASURED (round 4) | MEASURED (round 4) |
 | named-pipe | MEASURED (round 5 focused run, 1 KB/64 KB) | NOT_IMPLEMENTED (255-instance Windows cap) |
 | unix-socket | NOT_RUN (SYSTEM/WSL) | NOT_RUN |
-| QUIC | NOT_IMPLEMENTED | NOT_IMPLEMENTED |
+| QUIC | NOT_MEASURED (spike covers one envelope, no bench) | NOT_RUN |
 
 The focused round-5 report is `bench/reports/20261213-rust-parity.md`. The transport matrix
 profile and harness now include Rust named-pipe rows; the Rust Unix row is explicitly
 `NOT_RUN` on Windows instead of being assigned invented numbers.
 
-**Still out of scope**: QUIC, Rust mTLS/client certificates, peer/topic/principal
+**Still out of scope**: Node/Go QUIC and cross-implementation QUIC, QUIC benchmarking,
+0-RTT/migration/multi-stream/datagrams, Rust mTLS/client certificates, peer/topic/principal
 authorization, journal retention/rotation for Rust, Rust named-pipe ACL hardening, client
 impersonation on the named pipe, Unix runtime interop, and any production deployment or push.
+
+## 16. Rust QUIC spike (2026-12-13)
+
+A Rust-only `quic://` binding is implemented on branch `feat/quic-spike-20261213` (base
+`37ad3d8`, implementation commit `f266714`, not pushed). It uses quinn 0.11.12 and rustls
+0.23.48 TLS 1.3 with ALPN `mf/0`; one client-opened bidirectional stream carries the unchanged
+`mf/0` frame stream, so the frame/hello/trust/journal layers are shared with the other
+bindings. The client pins the server CA (`--tls-ca`) and the connection facts record the peer
+leaf fingerprint. The spike has no plaintext mode, no 0-RTT, no migration, no datagrams and no
+multi-stream multiplexing; Node/Go QUIC remain `NOT_IMPLEMENTED` and there is no
+cross-implementation QUIC claim.
+
+Acceptance (`impl/rust/tests/quic-spike.mjs`, 9/9 on Windows 10 x64) covers accepted +
+duplicate + `E_REPLAY`, pinned-CA and wrong/missing-CA failures, a raw UDP plaintext frame
+getting no reply, and journal persistence across a restart. `cargo test` is 44/44 and Rust L2
+is 11/11. Raw evidence is under
+`C:\Users\USER\obs\evidence\mf-quic-spike-20261213\`; the full record is
+`docs/quic-spike-20261213.md`.
