@@ -1,9 +1,11 @@
-# The Windows GNU Rust host bundles dlltool but no assembler or C compiler.
 # getrandom 0.4 links bcryptprimitives.dll through rustc's raw-dylib path, which
-# requires dlltool+as at compile time. Selecting the crate's documented
+# requires dlltool at compile time. Selecting the crate's documented
 # windows_legacy backend uses RtlGenRandom from the already bundled advapi32
-# import library, so the transport builds with the frozen Rust 1.99.1 GNU
-# toolchain and no C toolchain. This is a build-profile workaround for the
-# test/P2 transport; it is not a protocol or production change.
+# import library. This stays a build-profile workaround for the test/P2
+# transport; it is not a protocol or production change.
+#
+# NOTE: the QUIC spike adds rustls' ring provider, so the Windows GNU host now
+# also needs a C toolchain (MinGW gcc + dlltool on PATH) to build ring. The
+# rustls-rustcrypto provider still serves the TCP TLS path.
 [target.'cfg(all(windows, target_env = "gnu"))']
 rustflags = ['--cfg', 'getrandom_backend="windows_legacy"']

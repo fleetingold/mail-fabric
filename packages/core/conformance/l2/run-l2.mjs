@@ -191,15 +191,17 @@ async function runImpl(impl, keyPair, envelope, tamperedBody, tamperedSig) {
     try {
       let r = await client.request("l2.transport.info");
       // The transport slice implements loopback IPC, TLS and WebSocket in
-      // Node/Go/Rust. QUIC remains NOT_IMPLEMENTED in every implementation;
-      // named pipe and Unix socket remain NOT_IMPLEMENTED in Rust.
+      // Node/Go/Rust. The Rust QUIC spike reports quic IMPLEMENTED; Node/Go
+      // still report NOT_IMPLEMENTED. Named pipe and Unix socket remain
+      // platform-aware in Rust.
       const expectedLocalIpc = "IMPLEMENTED";
       const expectedSecure = "IMPLEMENTED";
+      const expectedQuic = impl.id === "rust" ? "IMPLEMENTED" : "NOT_IMPLEMENTED";
       cases.push(caseResult(
         "transport.info",
         r.ok &&
           r.result?.local_ipc === expectedLocalIpc &&
-          r.result?.quic === "NOT_IMPLEMENTED" &&
+          r.result?.quic === expectedQuic &&
           r.result?.wss === expectedSecure &&
           r.result?.tls === expectedSecure,
         JSON.stringify(r)

@@ -197,7 +197,7 @@ pub struct Endpoint {
 impl Endpoint {
     pub fn canonical(&self) -> String {
         match self.kind {
-            "tcp" | "tls" => format!("{}://{}:{}", self.kind, self.host, self.port),
+            "tcp" | "tls" | "quic" => format!("{}://{}:{}", self.kind, self.host, self.port),
             "ws" | "wss" => format!("{}://{}:{}{}", self.kind, self.host, self.port, self.path),
             "pipe" => format!("pipe://{}", self.path),
             "unix" => format!("unix://{}", self.path),
@@ -221,18 +221,14 @@ pub fn parse_endpoint(endpoint: &str) -> Result<Endpoint> {
         .split_once("://")
         .ok_or_else(|| Error::proto(format!("unsupported endpoint {endpoint}")))?;
     match scheme {
-        "tcp" | "tls" => parse_tcp(rest, scheme),
+        "tcp" | "tls" | "quic" => parse_tcp(rest, scheme),
         "ws" | "wss" => parse_ws(rest, scheme),
         "pipe" => parse_pipe(rest),
         "unix" => parse_unix(rest),
-        "quic" => Err(not_implemented(
-            "quic",
-            "no QUIC stack is wired in the Rust transport",
-        )),
         other => Err(Error::new(
             "E_UNSUPPORTED",
             format!(
-                "unsupported endpoint scheme {other}://; expected tcp://, tls://, ws://, wss://, pipe:// or unix://"
+                "unsupported endpoint scheme {other}://; expected tcp://, tls://, quic://, ws://, wss://, pipe:// or unix://"
             ),
         )),
     }
@@ -244,14 +240,14 @@ fn parse_host_port(rest: &str, path_allowed: bool) -> Result<(String, u16, Strin
         None => (rest, String::new()),
     };
     if authority.is_empty() {
-        return Err(Error::proto("TCP endpoint must carry 127.0.0.1:<port>"));
+        return Err(Error::proto("loopback endpoint must carry 127.0.0.1:<port>"));
     }
     let (host, port_text) = authority
         .rsplit_once(':')
-        .ok_or_else(|| Error::proto("TCP endpoint must carry a port"))?;
+        .ok_or_else(|| Error::proto("loopback endpoint must carry a port"))?;
     if host != "127.0.0.1" {
         return Err(Error::proto(
-            "TCP binding must be 127.0.0.1 (refusing wildcard/public bind)",
+            "loopback binding must be 127.0.0.1 (refusing wildcard/public bind)",
         ));
     }
     let port: u16 = port_text
@@ -266,16 +262,20 @@ fn parse_host_port(rest: &str, path_allowed: bool) -> Result<(String, u16, Strin
 fn parse_tcp(rest: &str, scheme: &str) -> Result<Endpoint> {
     let (host, port, _) = parse_host_port(rest, false)?;
     Ok(Endpoint {
-        binding: if scheme == "tls" {
-            "loopback-tls"
-        } else {
-            "loopback-ipc"
+        binding: match scheme {
+            "tls" => "loopback-tls",
+            "quic" => "quic",
+            _ => "loopback-ipc",
         },
-        kind: if scheme == "tls" { "tls" } else { "tcp" },
+        kind: match scheme {
+            "tls" => "tls",
+            "quic" => "quic",
+            _ => "tcp",
+        },
         host,
         port,
         path: String::new(),
-        secure: scheme == "tls",
+        secure: matches!(scheme, "tls" | "quic"),
         ws: false,
     })
 }
@@ -372,7 +372,7 @@ fn parse_unix(rest: &str) -> Result<Endpoint> {
 }
 
 pub fn upgrade_tls_endpoint(endpoint: &str) -> Result<String> {
-    if endpoint.starts_with("tls://") || endpoint.starts_with("wss://") {
+    if endpoint.starts_with("tls://") || endpoint.starts_with("wss://") || endpoint.starts_with("quic://") {
         return Ok(endpoint.to_string());
     }
     if let Some(rest) = endpoint.strip_prefix("tcp://") {
@@ -393,7 +393,7 @@ pub fn upgrade_tls_endpoint(endpoint: &str) -> Result<String> {
 
 pub fn canonical_endpoint_with_port(endpoint: &Endpoint, port: u16) -> String {
     match endpoint.kind {
-        "tcp" | "tls" => format!("{}://{}:{}", endpoint.kind, endpoint.host, port),
+        "tcp" | "tls" | "quic" => format!("{}://{}:{}", endpoint.kind, endpoint.host, port),
         "ws" | "wss" => format!("{}://{}:{}{}", endpoint.kind, endpoint.host, port, endpoint.path),
         _ => endpoint.canonical(),
     }
@@ -419,12 +419,21 @@ mod tests {
         );
         assert!(parse_endpoint("tcp://0.0.0.0:1").is_err());
         assert!(parse_endpoint("ws://127.0.0.1:1/x").is_err());
-        assert!(parse_endpoint("quic://x").unwrap_err().message.contains("NOT_IMPLEMENTED"));
+        let quic = parse_endpoint("quic://127.0.0.1:1").unwrap();
+        assert_eq!(quic.binding, "quic");
+        assert_eq!(quic.kind, "quic");
+        assert!(quic.secure);
+        assert_eq!(quic.canonical(), "quic://127.0.0.1:1");
+        assert!(parse_endpoint("quic://0.0.0.0:1").is_err());
         assert!(parse_endpoint("unix://relative.sock").is_err());
         assert!(parse_endpoint("pipe://bad/name").is_err());
         assert_eq!(
             upgrade_tls_endpoint("tcp://127.0.0.1:1").unwrap(),
             "tls://127.0.0.1:1"
+        );
+        assert_eq!(
+            upgrade_tls_endpoint("quic://127.0.0.1:1").unwrap(),
+            "quic://127.0.0.1:1"
         );
         assert!(upgrade_tls_endpoint("pipe://x").is_err());
         #[cfg(windows)]

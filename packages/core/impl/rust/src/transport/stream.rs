@@ -1,8 +1,8 @@
 // Stream layering for the Rust transport: plain loopback TCP, rustls over TCP,
-// Windows named pipe, POSIX AF_UNIX and RFC 6455 over TCP/TLS. `Conn` is the
-// only type the server/client code needs; it carries the resolved binding and
-// negotiated TLS facts. The byte stream changes per binding; frame, hello,
-// envelope admission and the journal do not.
+// Windows named pipe, POSIX AF_UNIX, RFC 6455 over TCP/TLS and QUIC over quinn.
+// `Conn` is the only type the server/client code needs; it carries the resolved
+// binding and negotiated TLS facts. The byte stream changes per binding; frame,
+// hello, envelope admission and the journal do not.
 
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream};
@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use super::endpoint::Endpoint;
 #[cfg(windows)]
 use super::pipe;
+use super::quic;
 use super::tls;
 #[cfg(unix)]
 use super::unix;
@@ -129,11 +130,12 @@ impl ReadWrite for TlsConn {
     }
 }
 
-// The raw transport stream before any TLS/WebSocket wrapping. Named pipe and
-// Unix socket carry exactly one byte stream and have no TLS layer; only TCP can
-// be upgraded.
+// The raw transport stream before any TLS/WebSocket wrapping. Named pipe,
+// Unix socket and QUIC carry exactly one byte stream; QUIC's TLS is inside
+// quinn, so it must not be wrapped again. Only TCP can be upgraded.
 pub enum RawConn {
     Tcp(TcpStream),
+    Quic(quic::QuicStream),
     #[cfg(windows)]
     Pipe(pipe::PipeStream),
     #[cfg(unix)]
@@ -144,6 +146,7 @@ impl Read for RawConn {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         match self {
             RawConn::Tcp(stream) => stream.read(out),
+            RawConn::Quic(stream) => stream.read(out),
             #[cfg(windows)]
             RawConn::Pipe(stream) => stream.read(out),
             #[cfg(unix)]
@@ -156,6 +159,7 @@ impl Write for RawConn {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
         match self {
             RawConn::Tcp(stream) => stream.write(data),
+            RawConn::Quic(stream) => stream.write(data),
             #[cfg(windows)]
             RawConn::Pipe(stream) => stream.write(data),
             #[cfg(unix)]
@@ -166,6 +170,7 @@ impl Write for RawConn {
     fn flush(&mut self) -> io::Result<()> {
         match self {
             RawConn::Tcp(stream) => stream.flush(),
+            RawConn::Quic(stream) => stream.flush(),
             #[cfg(windows)]
             RawConn::Pipe(stream) => stream.flush(),
             #[cfg(unix)]
@@ -178,6 +183,7 @@ impl ReadWrite for RawConn {
     fn set_read_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
         match self {
             RawConn::Tcp(stream) => stream.set_read_timeout(timeout),
+            RawConn::Quic(stream) => stream.set_read_timeout(timeout),
             #[cfg(windows)]
             RawConn::Pipe(stream) => stream.set_read_timeout(timeout),
             #[cfg(unix)]
@@ -188,6 +194,7 @@ impl ReadWrite for RawConn {
     fn set_write_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
         match self {
             RawConn::Tcp(stream) => stream.set_write_timeout(timeout),
+            RawConn::Quic(stream) => stream.set_write_timeout(timeout),
             #[cfg(windows)]
             RawConn::Pipe(stream) => stream.set_write_timeout(timeout),
             #[cfg(unix)]
@@ -198,6 +205,7 @@ impl ReadWrite for RawConn {
     fn shutdown(&mut self) {
         match self {
             RawConn::Tcp(stream) => stream.shutdown(),
+            RawConn::Quic(stream) => stream.shutdown(),
             #[cfg(windows)]
             RawConn::Pipe(stream) => stream.shutdown(),
             #[cfg(unix)]
@@ -208,6 +216,7 @@ impl ReadWrite for RawConn {
     fn take_error(&mut self) -> Option<Error> {
         match self {
             RawConn::Tcp(stream) => stream.take_error(),
+            RawConn::Quic(stream) => stream.take_error(),
             #[cfg(windows)]
             RawConn::Pipe(_) => None,
             #[cfg(unix)]
@@ -305,6 +314,11 @@ pub fn accept_conn(
 ) -> Result<Conn> {
     match raw {
         RawConn::Tcp(tcp) => wrap_tcp(tcp, endpoint, server_material),
+        RawConn::Quic(stream) => Ok(Conn {
+            tls: stream.facts(),
+            stream: Box::new(stream),
+            binding: endpoint.binding.to_string(),
+        }),
         #[cfg(windows)]
         RawConn::Pipe(stream) => Ok(Conn {
             stream: Box::new(stream),
@@ -411,6 +425,10 @@ pub fn connect_conn(
 ) -> Result<Conn> {
     match endpoint.kind {
         "tcp" | "tls" | "ws" | "wss" => connect_tcp(endpoint, ca_file, server_name, timeout),
+        "quic" => {
+            let material = tls::load_quic_client_material(ca_file, server_name)?;
+            quic::connect(endpoint, material, timeout)
+        }
         "pipe" => connect_pipe(endpoint, timeout),
         "unix" => connect_unix(endpoint, timeout),
         other => Err(Error::new(

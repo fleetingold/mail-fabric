@@ -56,9 +56,11 @@ exactly **162**.
 
 ## Explicit non-claims
 
-- **QUIC is NOT_IMPLEMENTED**; the harness only proves it fails closed.
-- **Rust named pipe, Unix socket and QUIC are NOT_IMPLEMENTED**; the Rust core bindings are
-  covered by the separate interop slice, not by these 162 Node/Go cases.
+- **Node/Go QUIC remain NOT_IMPLEMENTED**; the 4 `quic.*` cases in this harness only prove
+  those two implementations fail closed. The Rust-only QUIC spike is covered by
+  `impl/rust/tests/quic-spike.mjs`, not by these 162 Node/Go cases.
+- **Rust named pipe and Unix socket** are covered by the separate Rust interop slice, not by
+  these 162 Node/Go cases.
 - Node↔Go Unix-socket interop on Linux/WSL was run separately on 2026-12-11
   (**67/67** checks, both directions; `docs/wsl-unix-interop-20261211.md`). This harness's
   Unix case on Windows is still Go↔Go.

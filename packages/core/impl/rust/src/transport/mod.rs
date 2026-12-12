@@ -3,9 +3,11 @@
 // the same hello, Ed25519 certificate/SAK admission, replay cache, one-fsync
 // dedup+spool journal, sender outbox and receipt state machine as Node/Go.
 //
-// QUIC is an explicit NOT_IMPLEMENTED binding: it fails closed and is never
-// assigned a bench number. Named pipe and Unix socket are platform-aware: only
-// the binding the runtime can actually open is reported IMPLEMENTED.
+// QUIC is a first Rust-only spike: quinn + rustls TLS 1.3 carry the unchanged
+// mf/0 frame stream over one bidirectional stream; Node/Go remain
+// NOT_IMPLEMENTED and no cross-implementation QUIC number is claimed. Named
+// pipe and Unix socket are platform-aware: only the binding the runtime can
+// actually open is reported IMPLEMENTED.
 
 pub mod client;
 pub mod endpoint;
@@ -15,6 +17,7 @@ pub mod outbox;
 #[cfg(windows)]
 pub mod pipe;
 pub mod protocol;
+pub mod quic;
 pub mod receipt;
 pub mod server;
 pub mod stream;
@@ -77,8 +80,9 @@ pub fn status() -> Value {
         "platform": std::env::consts::OS,
         "tls": {
             "status": "IMPLEMENTED",
-            "provider": "rustls 0.23 (RustCrypto provider)",
+            "provider": "rustls 0.23 (RustCrypto provider for TCP; ring provider for QUIC/TLS 1.3)",
             "min_version": tls::MIN_TLS_VERSION,
+            "quic_min_version": "TLSv1.3",
             "client_auth": "none (server certificate only)",
             "client_trust": "pinned CA file (--tls-ca); the system trust store is not used",
             "server_auth": "certificate + private key files (--tls-cert/--tls-key)",
@@ -128,10 +132,11 @@ pub fn status() -> Value {
                 "note": pipe_note
             },
             "quic": {
-                "status": "NOT_IMPLEMENTED",
-                "skeleton": true,
-                "tls": "on",
-                "note": "skeleton only; no QUIC stack is wired"
+                "status": "IMPLEMENTED",
+                "skeleton": false,
+                "endpoint": "quic://127.0.0.1:<port>",
+                "tls": "on (TLSv1.3, ALPN mf/0, pinned CA)",
+                "note": "Rust-only spike: quinn 0.11 + rustls; one bidirectional stream carries the mf/0 frame stream. Node/Go remain NOT_IMPLEMENTED; no cross-implementation QUIC interop is claimed."
             }
         },
         "outbox": {
@@ -142,21 +147,21 @@ pub fn status() -> Value {
             "status": "IMPLEMENTED",
             "states": receipt::RECEIPT_STATES
         },
-        "note": "P2 transport slice: loopback IPC, raw TLS, ws/wss, platform-local named pipe or Unix socket, sender outbox and receipt state machine; QUIC NOT_IMPLEMENTED"
+        "note": "P2 transport slice: loopback IPC, raw TLS, ws/wss, platform-local named pipe or Unix socket, sender outbox and receipt state machine; Rust-only QUIC spike (quinn/rustls); Node/Go QUIC NOT_IMPLEMENTED"
     })
 }
 
 pub fn l2_info() -> Value {
     json!({
         "local_ipc": "IMPLEMENTED",
-        "quic": "NOT_IMPLEMENTED",
+        "quic": "IMPLEMENTED",
         "wss": "IMPLEMENTED",
         "binding": "loopback-ipc",
         "unix_socket": if cfg!(unix) { "IMPLEMENTED" } else { "NOT_IMPLEMENTED" },
         "named_pipe": if cfg!(windows) { "IMPLEMENTED" } else { "NOT_IMPLEMENTED" },
         "ws": "IMPLEMENTED",
         "tls": "IMPLEMENTED",
-        "note": "Rust transport: loopback IPC, raw TLS, WebSocket ws/wss, platform-local named pipe or Unix socket; QUIC NOT_IMPLEMENTED"
+        "note": "Rust transport: loopback IPC, raw TLS, WebSocket ws/wss, platform-local named pipe or Unix socket, Rust-only QUIC spike; Node/Go QUIC NOT_IMPLEMENTED"
     })
 }
 
@@ -583,8 +588,8 @@ mod tests {
             assert_eq!(value["bindings"][binding]["status"], "IMPLEMENTED");
             assert_eq!(value["bindings"][binding]["skeleton"], false);
         }
-        assert_eq!(value["bindings"]["quic"]["status"], "NOT_IMPLEMENTED");
-        assert_eq!(value["bindings"]["quic"]["skeleton"], true);
+        assert_eq!(value["bindings"]["quic"]["status"], "IMPLEMENTED");
+        assert_eq!(value["bindings"]["quic"]["skeleton"], false);
         assert_eq!(value["tls"]["status"], "IMPLEMENTED");
         assert_eq!(value["outbox"]["status"], "IMPLEMENTED");
         assert_eq!(value["receipts"]["status"], "IMPLEMENTED");
@@ -604,7 +609,7 @@ mod tests {
         assert_eq!(value["local_ipc"], "IMPLEMENTED");
         assert_eq!(value["tls"], "IMPLEMENTED");
         assert_eq!(value["wss"], "IMPLEMENTED");
-        assert_eq!(value["quic"], "NOT_IMPLEMENTED");
+        assert_eq!(value["quic"], "IMPLEMENTED");
         assert_eq!(
             value["named_pipe"],
             if cfg!(windows) { "IMPLEMENTED" } else { "NOT_IMPLEMENTED" }

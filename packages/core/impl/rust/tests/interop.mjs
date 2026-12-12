@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Rust transport interop (L3 subset): Node↔Rust and Go↔Rust over loopback IPC,
-// raw TLS, ws and wss. This is an implementation-slice test, not a conformance
-// harness change. Test keys/envelopes are ephemeral fixtures from packages/core/conformance/l3.
+// raw TLS, ws and wss. Rust-only QUIC acceptance lives in tests/quic-spike.mjs;
+// Node/Go QUIC remains NOT_IMPLEMENTED. This is an implementation-slice test,
+// not a conformance harness change. Test keys/envelopes are ephemeral fixtures
+// from packages/core/conformance/l3.
 //
 // Usage: node packages/core/impl/rust/tests/interop.mjs [--out <json>] [--suite all|core|tls]
 
@@ -1002,10 +1004,9 @@ async function main() {
       const result = await runRust(["transport-status"]);
       assert.equal(result.code, 0);
       assert.equal(result.json.impl, "rust");
-      for (const binding of ["loopback-ipc", "loopback-tls", "ws", "wss"]) {
+      for (const binding of ["loopback-ipc", "loopback-tls", "ws", "wss", "quic"]) {
         assert.equal(result.json.bindings[binding].status, "IMPLEMENTED");
       }
-      assert.equal(result.json.bindings.quic.status, "NOT_IMPLEMENTED");
       assert.equal(
         result.json.bindings["unix-socket"].status,
         process.platform === "win32" ? "NOT_IMPLEMENTED" : "IMPLEMENTED"
@@ -1016,16 +1017,7 @@ async function main() {
       );
       assert.equal(result.json.outbox.status, "IMPLEMENTED");
       assert.equal(result.json.receipts.status, "IMPLEMENTED");
-      return "loopback+TLS+ws/wss+platform-local binding+outbox/receipts implemented; quic not";
-    });
-
-    await check("quic.rust.fail-closed", async () => {
-      const dir = tempDir("quic");
-      const result = await runRust(["transport-serve", "--listen", "quic://example", "--trust", trustFile, "--state-dir", path.join(dir, "state")]);
-      assert.notEqual(result.code, 0);
-      assert.match(`${result.stdout}\n${result.stderr}`, /NOT_IMPLEMENTED/);
-      cleanup(dir);
-      return "fail-closed";
+      return "loopback+TLS+ws/wss+quic+platform-local binding+outbox/receipts implemented";
     });
   } finally {
     cleanup(worldDir);

@@ -1,14 +1,22 @@
 // TLS material and trust for the Rust transport. rustls is the TLS provider;
-// its cryptography comes from the pure-Rust RustCrypto provider because this
-// host's frozen GNU toolchain has no C compiler. The profile is deliberately
-// server-authenticated only: the client pins one CA file and verifies the
-// server certificate host; there is no mTLS. The envelope Ed25519 certificate
-// chain remains the client identity proof.
+// its cryptography comes from the pure-Rust RustCrypto provider for TCP-based
+// TLS because this host's frozen GNU toolchain has no C compiler. QUIC needs
+// rustls' TLS 1.3 QUIC cipher-suite wiring, so the QUIC binding uses rustls'
+// ring provider (and therefore needs a C toolchain to build). The profile is
+// deliberately server-authenticated only: the client pins one CA file and
+// verifies the server certificate host; there is no mTLS. The envelope Ed25519
+// certificate chain remains the client identity proof.
 
 use std::fs::File;
 use std::io::BufReader;
 use std::sync::Arc;
+use std::time::Duration;
 
+use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
+use quinn::{
+    ClientConfig as QuinnClientConfig, IdleTimeout, ServerConfig as QuinnServerConfig,
+    TransportConfig, VarInt,
+};
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use rustls::{ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection, StreamOwned};
@@ -19,9 +27,25 @@ use x509_parser::prelude::{FromDer, GeneralName, X509Certificate, X509Name};
 use super::{Error, Result};
 
 pub const MIN_TLS_VERSION: &str = "TLSv1.2";
+pub const QUIC_ALPN: &[u8] = b"mf/0";
 
 fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls_rustcrypto::provider())
+}
+
+#[allow(deprecated)] // ring's provider is not post-quantum, but it has the QUIC hooks
+fn quic_provider() -> Arc<CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
+fn quic_transport_config() -> Arc<TransportConfig> {
+    let mut transport = TransportConfig::default();
+    transport.max_idle_timeout(Some(
+        IdleTimeout::try_from(Duration::from_secs(30)).expect("30s is a valid QUIC idle timeout"),
+    ));
+    transport.max_concurrent_bidi_streams(VarInt::from_u32(1));
+    transport.max_concurrent_uni_streams(VarInt::from_u32(0));
+    Arc::new(transport)
 }
 
 fn tls_config_error(message: impl Into<String>) -> Error {
@@ -140,7 +164,7 @@ fn fingerprint(der: &[u8]) -> String {
     out
 }
 
-fn peer_facts(der: &CertificateDer<'_>) -> Value {
+pub(crate) fn peer_facts(der: &CertificateDer<'_>) -> Value {
     let mut subject_cn = Value::Null;
     if let Ok((_, certificate)) = X509Certificate::from_der(der.as_ref()) {
         if let Some(cn) = certificate
@@ -219,6 +243,99 @@ pub fn load_client_material(ca_file: &str, server_name: &str) -> Result<ClientMa
     Ok(ClientMaterial {
         config: Arc::new(config),
         server_name,
+    })
+}
+
+/// QUIC server TLS material. QUIC mandates TLS 1.3 and ALPN, and uses a
+/// different rustls provider (ring) than the TCP TLS path (RustCrypto) because
+/// rustls' QUIC cipher-suite hooks are implemented by the ring provider.
+pub struct QuicServerMaterial {
+    pub config: QuinnServerConfig,
+    pub info: Value,
+}
+
+pub fn load_quic_server_material(cert_file: &str, key_file: &str) -> Result<QuicServerMaterial> {
+    if cert_file.is_empty() || key_file.is_empty() {
+        return Err(tls_config_error(
+            "QUIC requires --tls-cert <pem> and --tls-key <pem>; the quic:// binding is never plaintext",
+        ));
+    }
+    let certs = read_certs(cert_file, "QUIC TLS certificate")?;
+    if certs.is_empty() {
+        return Err(tls_config_error("QUIC TLS certificate chain is empty"));
+    }
+    let key = read_private_key(key_file)?;
+    let mut info = cert_facts(&certs[0]);
+    if let Some(object) = info.as_object_mut() {
+        object.insert("min_version".to_string(), json!("TLSv1.3"));
+        object.insert("transport".to_string(), json!("quic"));
+        object.insert("alpn".to_string(), json!("mf/0"));
+        object.insert("cert_pin".to_string(), json!("QUIC client root store = pinned --tls-ca"));
+    }
+    let mut config = ServerConfig::builder_with_provider(quic_provider())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|err| tls_config_error(format!("QUIC TLS 1.3 configuration failed: {err}")))?
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .map_err(|err| tls_config_error(format!("cannot load QUIC TLS certificate/key pair: {err}")))?;
+    config.alpn_protocols = vec![QUIC_ALPN.to_vec()];
+    let quic = QuicServerConfig::try_from(config)
+        .map_err(|err| tls_config_error(format!("QUIC TLS 1.3 provider is not usable: {err:?}")))?;
+    let mut server = QuinnServerConfig::with_crypto(Arc::new(quic));
+    server.transport_config(quic_transport_config());
+    Ok(QuicServerMaterial {
+        config: server,
+        info,
+    })
+}
+
+pub struct QuicClientMaterial {
+    pub config: QuinnClientConfig,
+    pub server_name: String,
+    pub info: Value,
+}
+
+pub fn load_quic_client_material(ca_file: &str, server_name: &str) -> Result<QuicClientMaterial> {
+    if ca_file.is_empty() {
+        return Err(tls_config_error(
+            "--tls-ca <pem> is required for quic://; the binding never sends plaintext",
+        ));
+    }
+    let certs = read_certs(ca_file, "QUIC TLS CA")?;
+    if certs.is_empty() {
+        return Err(tls_config_error("QUIC TLS CA file has no CERTIFICATE block"));
+    }
+    let mut roots = RootCertStore::empty();
+    for certificate in certs {
+        roots
+            .add(certificate)
+            .map_err(|err| tls_config_error(format!("QUIC TLS CA certificate is invalid: {err}")))?;
+    }
+    let server_name = if server_name.is_empty() {
+        "127.0.0.1".to_string()
+    } else {
+        server_name.to_string()
+    };
+    let mut config = ClientConfig::builder_with_provider(quic_provider())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|err| tls_config_error(format!("QUIC TLS 1.3 configuration failed: {err}")))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    config.alpn_protocols = vec![QUIC_ALPN.to_vec()];
+    let quic = QuicClientConfig::try_from(config)
+        .map_err(|err| tls_config_error(format!("QUIC TLS 1.3 provider is not usable: {err:?}")))?;
+    let mut client = QuinnClientConfig::new(Arc::new(quic));
+    client.transport_config(quic_transport_config());
+    Ok(QuicClientMaterial {
+        config: client,
+        server_name,
+        info: json!({
+            "active": true,
+            "transport": "quic",
+            "min_version": "TLSv1.3",
+            "alpn": "mf/0",
+            "cert_pin": "pinned CA file (--tls-ca)",
+        }),
     })
 }
 
