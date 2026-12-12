@@ -153,7 +153,7 @@ Raw logs and JSON live outside the repo under
 `obs/evidence/mf-rust-parity-20261213/`:
 `cargo-build.log`, `cargo-test.log`, `cargo-check-linux.log`, `go-build.log`,
 `go-test.log`, `interop-windows.json`/`.log`, `bench-rust-named-pipe.json`/`.log`,
-`l3.json`, `status.json`.
+`l3.json`, `l3-junit.xml`, `l3-evidence/`, `status-windows.json`.
 
 ## 7. Not done / limits
 

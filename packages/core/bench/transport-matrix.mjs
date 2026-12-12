@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // WSS/TLS transport matrix benchmark (round 3).
 //
-// Measures the Node and Go servers over loopback TCP (TLS off/on), WebSocket
-// (ws/wss) and the Windows named pipe. TLS off/on, 1/100/1000 connections and
-// 1 KB / 64 KB / 1 MB-lab bodies are separate dimensions; rows that cannot run
+// Measures the Node, Go and Rust servers over loopback TCP (TLS off/on),
+// WebSocket (ws/wss), the Windows named pipe and POSIX Unix sockets. TLS
+// off/on, 1/100/1000 connections and 1 KB / 64 KB / 1 MB-lab bodies are
+// separate dimensions; rows that cannot run
 // are reported NOT_IMPLEMENTED / NOT_RUN, never with invented numbers.
 //
 // Resource facts are taken from the server child process (WorkingSet64,
@@ -12,7 +13,7 @@
 // report in packages/core/bench/reports/ carries the tables and the recommendation.
 //
 // Usage:
-//   node packages/core/bench/transport-matrix.mjs [--impl all|node|go] [--binding <name>]
+//   node packages/core/bench/transport-matrix.mjs [--impl all|node|go|rust] [--binding <name>]
 //        [--size 1kb|64kb|1mb-lab] [--connections 1|100|1000] [--samples N]
 //        [--out <json>] [--report <md>] [--quick]
 
