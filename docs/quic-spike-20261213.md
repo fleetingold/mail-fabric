@@ -2,8 +2,8 @@
 
 **Status**: implemented locally in worktree `mail-fabric-quic-spike`, branch
 `feat/quic-spike-20261213`, based on master `37ad3d8`. Implementation commits:
-`f266714` (Rust QUIC spike), `96f7458` (Cargo feature gate), plus a docs commit.
-Not pushed. QUIC is **opt-in** behind the `quic` Cargo feature: the default build
+`f266714` (Rust QUIC spike), `96f7458` (Cargo feature gate), `89a1483`
+(default fail-closed fix), plus a docs commit. Not pushed. QUIC is **opt-in** behind the `quic` Cargo feature: the default build
 does not compile quinn/ring and needs no C toolchain, and reports the binding
 `NOT_IMPLEMENTED`; `cargo build --features quic` enables it. This is a Rust-only
 spike: Node and Go remain `NOT_IMPLEMENTED` for QUIC and no cross-implementation
@@ -106,9 +106,9 @@ The harness refuses to run with a default binary and prints the exact build
 command. To test a feature build in a separate target directory, set
 `MF_BROKER_BIN=<...>/target/quic-cc/release/mf-broker.exe`.
 
-Result on 2026-12-13 04:22 +08:00 (captured_at
-`2026-12-12T20:22:03.508Z`): **9/9 cases passed, 0 failed** on the
-feature build (binary `sha256:87b8142b…`, commit `96f7458`).
+Result on 2026-12-13 04:23 +08:00 (captured_at
+`2026-12-12T20:23:33.074Z`): **9/9 cases passed, 0 failed** on the
+feature build (binary `sha256:38b2bfa5…`, commit `89a1483`).
 
 | Case | Result |
 |---|---|
