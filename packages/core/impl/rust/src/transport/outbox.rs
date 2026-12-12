@@ -200,9 +200,22 @@ fn sync_directory(dir: &Path) {
     }
 }
 
+fn ensure_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(true).mode(0o700).create(dir)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(dir)
+    }
+}
+
 pub(super) fn atomic_write_json(path: &Path, value: &Value) -> Result<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(dir)
+    ensure_dir(dir)
         .map_err(|err| outbox_error(format!("cannot create outbox directory: {err}"), "E_INTERNAL"))?;
     let mut nonce = [0u8; 8];
     let _ = getrandom::getrandom(&mut nonce);
@@ -290,7 +303,7 @@ impl Outbox {
     }
 
     pub fn list(&self) -> Result<Vec<OutboxRecord>> {
-        fs::create_dir_all(&self.dir).map_err(|err| {
+        ensure_dir(&self.dir).map_err(|err| {
             outbox_error(format!("cannot create outbox directory: {err}"), "E_INTERNAL")
         })?;
         let entries = fs::read_dir(&self.dir).map_err(|err| {
