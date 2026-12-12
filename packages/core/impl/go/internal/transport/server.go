@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	mfpolicy "mailfabric.local/impl-go/internal/policy"
 )
 
 // ServerOptions configures the local transport server. Listen accepts tcp://,
@@ -31,6 +33,14 @@ type ServerOptions struct {
 	JournalPolicy     *JournalPolicy
 	JournalPolicyFile string
 	Now               func() time.Time
+	// PolicyMode is the realm policy switch: "off" (default), "observe" or
+	// "enforce". In off the accept gate is inert and v0 behaviour is unchanged.
+	PolicyMode string
+	// PolicyStateDir holds the registry store and the enforcement audit. It
+	// defaults to StateDir.
+	PolicyStateDir string
+	// RequiredCapabilities are the pinned capabilities (R3) for peers.
+	RequiredCapabilities []string
 	// TLSHandshakeError, when set, receives every failed inbound TLS handshake
 	// (for example an mTLS client rejected for an untrusted or expired
 	// certificate). mTLS rejections happen before the mf hello, so this hook is
@@ -55,6 +65,7 @@ type Server struct {
 	tlsConf       *tls.Config
 	clientCA      *x509.CertPool
 	clientCACount int
+	gate          *mfpolicy.Gate
 }
 
 // StartServer opens the journal and starts the local listener. The returned
@@ -136,6 +147,30 @@ func StartServer(opts ServerOptions) (*Server, string, error) {
 	if err := policy.Validate(); err != nil {
 		return nil, "", err
 	}
+	// Realm policy gate. The local variable above is named `policy`, so the
+	// package is imported as mfpolicy.
+	gateMode := opts.PolicyMode
+	if gateMode == "" {
+		gateMode = "off"
+	}
+	gateDir := opts.PolicyStateDir
+	if gateDir == "" {
+		gateDir = opts.StateDir
+	}
+	gateNow := opts.Now
+	if gateNow == nil {
+		gateNow = time.Now
+	}
+	gate, err := mfpolicy.NewGate(mfpolicy.GateOptions{
+		Mode:                 gateMode,
+		Realm:                opts.Realm,
+		StateDir:             gateDir,
+		RequiredCapabilities: opts.RequiredCapabilities,
+		Now:                  gateNow,
+	})
+	if err != nil {
+		return nil, "", err
+	}
 	journal, err := OpenJournal(opts.StateDir, JournalOptions{
 		ReplayTTL:      time.Duration(opts.Trust.Defaults.ReplayTTLSeconds) * time.Second,
 		ReplayCapacity: opts.Trust.Defaults.ReplayCapacity,
@@ -178,6 +213,7 @@ func StartServer(opts ServerOptions) (*Server, string, error) {
 		material:      material,
 		clientCA:      clientCAPool,
 		clientCACount: clientCACount,
+		gate:          gate,
 	}
 	if material != nil {
 		server.tlsConf = material.serverConfig(clientCAPool)
@@ -270,9 +306,10 @@ func (s *Server) handle(conn net.Conn, tlsInfo map[string]any) {
 
 	// First frame must be hello.
 	var hello struct {
-		Type    string `json:"type"`
-		V       int    `json:"v"`
-		Version struct {
+		Type         string   `json:"type"`
+		Capabilities []string `json:"capabilities"`
+		V            int      `json:"v"`
+		Version      struct {
 			Min *int `json:"min"`
 			Max *int `json:"max"`
 		} `json:"version"`
@@ -323,7 +360,7 @@ func (s *Server) handle(conn net.Conn, tlsInfo map[string]any) {
 			_ = send(ErrorFrame("E_PROTO", "hello was already negotiated", cid))
 			return
 		case "envelope":
-			if !s.handleEnvelope(conn, raw, cid) {
+			if !s.handleEnvelope(conn, raw, cid, hello.Capabilities) {
 				return
 			}
 		default:
@@ -333,7 +370,7 @@ func (s *Server) handle(conn net.Conn, tlsInfo map[string]any) {
 	}
 }
 
-func (s *Server) handleEnvelope(conn net.Conn, raw json.RawMessage, cid string) bool {
+func (s *Server) handleEnvelope(conn net.Conn, raw json.RawMessage, cid string, peerCapabilities []string) bool {
 	send := func(frame any) bool {
 		return WriteFrame(conn, frame) == nil
 	}
@@ -360,6 +397,29 @@ func (s *Server) handleEnvelope(conn net.Conn, raw json.RawMessage, cid string) 
 			ackFor = meta.ID
 		}
 		return send(AckFrame(ackFor, "rejected", admission.Code, s.opts.Realm, s.opts.Broker, streamID))
+	}
+
+	// Policy gate (off/observe/enforce). Runs after signature/trust admission and
+	// before the journal append, so a denied envelope is never persisted and never
+	// delivered. In observe mode `allowed` stays true and only the audit is written.
+	if s.gate != nil && s.gate.Mode() != "off" {
+		var envelopeObject map[string]any
+		if err := json.Unmarshal(envelopeRaw, &envelopeObject); err != nil {
+			_ = send(ErrorFrame("E_PROTO", "envelope is not a JSON object", cid))
+			return false
+		}
+		decision, policyErr := s.gate.Evaluate(envelopeObject, "receive", peerCapabilities)
+		if policyErr != nil {
+			_ = send(ErrorFrame("E_INTERNAL", "policy evaluation failed: "+policyErr.Error(), cid))
+			return false
+		}
+		if decision["allowed"] != true {
+			code, _ := decision["code"].(string)
+			if code == "" {
+				code = "E_POLICY"
+			}
+			return send(AckFrame(admission.MsgID, "rejected", code, s.opts.Realm, s.opts.Broker, streamID))
+		}
 	}
 	if os.Getenv("MF_TRANSPORT_CRASH_BEFORE_APPEND") == "1" {
 		os.Exit(98)

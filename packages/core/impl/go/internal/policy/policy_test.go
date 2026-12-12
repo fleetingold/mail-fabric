@@ -21,11 +21,12 @@ func TestInfo(t *testing.T) {
 	if info["v"] != Version || info["capability"] != Capability {
 		t.Fatalf("unexpected info: %#v", info)
 	}
-	if info["grant"] != "NOT_IMPLEMENTED" || info["enforce"] != "NOT_IMPLEMENTED" {
-		t.Fatalf("deferred features not reported: %#v", info)
+	if info["enforce"] != "IMPLEMENTED" || info["grant"] != "LOCAL_STORE_ONLY" ||
+		info["grant_rik_signature"] != "NOT_IMPLEMENTED" {
+		t.Fatalf("feature status not reported honestly: %#v", info)
 	}
 	modes, ok := info["modes"].([]string)
-	if !ok || !reflect.DeepEqual(modes, []string{"off", "observe"}) {
+	if !ok || !reflect.DeepEqual(modes, []string{"off", "observe", "enforce"}) {
 		t.Fatalf("modes = %#v", info["modes"])
 	}
 }
@@ -152,17 +153,66 @@ func TestMissingPolicyObserve(t *testing.T) {
 	}
 }
 
-func TestEnforceModeNotImplemented(t *testing.T) {
+func TestEnforceModeDeniesAuthorizationFailures(t *testing.T) {
+	// The same forged-role input in three modes: off allows, observe records,
+	// enforce blocks.
+	forged := withPolicy(baseEnvelope(), map[string]any{})
+	forged["from"] = map[string]any{
+		"realm":  "win-a",
+		"kind":   "session",
+		"id":     testOtherID,
+		"key_id": "key-a",
+	}
+
+	offContext := baseContext()
+	offContext["mode"] = "off"
+	off := evaluateJSON(t, forged, offContext)
+	if off["allowed"] != true || off["decision"] != "allow" || code(off) != "" {
+		t.Fatalf("off must allow: %#v", off)
+	}
+
+	observeContext := baseContext()
+	observeContext["mode"] = "observe"
+	observed := evaluateJSON(t, forged, observeContext)
+	if observed["allowed"] != true || observed["decision"] != "would-deny" {
+		t.Fatalf("observe must only record: %#v", observed)
+	}
+
+	enforceContext := baseContext()
+	enforceContext["mode"] = "enforce"
+	enforced := evaluateJSON(t, forged, enforceContext)
+	if enforced["allowed"] != false || enforced["decision"] != "deny" || code(enforced) != "E_ROLE_FORBIDDEN" {
+		t.Fatalf("enforce must deny: %#v", enforced)
+	}
+	if reason(enforced) != "role_not_bound" {
+		t.Fatalf("reason = %v", reason(enforced))
+	}
+}
+
+func TestEnforceKeepsHardGatesHard(t *testing.T) {
 	context := baseContext()
 	context["mode"] = "enforce"
+	context["peer"] = map[string]any{"capabilities": []any{}}
+	decision := evaluateJSON(t, withPolicy(baseEnvelope(), map[string]any{}), context)
+	if decision["allowed"] != false || code(decision) != "E_UNSUPPORTED" {
+		t.Fatalf("R2 must stay hard in enforce: %#v", decision)
+	}
+	if reason(decision) != "peer_capability_missing" {
+		t.Fatalf("reason = %v", reason(decision))
+	}
+}
+
+func TestUnknownModeIsProto(t *testing.T) {
+	context := baseContext()
+	context["mode"] = "block"
 	payload, err := json.Marshal(map[string]any{"envelope": baseEnvelope(), "context": context})
 	if err != nil {
 		t.Fatalf("marshal payload: %v", err)
 	}
 	_, err = Evaluate(payload)
 	var input *InputError
-	if !errorsAs(err, &input) || input.Code != "E_UNSUPPORTED" {
-		t.Fatalf("expected E_UNSUPPORTED InputError, got %v", err)
+	if !errorsAs(err, &input) || input.Code != "E_PROTO" {
+		t.Fatalf("expected E_PROTO InputError, got %v", err)
 	}
 }
 
@@ -268,18 +318,52 @@ func TestEpochAndLeaseFailures(t *testing.T) {
 	}
 }
 
-func TestCrossRealmGrantDeferred(t *testing.T) {
+func TestCrossRealmGrantUnchecked(t *testing.T) {
 	cross := withPolicy(baseEnvelope(), nil)
 	cross["to"] = map[string]any{"realm": "win-b", "kind": "role", "id": "main"}
 	missing := evaluateJSON(t, cross, baseContext())
 	if missing["allowed"] != true || code(missing) != "E_REALM_DENIED" || reason(missing) != "grant_missing" {
 		t.Fatalf("missing grant: %#v", missing)
 	}
+	// A grant reference alone proves nothing: without a caller-supplied decision
+	// it stays denied.
 	withGrant := withPolicy(baseEnvelope(), map[string]any{"grant_id": testGrant})
 	withGrant["to"] = map[string]any{"realm": "win-b", "kind": "role", "id": "main"}
-	deferred := evaluateJSON(t, withGrant, baseContext())
-	if deferred["allowed"] != true || code(deferred) != "E_REALM_DENIED" || reason(deferred) != "grant_not_implemented" {
-		t.Fatalf("deferred grant: %#v", deferred)
+	unchecked := evaluateJSON(t, withGrant, baseContext())
+	if unchecked["allowed"] != true || code(unchecked) != "E_REALM_DENIED" || reason(unchecked) != "grant_unchecked" {
+		t.Fatalf("unchecked grant: %#v", unchecked)
+	}
+}
+
+func TestCrossRealmFollowsGrantDecision(t *testing.T) {
+	cross := withPolicy(baseEnvelope(), map[string]any{"grant_id": testGrant})
+	cross["to"] = map[string]any{"realm": "win-b", "kind": "role", "id": "main"}
+
+	allowedContext := baseContext()
+	allowedContext["mode"] = "enforce"
+	allowedContext["grant"] = map[string]any{"allowed": true}
+	allowed := evaluateJSON(t, cross, allowedContext)
+	if allowed["allowed"] != true || allowed["decision"] != "allow" {
+		t.Fatalf("granted cross-realm: %#v", allowed)
+	}
+
+	deniedContext := baseContext()
+	deniedContext["mode"] = "enforce"
+	deniedContext["grant"] = map[string]any{
+		"allowed": false, "code": "E_REALM_DENIED", "reason": "grant_expired",
+	}
+	denied := evaluateJSON(t, cross, deniedContext)
+	if denied["allowed"] != false || code(denied) != "E_REALM_DENIED" || reason(denied) != "grant_expired" {
+		t.Fatalf("denied cross-realm: %#v", denied)
+	}
+
+	observeContext := baseContext()
+	observeContext["grant"] = map[string]any{
+		"allowed": false, "code": "E_REALM_DENIED", "reason": "grant_expired",
+	}
+	observed := evaluateJSON(t, cross, observeContext)
+	if observed["allowed"] != true || observed["decision"] != "would-deny" {
+		t.Fatalf("observe cross-realm: %#v", observed)
 	}
 }
 

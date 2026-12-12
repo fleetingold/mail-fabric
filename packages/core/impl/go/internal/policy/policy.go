@@ -26,6 +26,9 @@ const Version = 1
 // Capability is the capability name that gates the policy field.
 const Capability = "policy/1"
 
+// DefaultMode is the evaluator default when the caller does not name a mode.
+const DefaultMode = "observe"
+
 var (
 	roleNameRE    = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
 	realmRE       = regexp.MustCompile(`^[a-z][a-z0-9-]{2,31}$`)
@@ -43,16 +46,22 @@ var builtinTopics = map[string]bool{
 // Info is the l2.policy.info result.
 func Info() map[string]any {
 	return map[string]any{
-		"v":            Version,
-		"capability":   Capability,
-		"modes":        []string{"off", "observe"},
-		"default_mode": "observe",
-		"enforce":      "NOT_IMPLEMENTED",
-		"grant":        "NOT_IMPLEMENTED",
-		"lease":        "CALLER_PROVIDED_VIEW",
-		"registry":     "CALLER_PROVIDED_VIEW",
-		"note":         "policy/1 observe/additive slice; no grant, lease or enforce implementation; R1-R4 always reject",
+		"v":                   Version,
+		"capability":          Capability,
+		"modes":               []string{"off", "observe", "enforce"},
+		"default_mode":        DefaultMode,
+		"enforce":             "IMPLEMENTED",
+		"grant":               "LOCAL_STORE_ONLY",
+		"grant_rik_signature": "NOT_IMPLEMENTED",
+		"lease":               "CALLER_PROVIDED_VIEW",
+		"registry":            "CALLER_PROVIDED_VIEW",
+		"note":                "policy/1 off/observe/enforce; R1-R4 always reject; cross-realm grants are local-store records, RIK signature verification is not implemented",
 	}
+}
+
+// ValidMode reports whether mode is one of the three migration states.
+func ValidMode(mode string) bool {
+	return mode == "off" || mode == "observe" || mode == "enforce"
 }
 
 // InputError is a malformed control payload (E_PROTO). Policy-level denials are
@@ -103,17 +112,11 @@ func Evaluate(payload json.RawMessage) (any, error) {
 }
 
 func evaluate(envelope, context map[string]any) (any, error) {
-	mode := "observe"
+	mode := DefaultMode
 	if raw, ok := context["mode"]; ok {
 		text, ok := raw.(string)
-		if !ok {
-			return nil, &InputError{Code: "E_PROTO", Message: "context.mode must be off or observe"}
-		}
-		if text == "enforce" {
-			return nil, &InputError{Code: "E_UNSUPPORTED", Message: "enforce mode is NOT_IMPLEMENTED in the observe slice"}
-		}
-		if text != "off" && text != "observe" {
-			return nil, &InputError{Code: "E_PROTO", Message: "context.mode must be off or observe"}
+		if !ok || !ValidMode(text) {
+			return nil, &InputError{Code: "E_PROTO", Message: "context.mode must be off, observe or enforce"}
 		}
 		mode = text
 	}
@@ -244,14 +247,33 @@ func evaluate(envelope, context map[string]any) (any, error) {
 		return decide(mode, "E_REALM_DENIED", "sender_realm_not_local", checks, audit, false, false), nil
 	}
 	if crossRealm {
-		checks["realm"] = "cross_realm_grant_required"
-		reason := "grant_missing"
-		if parsed.grantID != "" {
-			// Grant evaluation is deferred by O9; even a syntactically valid
-			// grant reference stays fail-closed.
-			reason = "grant_not_implemented"
+		// Cross-realm role delivery requires a grant. The grant is resolved by the
+		// caller from the local grant store and passed as a decision; a grant_id
+		// alone proves nothing. RIK signature verification is NOT implemented in
+		// this slice, so a grant is only as trustworthy as the local store.
+		grant, hasGrant := objectField(context, "grant")
+		if !hasGrant {
+			checks["realm"] = "cross_realm_grant_required"
+			reason := "grant_missing"
+			if parsed.grantID != "" {
+				reason = "grant_unchecked"
+			}
+			return decide(mode, "E_REALM_DENIED", reason, checks, audit, false, false), nil
 		}
-		return decide(mode, "E_REALM_DENIED", reason, checks, audit, false, false), nil
+		if boolValue(grant["allowed"]) != true {
+			checks["realm"] = "cross_realm_grant_denied"
+			code := "E_REALM_DENIED"
+			if text, ok := grant["code"].(string); ok && text != "" {
+				code = text
+			}
+			reason := "grant_denied"
+			if text, ok := grant["reason"].(string); ok && text != "" {
+				reason = text
+			}
+			return decide(mode, code, reason, checks, audit, false, false), nil
+		}
+		checks["realm"] = "cross_realm_granted"
+		return decide(mode, "", "", checks, audit, false, false), nil
 	}
 	checks["realm"] = "same_realm"
 
@@ -354,7 +376,10 @@ func decide(mode, code, reason string, checks map[string]any, audit []any, hard,
 		result["allowed"] = true
 		return result
 	}
-	denied := hard
+	// `hard` failures (R1-R4, unknown version, malformed policy, registry
+	// unavailable) deny in every mode. Authorization failures deny only in
+	// enforce mode; in observe they are recorded as would-deny and pass.
+	denied := hard || mode == "enforce"
 	kind := "would-deny"
 	if denied {
 		kind = "deny"
@@ -465,33 +490,42 @@ func stringSet(value any) map[string]bool {
 }
 
 func stringSlice(value any) []string {
-	items, ok := value.([]any)
-	if !ok {
+	// A JSON-decoded view yields []any, but a Go caller (the transport gate with
+	// registry.PolicyView) hands over []string. Accept both: silently reading nil
+	// here would turn a populated topic scope into "everything denied".
+	switch items := value.(type) {
+	case []string:
+		return append([]string{}, items...)
+	case []any:
+		out := make([]string, 0, len(items))
+		for _, item := range items {
+			if text, ok := item.(string); ok {
+				out = append(out, text)
+			}
+		}
+		return out
+	default:
 		return nil
 	}
-	out := make([]string, 0, len(items))
-	for _, item := range items {
-		if text, ok := item.(string); ok {
-			out = append(out, text)
-		}
-	}
-	return out
 }
 
 func stringSliceStrict(value any) ([]string, bool) {
-	items, ok := value.([]any)
-	if !ok {
+	switch items := value.(type) {
+	case []string:
+		return append([]string{}, items...), true
+	case []any:
+		out := make([]string, 0, len(items))
+		for _, item := range items {
+			text, ok := item.(string)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, text)
+		}
+		return out, true
+	default:
 		return nil, false
 	}
-	out := make([]string, 0, len(items))
-	for _, item := range items {
-		text, ok := item.(string)
-		if !ok {
-			return nil, false
-		}
-		out = append(out, text)
-	}
-	return out, true
 }
 
 func contains(items []string, want string) bool {

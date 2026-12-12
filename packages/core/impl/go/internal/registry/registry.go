@@ -24,31 +24,31 @@ import (
 	"strings"
 	"time"
 
-	"mailfabric.local/impl-go/internal/transport"
+	"mailfabric.local/impl-go/internal/strictjson"
 )
 
 const (
-	Format                   = "mf-registry/1"
-	FileName                 = "registry.json"
-	DefaultLeaseTTLMS  int64 = 60_000
-	MinLeaseTTLMS      int64 = 1_000
-	MaxLeaseTTLMS      int64 = 24 * 60 * 60 * 1000
-	ClockSkewMS        int64 = 5 * 60 * 1000
+	Format                        = "mf-registry/1"
+	FileName                      = "registry.json"
+	DefaultLeaseTTLMS       int64 = 60_000
+	MinLeaseTTLMS           int64 = 1_000
+	MaxLeaseTTLMS           int64 = 24 * 60 * 60 * 1000
+	ClockSkewMS             int64 = 5 * 60 * 1000
 	MinTombstoneRetentionMS int64 = 180 * 24 * 60 * 60 * 1000
-	MaxGrantValidityMS int64 = 3650 * 24 * 60 * 60 * 1000
-	MaxTopics                = 64
-	MaxAudit                 = 10_000
-	MaxAuditAgeMS      int64 = 180 * 24 * 60 * 60 * 1000
+	MaxGrantValidityMS      int64 = 3650 * 24 * 60 * 60 * 1000
+	MaxTopics                     = 64
+	MaxAudit                      = 10_000
+	MaxAuditAgeMS           int64 = 180 * 24 * 60 * 60 * 1000
 )
 
 var (
-	roleRE       = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
-	realmRE      = regexp.MustCompile(`^[a-z][a-z0-9-]{2,31}$`)
-	principalRE  = regexp.MustCompile(`^[a-z][a-z0-9-]{2,127}$`)
-	customTopicRE = regexp.MustCompile(`^x-[a-z0-9]+-[a-z0-9-]{1,48}$`)
-	leaseRE      = regexp.MustCompile(`^lease-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-	grantRE      = regexp.MustCompile(`^grant-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-	timestampInRE = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?:Z|[+-]\d{2}:\d{2})$`)
+	roleRE               = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
+	realmRE              = regexp.MustCompile(`^[a-z][a-z0-9-]{2,31}$`)
+	principalRE          = regexp.MustCompile(`^[a-z][a-z0-9-]{2,127}$`)
+	customTopicRE        = regexp.MustCompile(`^x-[a-z0-9]+-[a-z0-9-]{1,48}$`)
+	leaseRE              = regexp.MustCompile(`^lease-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	grantRE              = regexp.MustCompile(`^grant-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	timestampInRE        = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?:Z|[+-]\d{2}:\d{2})$`)
 	timestampCanonicalRE = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$`)
 )
 
@@ -299,7 +299,7 @@ func Load(stateDir string) (*Store, *Error) {
 		}
 		return nil, newError("E_UNAVAILABLE", "registry_unreadable", "registry store cannot be read", true)
 	}
-	if err := transport.ValidateStrictJSON(raw, transport.MaxJSONDepth); err != nil {
+	if err := strictjson.Validate(raw, strictjson.MaxDepth); err != nil {
 		return nil, corrupt(err.Error())
 	}
 	top, regErr := rawMap(raw, "registry store")
