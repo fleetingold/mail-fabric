@@ -2,7 +2,7 @@
 
 **Status**: implemented locally in worktree `mail-fabric-rust-parity`, branch
 `feat/rust-transport-parity`, based on master `21a8bea`; implementation commit
-`e48a44f`. Not pushed.
+`e48a44f`, follow-up POSIX state-dir mode fix `1aaacb9`. Not pushed.
 Protocol untouched: `spec/` is unchanged, wire `mf/0`, release `mf/1.0.0`.
 
 This slice closes the three Rust gaps recorded in §14 of `docs/transport-v0.md`:
