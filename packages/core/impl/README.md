@@ -24,7 +24,8 @@ skeleton). The frozen protocol release is `mf/1.0.0` (wire `mf/0`).
 ## Common rules
 
 - TCP binds loopback only (`tcp://127.0.0.1:<port>`); wildcard/public binds are refused.
-  The Windows named pipe uses `PIPE_REJECT_REMOTE_CLIENTS` (default DACL); Unix sockets are
+  The Windows named pipe uses `PIPE_REJECT_REMOTE_CLIENTS` and, in Node/Go, a protected DACL
+  for the current user and LOCAL SYSTEM (Rust keeps the default DACL); Unix sockets are
   local filesystem sockets with a stale-socket check.
 - TLS is server-authenticated only: server `--tls-cert/--tls-key`, client `--tls-ca` pinned
   root, hostname/IP verification, TLS 1.2 floor; no client certificate/mTLS. QUIC is

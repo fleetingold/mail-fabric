@@ -129,8 +129,9 @@ Current guarantees and limits:
 
 - **Early P2 skeleton, not production, not audited.** Interfaces other than the frozen
   protocol may change before 1.0.
-- Named pipe and Unix socket coverage is per implementation and platform: Rust named
-  pipe/Unix socket are not implemented; Windows named pipe ACL hardening is future work.
+- Named pipe and Unix socket coverage is per implementation and platform: Node and Go
+  enforce a protected Windows named-pipe DACL (current user + LOCAL SYSTEM, verified on the
+  live pipe); Rust named pipe keeps the default DACL and Rust ACL hardening is not claimed.
 - Journal rotation/retention/compaction is Node/Go only and disabled by default; Rust keeps
   the single-file journal with startup recovery. Enabling retention bounds the dedup/replay
   window to the retained segments. See

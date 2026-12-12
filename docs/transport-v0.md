@@ -36,11 +36,20 @@ boundary rule "listen only on a Unix socket or loopback" (`spec/protocol-v0.md` 
 is not the production local API; the production target remains a named pipe or Unix socket.
 
 **Named pipe:** Node, Go and Rust implement a byte-mode Windows named pipe with
-`PIPE_REJECT_REMOTE_CLIENTS`. Windows caps one pipe name at **255 concurrent instances**;
-the 1000-connection bench is therefore reported `NOT_IMPLEMENTED` for named pipes rather
-than approximated with a different mechanism. The Rust binding is a minimal direct
-`kernel32` wrapper (CreateNamedPipeW/ConnectNamedPipe/CreateFileW/ReadFile/WriteFile); it
-reuses the same frame, hello, envelope admission and journal layers as every other binding.
+`PIPE_REJECT_REMOTE_CLIENTS`. Node and Go create every instance with an explicit protected
+DACL that grants full control only to the current user and LOCAL SYSTEM; Everyone,
+ANONYMOUS LOGON and any inherited/default ACE (including a dynamic logon-session SID) are
+absent, and the live DACL is read back and checked. Go passes the descriptor to
+`CreateNamedPipeW` atomically; Node has no create-time `SECURITY_ATTRIBUTES` API, so it
+opens the live pipe with owner `READ_CONTROL|WRITE_DAC` rights through a bundled native
+helper immediately after `listen()`, sets a protected DACL, reads it back, and verifies it
+(with a short documented window; see `docs/pipe-acl-20261213.md`). Rust keeps the process
+default DACL and reports named-pipe ACL hardening `NOT_IMPLEMENTED`. Windows caps one pipe
+name at **255 concurrent instances**; the 1000-connection bench is therefore reported
+`NOT_IMPLEMENTED` for named pipes rather than approximated with a different mechanism. The
+Rust binding is a minimal direct `kernel32` wrapper
+(CreateNamedPipeW/ConnectNamedPipe/CreateFileW/ReadFile/WriteFile); it reuses the same
+frame, hello, envelope admission and journal layers as every other binding.
 Node↔Rust and Go↔Rust named-pipe interop is measured in both directions on 2026-12-13
 (§15).
 
@@ -402,8 +411,12 @@ is the only writer; stop the server before applying maintenance against a live d
 ## 12. Known limits and security boundaries
 
 - TCP binds only `127.0.0.1`; wildcard/public binds are refused.
-- Named pipe sets `PIPE_REJECT_REMOTE_CLIENTS` but uses the process default DACL; explicit
-  ACL hardening and client impersonation are later work.
+- Named pipe sets `PIPE_REJECT_REMOTE_CLIENTS`; Node and Go also enforce a protected DACL
+  for the current user and LOCAL SYSTEM (verified against the live pipe in
+  `docs/pipe-acl-20261213.md`). Node applies it after `listen()` and therefore has a short
+  pre-DACL window; Go creates each instance with the descriptor. Rust keeps the process
+  default DACL (`NOT_IMPLEMENTED` for ACL hardening), and client impersonation is not done
+  by any implementation.
 - Go named-pipe deadline methods are no-ops (synchronous `ReadFile`/`WriteFile` cannot be
   cancelled by a deadline); the bench and L3 cases do not depend on them.
 - Unix-socket file cleanup is best-effort; a stale socket is removed only when it is a
@@ -535,8 +548,9 @@ stays `mf/0` (`mf/1.0.0`). Rust adds:
   implemented directly over `kernel32` (CreateNamedPipeW / ConnectNamedPipe / CreateFileW /
   ReadFile / WriteFile / CloseHandle). It reuses the same frame codec, hello handshake,
   Ed25519 certificate/SAK admission, replay cache and one-fsync dedup+spool journal as the
-  TCP bindings. Limits are the Node/Go ones: default process DACL, no TLS over the pipe,
-  no readable/write deadline on synchronous pipe I/O, and the Windows 255-instance cap.
+  TCP bindings. Limits are: Rust uses the process default DACL (Node applies the protected
+  DACL after `listen()`, Go passes it to `CreateNamedPipeW`), no TLS over the pipe, no
+  readable/write deadline on synchronous pipe I/O, and the Windows 255-instance cap.
 - `unix://<absolute-path>` on POSIX, using `std::os::unix::net`; a stale socket is removed
   only when it is a socket, a non-socket path is refused. TLS is not layered over a Unix
   socket. Windows builds report this binding `NOT_IMPLEMENTED`.
@@ -585,5 +599,5 @@ profile and harness now include Rust named-pipe rows; the Rust Unix row is expli
 `NOT_RUN` on Windows instead of being assigned invented numbers.
 
 **Still out of scope**: QUIC, Rust mTLS/client certificates, peer/topic/principal
-authorization, journal retention/rotation for Rust, ACL hardening/impersonation on the
-named pipe, Unix runtime interop, and any production deployment or push.
+authorization, journal retention/rotation for Rust, Rust named-pipe ACL hardening, client
+impersonation on the named pipe, Unix runtime interop, and any production deployment or push.

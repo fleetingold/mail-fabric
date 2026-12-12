@@ -4,11 +4,14 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 
 import { encodeFrame, FrameDecoder, MAX_FRAME_BYTES } from "../src/transport/frame.mjs";
 import { Journal, JournalError, JOURNAL_FILE } from "../src/transport/journal.mjs";
@@ -22,6 +25,10 @@ import { parseStrictJson, StrictJsonError } from "../src/transport/strict-json.m
 import { TrustStore, validateEnvelopeChain } from "../src/transport/trust.mjs";
 import { Outbox, deliver } from "../src/transport/outbox.mjs";
 import { ReceiptStore } from "../src/transport/receipt.mjs";
+import {
+  assertHardenedAcl,
+  namedPipeAclState,
+} from "../src/transport/pipe-acl.mjs";
 import {
   makeRik,
   makeIdentity,
@@ -39,6 +46,29 @@ import { issueClientCert, makeTestCa, writeClientMaterial, writeTlsMaterial } fr
 
 function tempDir(tag) {
   return fs.mkdtempSync(path.join(os.tmpdir(), `mf-node-${tag}-`));
+}
+
+const execFileAsync = promisify(execFile);
+const aclProbeScript = path.join(path.dirname(fileURLToPath(import.meta.url)), "pipe-acl-probe.ps1");
+
+async function runAclProbe(pipePath, restrictSid) {
+  const { stdout } = await execFileAsync(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      aclProbeScript,
+      "-PipePath",
+      pipePath,
+      "-RestrictSid",
+      restrictSid,
+    ],
+    { encoding: "utf8", timeout: 30000 }
+  );
+  return JSON.parse(stdout.trim());
 }
 
 function makeTrust(riks) {
@@ -692,6 +722,104 @@ test("named pipe server accepts, dedups and stops cleanly", { skip: process.plat
       assert.equal((await client.sendEnvelope(envelope)).payload.state, "duplicate");
     } finally {
       client.close();
+    }
+  } finally {
+    if (server) await server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("named pipe ACL verifier rejects broad or incomplete DACLs", () => {
+  const userSid = "S-1-5-21-1111111111-2222222222-3333333333-1001";
+  const allow = (sid) => ({ type: "Allow", rights: 0x1f01ff, sid });
+  assert.doesNotThrow(() =>
+    assertHardenedAcl(
+      { sddl: `D:PAI(A;;FA;;;SY)(A;;FA;;;${userSid})`, aces: [allow("S-1-5-18"), allow(userSid)] },
+      userSid
+    )
+  );
+  assert.throws(
+    () =>
+      assertHardenedAcl(
+        { sddl: "D:PAI(A;;FA;;;SY)(A;;FR;;;WD)", aces: [allow("S-1-5-18"), allow("S-1-1-0")] },
+        userSid
+      ),
+    /unexpected SID S-1-1-0/
+  );
+  assert.throws(
+    () =>
+      assertHardenedAcl(
+        { sddl: "D:(A;;FA;;;SY)(A;;FA;;;" + userSid + ")", aces: [allow("S-1-5-18"), allow(userSid)] },
+        userSid
+      ),
+    /not protected/
+  );
+  assert.throws(
+    () => assertHardenedAcl({ sddl: "D:PAI(A;;FA;;;SY)", aces: [allow("S-1-5-18")] }, userSid),
+    /does not grant|wrong ACE count/
+  );
+});
+
+test("named pipe live DACL grants only the current user and SYSTEM", { skip: process.platform !== "win32" }, async () => {
+  const rik = makeRik("win-a", "rik-win-a-1");
+  const identity = makeIdentity({ rik, subject: { kind: "session", id: SESSION_ID } });
+  const trust = makeTrust([rik]);
+  const dir = tempDir("pipe-acl");
+  const name = `mf-node-acl-${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
+  let server = null;
+  try {
+    server = await startServer({ listen: `pipe://${name}`, stateDir: dir, trust, realm: "wsl-b" });
+    const parsed = parseEndpoint(server.endpoint, { role: "connect" });
+    const first = await namedPipeAclState(parsed.path);
+    const userSid = first.userSid;
+    const allowed = new Set([userSid, "S-1-5-18"]);
+    const check = (state) => {
+      assert.equal(state.userSid, userSid, "ACL helper reported a different user SID");
+      assert.match(state.sddl, /D:P/, `pipe DACL is not protected: ${state.sddl}`);
+      assert.equal(
+        state.aces.length,
+        allowed.size,
+        `pipe DACL has the wrong ACE count: ${state.sddl} ${JSON.stringify(state.aces)}`
+      );
+      for (const ace of state.aces) {
+        assert.equal(ace.type, "Allow", `unexpected ACE type in ${state.sddl}`);
+        assert.ok(allowed.has(ace.sid), `unexpected SID ${ace.sid} in ${state.sddl}`);
+        assert.equal((ace.rights & 0x1f01ff) >>> 0, 0x1f01ff, `ACE for ${ace.sid} is not full control`);
+      }
+      for (const sid of allowed) {
+        assert.ok(state.aces.some((ace) => ace.sid === sid), `DACL does not grant ${sid}: ${state.sddl}`);
+      }
+    };
+
+    check(first);
+
+    // A same-user client must still be able to speak the protocol.
+    const envelope = makeEnvelope(identity, { body: "named pipe ACL" });
+    const client = await TransportClient.connect({ endpoint: server.endpoint });
+    try {
+      assert.equal((await client.sendEnvelope(envelope)).payload.state, "accepted");
+      assert.equal((await client.sendEnvelope(envelope)).payload.state, "duplicate");
+    } finally {
+      client.close();
+    }
+
+    // A client connection makes libuv create the next pipe instance; it must
+    // carry the protected DACL too, not fall back to the process default.
+    check(await namedPipeAclState(parsed.path));
+
+    // Real client opens under restricted tokens: the authorized SID (SYSTEM)
+    // still opens, while Everyone / ANONYMOUS LOGON / BUILTIN\Users are denied
+    // by the live DACL with ERROR_ACCESS_DENIED. A non-SYSTEM test runner may
+    // lack SeImpersonatePrivilege; MF_SKIP_ACL_PROBE=1 covers its apply/verify
+    // path, while the denial half runs in the SYSTEM and Go test runs.
+    if (process.env.MF_SKIP_ACL_PROBE !== "1") {
+      const systemProbe = await runAclProbe(parsed.path, "S-1-5-18");
+      assert.deepEqual(systemProbe, { opened: true }, `SYSTEM-restricted token probe: ${JSON.stringify(systemProbe)}`);
+      for (const sid of ["S-1-1-0", "S-1-5-7", "S-1-5-32-545"]) {
+        const denied = await runAclProbe(parsed.path, sid);
+        assert.equal(denied.opened, false, `token restricted to ${sid} opened the pipe: ${JSON.stringify(denied)}`);
+        assert.equal(denied.error, 5, `token restricted to ${sid} failed with ${JSON.stringify(denied)}, want ACCESS_DENIED`);
+      }
     }
   } finally {
     if (server) await server.close();

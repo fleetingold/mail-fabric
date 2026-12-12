@@ -375,18 +375,18 @@ export async function startServer({
       server.listen({ host: parsed.host, port: parsed.port, backlog: 4096 }, resolve);
     } else {
       server.listen(parsed.path, resolve);
-      if (parsed.kind === "pipe") {
-        // Tighten the DACL immediately after the pipe exists. A failure here is
-        // fatal: never keep serving a pipe with the process default DACL.
-        try {
-          hardenNamedPipeAcl(parsed.path);
-        } catch (err) {
-          server.close(() => {});
-          reject(err);
-        }
-      }
     }
   });
+  if (parsed.kind === "pipe") {
+    // Harden after the pipe exists, then verify the live DACL. A failure here
+    // is fatal: never keep serving a pipe with the process default DACL.
+    try {
+      await hardenNamedPipeAcl(parsed.path);
+    } catch (err) {
+      await new Promise((resolve) => server.close(() => resolve()));
+      throw err;
+    }
+  }
   const actual = server.address();
   const actualEndpoint = canonicalEndpoint(parsed, actual.port);
 

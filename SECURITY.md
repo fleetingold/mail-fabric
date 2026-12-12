@@ -99,8 +99,11 @@ These are documented limitations, not vulnerabilities by themselves:
   server-authenticated only.
 - Servers bind loopback only; public/wildcard binds are refused.
 - QUIC is `NOT_IMPLEMENTED` and `quic://` fails closed.
-- The Windows named pipe keeps the process default DACL; explicit ACL hardening is future
-  work. Unix-socket permissions are filesystem permissions.
+- Node and Go create Windows named pipes with a protected DACL for the current user and
+  LOCAL SYSTEM, with Everyone/ANONYMOUS LOGON absent; the live DACL is read back and checked
+  (`docs/pipe-acl-20261213.md`). Node applies it after `listen()`, so a short pre-DACL window
+  remains. Rust keeps the process default DACL. Unix-socket permissions are filesystem
+  permissions.
 - Rust TLS uses rustls with the pure-Rust RustCrypto provider. It is test/P2-grade and is
   not a FIPS or audited-production claim.
 - The boundary guard is a static source/metadata scan, not a sandbox or a runtime

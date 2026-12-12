@@ -78,8 +78,9 @@ func bindingMatrix() map[string]BindingInfo {
 			Endpoint: "pipe://<name>",
 			TLS:      "off",
 			Note: "Windows named pipe; L3 interop and the 1/100-connection bench run on this host. " +
-				"Windows caps one pipe name at 255 concurrent instances, so 1000 is not run. " +
-				"TLS is not layered over a named pipe.",
+				"Every instance is created with a protected DACL for the current user + LOCAL SYSTEM " +
+				"(PIPE_REJECT_REMOTE_CLIENTS). Windows caps one pipe name at 255 concurrent instances, " +
+				"so 1000 is not run. TLS is not layered over a named pipe.",
 		}
 	}
 	return matrix

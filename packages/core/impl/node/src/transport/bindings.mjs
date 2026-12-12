@@ -50,6 +50,8 @@ export const BINDINGS = {
         skeleton: false,
         note:
           "Windows named pipe; L3 interop and the 1/100-connection bench run on this host. " +
+          "An explicit protected DACL (current user + LOCAL SYSTEM) is applied after listen " +
+          "and verified on the live pipe; PIPE_REJECT_REMOTE_CLIENTS. " +
           "Windows caps one pipe name at 255 concurrent instances, so 1000 is not run. " +
           "TLS is not layered over a named pipe.",
       }
