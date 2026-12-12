@@ -17,6 +17,8 @@ import { checkGrant, loadRegistry, policyView } from "../registry.mjs";
 import { evaluatePolicy } from "../policy.mjs";
 import { recordDecision } from "../policy-state.mjs";
 
+// TODO(policy/1, P4): verify the receiving realm's grant against an RIK-signed
+// record from the issuing realm. Until then inbound cross-realm is fail-closed.
 const RIK_GRANT_REASON = "grant_rik_verification_not_implemented";
 
 function registryView(stateDir, nowIso) {

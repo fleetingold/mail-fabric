@@ -310,6 +310,11 @@ function signedFields(envelope) {
     "nonce",
     "headers",
     "ext",
+    // policy/1 additive field: authorization material MUST be signature-covered,
+    // or an on-path party could rewrite role/lease/epoch/topic_scope after the
+    // sender signed it. Envelopes without `policy` canonicalize unchanged, so
+    // frozen mf/0 vectors keep verifying.
+    "policy",
   ];
   const signed = {};
   for (const field of ordered) {

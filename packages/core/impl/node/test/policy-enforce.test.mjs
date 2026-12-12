@@ -6,9 +6,13 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 
 import { evaluatePolicy, policyInfo } from "../src/policy.mjs";
 import { createPolicyGate } from "../src/transport/policy-gate.mjs";
@@ -18,11 +22,13 @@ import { startServer } from "../src/transport/server.mjs";
 import { TransportClient } from "../src/transport/client.mjs";
 import { Outbox, deliver } from "../src/transport/outbox.mjs";
 import { TrustStore } from "../src/transport/trust.mjs";
+import { canonicalizeBytes } from "../src/jcs.mjs";
 import {
   makeIdentity,
   makeRik,
   makeEnvelope,
   trustDocument,
+  SIGNED_FIELDS,
   SESSION_ID,
 } from "../../../conformance/l3/fixtures.mjs";
 
@@ -34,6 +40,8 @@ const GRANT = "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70";
 const T0 = "2026-12-13T04:00:00.000Z";
 const T1 = "2026-12-13T04:00:30.000Z";
 const RIK_KEY_ID = "rik-win-a-1";
+const MAIN = fileURLToPath(new URL("../src/main.mjs", import.meta.url));
+const execFileAsync = promisify(execFile);
 const RIK_FINGERPRINT = "SHA256:0000000000000000000000000000000000000000000=";
 
 function tempDir(t) {
@@ -73,17 +81,51 @@ function envelope(overrides = {}) {
 }
 
 // A registry store with `main` owned by HOLDER, one active lease.
-function seededRegistry(dir, { topics = ["task", "info"] } = {}) {
-  initRegistry(dir, { realm: REALM, now: T0 });
+function seededRegistry(dir, { topics = ["task", "info"], holder = HOLDER, now = T0, ttlMs = null } = {}) {
+  initRegistry(dir, { realm: REALM, now });
   runRegistryOp(dir, "lease-claim", {
     role: "main",
-    holder: HOLDER,
+    holder,
     expected_epoch: 0,
     topics,
     lease_id: LEASE,
-    now: T0,
+    now,
+    ...(ttlMs === null ? {} : { ttl_ms: ttlMs }),
   });
   return dir;
+}
+
+// A live-time registry for tests that run the real server with its own clock:
+// the fixed T0 lease would be expired by the time the transport test executes.
+function liveRegistry(t, holder = SESSION_ID) {
+  const dir = tempDir(t);
+  return seededRegistry(dir, { holder, now: new Date().toISOString(), ttlMs: 60 * 60 * 1000 });
+}
+
+// Fixtures sign the v0 field set; a policy/1 envelope must also sign `policy`
+// so the server's verify step (which includes the additive field) accepts it.
+function signEnvelopeWithPolicy(env, identity) {
+  const signed = {};
+  for (const field of SIGNED_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(env, field)) signed[field] = env[field];
+  }
+  signed.policy = env.policy;
+  env.sig = {
+    alg: "Ed25519",
+    key_id: identity.keyId,
+    value: crypto.sign(null, canonicalizeBytes(signed), identity.sak.privateKey).toString("base64url"),
+  };
+  return env;
+}
+
+function policyEnvelope(identity, overrides = {}) {
+  const env = makeEnvelope(identity, {
+    to: { realm: REALM, kind: "role", id: "main" },
+    topic: "task",
+    policy: policy({ topic_scope: ["task"] }),
+    ...overrides,
+  });
+  return signEnvelopeWithPolicy(env, identity);
 }
 
 function gateFrom(dir, mode, overrides = {}) {
@@ -517,6 +559,175 @@ test("server accept path: a registry is required for role traffic in enforce", a
       ["E_UNAVAILABLE", "E_ROLE_FORBIDDEN"].includes(ack.payload.code),
       `expected a fail-closed code, got ${ack.payload.code}`
     );
+  } finally {
+    await server.close();
+  }
+});
+
+test("server hello advertises policy/1 only when a mode is enabled", async (t) => {
+  const rik = makeRik(REALM, RIK_KEY_ID);
+  const trust = new TrustStore(trustDocument([rik]));
+  for (const [mode, expected] of [
+    ["off", false],
+    ["observe", true],
+    ["enforce", true],
+  ]) {
+    const dir = liveRegistry(t);
+    const server = await startServer({ stateDir: dir, trust, realm: REALM, policyMode: mode });
+    try {
+      assert.equal(server.policy.mode, mode);
+      assert.equal(server.policy.capabilities.includes("policy/1"), expected, `${mode}: server declaration`);
+      const client = await TransportClient.connect({ endpoint: server.endpoint });
+      try {
+        assert.equal(
+          client.hello.capabilities.includes("policy/1"),
+          expected,
+          `${mode}: hello capabilities ${JSON.stringify(client.hello.capabilities)}`
+        );
+      } finally {
+        client.close();
+      }
+    } finally {
+      await server.close();
+    }
+  }
+});
+
+test("server accept path: a bound policy/1 envelope is accepted; a forged role is only blocked in enforce", async (t) => {
+  const rik = makeRik(REALM, RIK_KEY_ID);
+  const identity = makeIdentity({ rik, subject: { kind: "session", id: SESSION_ID } });
+  const forgedIdentity = makeIdentity({ rik, subject: { kind: "session", id: OTHER_HOLDER } });
+  const trust = new TrustStore(trustDocument([rik]));
+  const valid = policyEnvelope(identity);
+  const forged = policyEnvelope(forgedIdentity);
+
+  for (const [mode, forgedState] of [
+    ["observe", "accepted"],
+    ["enforce", "rejected"],
+  ]) {
+    const dir = liveRegistry(t);
+    const server = await startServer({ stateDir: dir, trust, realm: REALM, policyMode: mode });
+    try {
+      // The sender declares policy/1 in its hello; without it R2 rejects the
+      // envelope even though the signature and policy block are valid.
+      const client = await TransportClient.connect({
+        endpoint: server.endpoint,
+        capabilities: ["ack", "dedup", "policy/1"],
+      });
+      try {
+        const validAck = await client.sendEnvelope(valid);
+        assert.equal(validAck.payload.state, "accepted", `${mode}: ${JSON.stringify(validAck)}`);
+        const forgedAck = await client.sendEnvelope(forged);
+        assert.equal(forgedAck.payload.state, forgedState, `${mode}: ${JSON.stringify(forgedAck)}`);
+        if (mode === "enforce") assert.equal(forgedAck.payload.code, "E_ROLE_FORBIDDEN");
+      } finally {
+        client.close();
+      }
+    } finally {
+      await server.close();
+    }
+  }
+});
+
+test("server accept path: R2 rejects a policy/1 envelope from a peer that did not declare the capability", async (t) => {
+  const rik = makeRik(REALM, RIK_KEY_ID);
+  const identity = makeIdentity({ rik, subject: { kind: "session", id: SESSION_ID } });
+  const trust = new TrustStore(trustDocument([rik]));
+  const dir = liveRegistry(t);
+  const server = await startServer({ stateDir: dir, trust, realm: REALM, policyMode: "observe" });
+  try {
+    // Default client capabilities deliberately omit policy/1.
+    const client = await TransportClient.connect({ endpoint: server.endpoint });
+    try {
+      const ack = await client.sendEnvelope(policyEnvelope(identity));
+      assert.equal(ack.payload.state, "rejected", JSON.stringify(ack));
+      assert.equal(ack.payload.code, "E_UNSUPPORTED");
+    } finally {
+      client.close();
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+test("server accept path: R3 pinned policy/1 rejects a peer without it, even for session traffic", async (t) => {
+  const rik = makeRik(REALM, RIK_KEY_ID);
+  const identity = makeIdentity({ rik, subject: { kind: "session", id: SESSION_ID } });
+  const trust = new TrustStore(trustDocument([rik]));
+  const dir = liveRegistry(t);
+  const server = await startServer({
+    stateDir: dir,
+    trust,
+    realm: REALM,
+    policyMode: "enforce",
+    requiredCapabilities: ["policy/1"],
+  });
+  try {
+    const client = await TransportClient.connect({ endpoint: server.endpoint });
+    try {
+      const ack = await client.sendEnvelope(
+        makeEnvelope(identity, { to: { realm: REALM, kind: "session", id: HOLDER } })
+      );
+      assert.equal(ack.payload.state, "rejected", JSON.stringify(ack));
+      assert.equal(ack.payload.code, "E_POLICY");
+    } finally {
+      client.close();
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+test("transport-send applies the policy gate after hello and does not put a denied envelope on the wire", async (t) => {
+  const rik = makeRik(REALM, RIK_KEY_ID);
+  const identity = makeIdentity({ rik, subject: { kind: "session", id: SESSION_ID } });
+  const forgedIdentity = makeIdentity({ rik, subject: { kind: "session", id: OTHER_HOLDER } });
+  const trust = new TrustStore(trustDocument([rik]));
+  const dir = liveRegistry(t);
+  const server = await startServer({ stateDir: dir, trust, realm: REALM, policyMode: "enforce" });
+  const validFile = path.join(dir, "send-valid.json");
+  const forgedFile = path.join(dir, "send-forged.json");
+  fs.writeFileSync(validFile, `${JSON.stringify(policyEnvelope(identity))}\n`);
+  fs.writeFileSync(forgedFile, `${JSON.stringify(policyEnvelope(forgedIdentity))}\n`);
+
+  const sendArgs = (file) => [
+    "transport-send",
+    "--endpoint",
+    server.endpoint,
+    "--envelope-file",
+    file,
+    "--state-dir",
+    dir,
+    "--policy-mode",
+    "enforce",
+    "--realm",
+    REALM,
+  ];
+  try {
+    const allowed = await execFileAsync(process.execPath, [MAIN, ...sendArgs(validFile)], {
+      encoding: "utf8",
+      timeout: 15000,
+    });
+    const allowedOut = JSON.parse(allowed.stdout);
+    assert.equal(allowedOut.ok, true, allowed.stdout);
+    assert.equal(server.journal.list().length, 1, "the allowed envelope reaches the journal");
+
+    let deniedError = null;
+    try {
+      await execFileAsync(process.execPath, [MAIN, ...sendArgs(forgedFile)], {
+        encoding: "utf8",
+        timeout: 15000,
+      });
+    } catch (err) {
+      deniedError = err;
+    }
+    assert.ok(deniedError, "the forged send must exit non-zero");
+    assert.equal(deniedError.code, 2, deniedError.stderr || deniedError.stdout);
+    const denied = JSON.parse(deniedError.stdout);
+    assert.equal(denied.ok, false);
+    assert.equal(denied.policy.mode, "enforce");
+    assert.equal(denied.error.code, "E_ROLE_FORBIDDEN");
+    assert.equal(server.journal.list().length, 1, "a locally denied envelope is never sent");
   } finally {
     await server.close();
   }

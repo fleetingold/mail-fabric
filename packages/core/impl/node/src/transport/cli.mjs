@@ -161,8 +161,19 @@ async function send(args) {
   const serverName = option(args, "--tls-server-name");
   const clientCertFile = option(args, "--tls-client-cert");
   const clientKeyFile = option(args, "--tls-client-key");
+  const stateDir = option(args, "--state-dir");
+  const realm = option(args, "--realm", "local");
   if (!endpoint) throw new Error("transport-send requires --endpoint");
   if (hasFlag(args, "--tls")) endpoint = upgradedEndpoint(endpoint);
+  // The one-shot send path is the second send seam (transport-deliver is the
+  // first). Without a state directory there is no registry to consult, so a
+  // non-off mode is refused rather than silently skipped.
+  const resolved = stateDir === null ? { mode: "off", source: "default", revision: 0, actor: null } : resolvePolicyMode(args, stateDir, "off");
+  if (stateDir === null && option(args, "--policy-mode") !== null) {
+    throw new Error("transport-send --policy-mode requires --state-dir (realm registry)");
+  }
+  const policyGate =
+    resolved.mode === "off" ? null : createPolicyGate({ mode: resolved.mode, realm, stateDir });
   let envelope = null;
   if (!hasFlag(args, "--handshake-only")) {
     if (!envelopeFile) throw new Error("transport-send requires --envelope-file or --handshake-only");
@@ -177,11 +188,33 @@ async function send(args) {
     serverName,
     clientCertFile,
     clientKeyFile,
+    capabilities: policyGate === null ? undefined : ["ack", "dedup", "policy/1"],
   });
   try {
     if (envelope === null) {
       writeJson({ ok: true, hello: client.hello, tls: client.tlsInfo });
       return 0;
+    }
+    if (policyGate !== null) {
+      const peerCapabilities =
+        client.hello && Array.isArray(client.hello.capabilities) ? client.hello.capabilities : [];
+      const decision = policyGate.evaluate({ envelope, direction: "send", peerCapabilities });
+      if (!decision.allowed) {
+        writeJson({
+          ok: false,
+          policy: {
+            mode: resolved.mode,
+            decision: decision.decision,
+            code: decision.code,
+            reason: decision.detail ? decision.detail.reason : null,
+          },
+          error: {
+            code: decision.code,
+            message: `policy denied at send: ${decision.detail ? decision.detail.reason : "policy"}`,
+          },
+        });
+        return 2;
+      }
     }
     const ack = await client.sendEnvelope(envelope);
     writeJson({ ok: true, hello: client.hello, tls: client.tlsInfo, ack });
@@ -210,6 +243,9 @@ async function deliverCommand(args) {
     resolved.mode === "off"
       ? null
       : createPolicyGate({ mode: resolved.mode, realm: option(args, "--realm", "local"), stateDir });
+  // A policy-enabled sender must declare policy/1 in its hello; otherwise a
+  // policy-enabled receiver correctly applies R2 and rejects the envelope.
+  const capabilities = policyGate === null ? undefined : ["ack", "dedup", "policy/1"];
   const record = await deliver(outbox, envelope, {
     endpoint,
     timeoutMs: integerOption(args, "--timeout-ms", 10000),
@@ -218,7 +254,15 @@ async function deliverCommand(args) {
     backoffMs: backoffOption(args),
     policyGate,
     connect: ({ endpoint: target, timeoutMs }) =>
-      TransportClient.connect({ endpoint: target, timeoutMs, caFile, serverName, clientCertFile, clientKeyFile }),
+      TransportClient.connect({
+        endpoint: target,
+        timeoutMs,
+        caFile,
+        serverName,
+        clientCertFile,
+        clientKeyFile,
+        capabilities,
+      }),
   });
   let receiptState = null;
   if (record.state === "accepted" || record.state === "duplicate") {

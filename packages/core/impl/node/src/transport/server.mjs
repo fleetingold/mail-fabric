@@ -155,6 +155,15 @@ export async function startServer({
     requiredCapabilities,
     now,
   });
+  // Only a policy-enabled listener may claim policy/1. Advertising it in `off`
+  // would let a sender believe a policy envelope was understood while the
+  // receiver is deliberately ignoring it (the silent-downgrade channel R2/R4
+  // exist to close). The declared set is returned so tests and the ready line
+  // can prove what this process actually offered.
+  const advertisedCapabilities = Array.isArray(capabilities) ? capabilities.slice() : [];
+  if (policyMode !== "off" && !advertisedCapabilities.includes("policy/1")) {
+    advertisedCapabilities.push("policy/1");
+  }
 
   let endpoint = listen;
   if (endpoint === null) {
@@ -265,7 +274,7 @@ export async function startServer({
           peerCapabilities = Array.isArray(frame.capabilities)
             ? frame.capabilities.filter((item) => typeof item === "string")
             : [];
-          send(helloFrame("node", capabilities, realm, { binding: parsed.binding, tls: tlsInfo }));
+          send(helloFrame("node", advertisedCapabilities, realm, { binding: parsed.binding, tls: tlsInfo }));
           return;
         }
 
@@ -441,6 +450,7 @@ export async function startServer({
     endpoint: actualEndpoint,
     binding: parsed.binding,
     tls: material ? serverTlsInfo(material, { clientCaCount: clientCa?.count ?? 0 }) : { active: false },
+    policy: { mode: policyMode, capabilities: advertisedCapabilities.slice() },
     journal,
     trust,
     server,

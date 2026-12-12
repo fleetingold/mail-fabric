@@ -130,7 +130,15 @@ async function openStream(parsed, { timeoutMs, caFile, serverName, clientCertFil
 }
 
 export class TransportClient {
-  constructor(socket, { binding = null, endpoint = null, tlsInfo = { active: false } } = {}) {
+  constructor(
+    socket,
+    {
+      binding = null,
+      endpoint = null,
+      tlsInfo = { active: false },
+      capabilities = ["ack", "dedup"],
+    } = {}
+  ) {
     this.socket = socket;
     this.hello = null;
     this.pending = [];
@@ -139,6 +147,12 @@ export class TransportClient {
     this.binding = binding;
     this.endpoint = endpoint;
     this.tlsInfo = tlsInfo;
+    // Capabilities this endpoint declares in its hello. The default is the v0
+    // baseline; a policy-enabled sender adds `policy/1` explicitly so the
+    // receiver's R2 gate can tell "understood" from "silently ignored".
+    this.capabilities = Array.isArray(capabilities)
+      ? capabilities.filter((item) => typeof item === "string")
+      : ["ack", "dedup"];
     const channelFailure = (err) => {
       // An mTLS listener validates the client certificate at the TLS layer. In
       // TLS 1.3 the server may have already sent its Finished, so a rejected
@@ -170,6 +184,7 @@ export class TransportClient {
     serverName = null,
     clientCertFile = null,
     clientKeyFile = null,
+    capabilities = ["ack", "dedup"],
   } = {}) {
     const parsed = parseEndpoint(endpoint, { role: "connect" });
     let opened;
@@ -183,6 +198,7 @@ export class TransportClient {
       binding: parsed.binding,
       endpoint: parsed.endpoint,
       tlsInfo: opened.tlsInfo,
+      capabilities,
     });
     try {
       await client.#handshake(version, timeoutMs);
@@ -200,7 +216,7 @@ export class TransportClient {
         v: 0,
         version,
         impl: "node-client",
-        capabilities: ["ack", "dedup"],
+        capabilities: this.capabilities,
         transport: { binding: this.binding, tls: this.tlsInfo },
       })
     );
