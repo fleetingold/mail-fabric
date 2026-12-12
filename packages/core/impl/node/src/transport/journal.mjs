@@ -419,9 +419,9 @@ export class Journal {
       name = segmentFileName(sequence);
     }
     try {
+      const size = active.bytes;
       fs.renameSync(this.file, path.join(this.dir, name));
       fsyncDirectory(this.dir);
-      const size = fs.statSync(path.join(this.dir, name)).size;
       active.name = name;
       active.sequence = sequence;
       active.active = false;

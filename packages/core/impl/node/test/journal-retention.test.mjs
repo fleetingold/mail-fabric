@@ -370,7 +370,8 @@ test("sealed segment damage fails closed while the active tail still recovers", 
   }
 });
 
-test("transport-journal-maintain CLI defaults to dry-run and applies with --apply", () => {  const dir = tempDir("cli");
+test("transport-journal-maintain CLI defaults to dry-run and applies with --apply", () => {
+  const dir = tempDir("cli");
   try {
     const policyFile = path.join(dir, "journal-policy.json");
     fs.writeFileSync(
@@ -422,7 +423,8 @@ test("transport-journal-maintain CLI defaults to dry-run and applies with --appl
   }
 });
 
-test("server applies retention at open only when apply_on_open is set", async () => {  const dir = tempDir("server-open");
+test("server applies retention at open only when apply_on_open is set", async () => {
+  const dir = tempDir("server-open");
   try {
     const policy = normalizeJournalPolicy({
       segment_max_bytes: 1024,
@@ -450,6 +452,47 @@ test("server applies retention at open only when apply_on_open is set", async ()
       assert.equal(summary.retention.compactions.length, 0);
       assert.equal(summary.last_maintenance.ok, true);
       assert.equal(summary.last_maintenance.applied.compacted.length, 1);
+    } finally {
+      await server.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("server reports but does not apply retention when apply_on_open is false", async () => {
+  const dir = tempDir("server-report");
+  try {
+    const policy = normalizeJournalPolicy({
+      segment_max_bytes: 1024,
+      retention: { max_age_days: 2 },
+    });
+    const seed = Journal.open(dir, { policy, now: new Date(BASE_MS) });
+    acceptAt(seed, 1, BASE_MS - 10 * DAY_MS);
+    acceptAt(seed, 2, BASE_MS - 9 * DAY_MS);
+    assert.equal(seed.size, 2);
+    const before = snapshotDir(dir);
+    const trust = new TrustStore(trustDocument([makeRik("win-a", "rik-win-a-1")]));
+    const server = await startServer({
+      listen: "tcp://127.0.0.1:0",
+      trust,
+      stateDir: dir,
+      journalPolicy: policy,
+      now: () => new Date(BASE_MS),
+    });
+    try {
+      // The dry-run plan is visible, but no file was deleted, rewritten or
+      // created: an operator must pass --apply (or opt in with apply_on_open).
+      assert.equal(server.journal.size, 2);
+      const summary = server.journal.summary(new Date(BASE_MS));
+      assert.equal(summary.records, 2);
+      assert.equal(summary.retention.deletes.length, 0);
+      assert.equal(summary.retention.compactions.length, 1);
+      // Dry-run maintenance only reports; `last_maintenance` is reserved for an
+      // applied run, so it stays null here.
+      assert.equal(summary.last_maintenance, null);
+      assert.deepEqual(snapshotDir(dir), before);
+      assert.equal(server.journal.has("win-a", envelopeFor(1).id), true);
     } finally {
       await server.close();
     }

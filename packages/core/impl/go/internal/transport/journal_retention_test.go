@@ -580,3 +580,52 @@ func TestServerAppliesJournalPolicyOnOpen(t *testing.T) {
 		t.Fatalf("apply_on_open maintenance is not visible in the summary: %+v", summary.LastMaintenance)
 	}
 }
+
+func TestServerReportsButDoesNotApplyWithoutApplyOnOpen(t *testing.T) {
+	dir := t.TempDir()
+	policy := journalTestPolicy(t, `{"v":0,"segment_max_bytes":1024,"retention":{"max_age_days":2}}`)
+	seed, err := OpenJournal(dir, JournalOptions{Policy: &policy, Now: journalTestBase})
+	if err != nil {
+		t.Fatal(err)
+	}
+	acceptJournalRecord(t, seed, 1, journalTestBase.Add(-10*journalTestDay))
+	acceptJournalRecord(t, seed, 2, journalTestBase.Add(-9*journalTestDay))
+	if seed.Len() != 2 {
+		t.Fatalf("seed len %d, want 2", seed.Len())
+	}
+	before := snapshotJournalDir(t, dir)
+	trust := testTrust(t, newTestRik(t, "win-a", "rik-win-a-1"))
+	server, _, err := StartServer(ServerOptions{
+		Listen:        "tcp://127.0.0.1:0",
+		Trust:         trust,
+		StateDir:      dir,
+		JournalPolicy: &policy,
+		Now:           func() time.Time { return journalTestBase },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	// The dry-run plan is visible, but no file was deleted, rewritten or created.
+	if server.journal.Len() != 2 {
+		t.Fatalf("journal len %d, want 2 without apply_on_open", server.journal.Len())
+	}
+	summary, err := server.JournalSummary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.Records != 2 || summary.Retention == nil {
+		t.Fatalf("unexpected summary: %+v", summary)
+	}
+	if len(summary.Retention.Deletes) != 0 || len(summary.Retention.Compactions) != 1 {
+		t.Fatalf("unexpected dry-run plan: %+v", summary.Retention)
+	}
+	// Dry-run maintenance only reports; LastMaintenance is reserved for an
+	// applied run, so it stays nil here.
+	if summary.LastMaintenance != nil {
+		t.Fatalf("dry-run must not record an applied maintenance: %+v", summary.LastMaintenance)
+	}
+	if !equalStringMaps(before, snapshotJournalDir(t, dir)) {
+		t.Fatal("server modified the journal without apply_on_open")
+	}
+}

@@ -24,9 +24,10 @@ import (
 const JournalFile = "transport-journal.jsonl"
 
 const (
-	journalSegmentPrefix = "transport-journal."
-	journalSegmentSuffix = ".jsonl"
-	journalDay           = 24 * time.Hour
+	journalSegmentPrefix      = "transport-journal."
+	journalSegmentSuffix      = ".jsonl"
+	journalDay                = 24 * time.Hour
+	maxJournalSegmentSequence = 999999999999
 )
 
 // Default replay-cache limits (protocol §8.2).
@@ -541,12 +542,23 @@ func (j *Journal) rotateLocked(active *journalSegment) bool {
 	}
 	sequence := j.nextSeq
 	name := fmt.Sprintf("%s%06d%s", journalSegmentPrefix, sequence, journalSegmentSuffix)
-	for {
-		if _, err := os.Stat(filepath.Join(j.dir, name)); errors.Is(err, fs.ErrNotExist) {
-			break
+	free := false
+	for !free {
+		_, statErr := os.Stat(filepath.Join(j.dir, name))
+		switch {
+		case statErr == nil:
+			sequence++
+			if sequence > maxJournalSegmentSequence {
+				j.rotationErr = &RotationErrorInfo{At: timestamp(time.Now().UTC()), Message: "no free journal segment sequence number"}
+				return false
+			}
+			name = fmt.Sprintf("%s%06d%s", journalSegmentPrefix, sequence, journalSegmentSuffix)
+		case errors.Is(statErr, fs.ErrNotExist):
+			free = true
+		default:
+			j.rotationErr = &RotationErrorInfo{At: timestamp(time.Now().UTC()), Message: statErr.Error()}
+			return false
 		}
-		sequence++
-		name = fmt.Sprintf("%s%06d%s", journalSegmentPrefix, sequence, journalSegmentSuffix)
 	}
 	if err := os.Rename(j.file, filepath.Join(j.dir, name)); err != nil {
 		j.rotationErr = &RotationErrorInfo{At: timestamp(time.Now().UTC()), Message: err.Error()}
@@ -905,8 +917,13 @@ func (j *Journal) planRetentionLocked(now time.Time) (retentionPlanInternal, err
 }
 
 // Summary reports recovery, segments, policy and (when configured) the dry-run
-// retention plan. It does not modify the journal.
-func (j *Journal) Summary() (JournalSummary, error) {
+// retention plan. It does not modify the journal. An optional clock keeps test
+// and ready-line summaries deterministic; production callers omit it.
+func (j *Journal) Summary(at ...time.Time) (JournalSummary, error) {
+	now := time.Now().UTC()
+	if len(at) > 0 && !at[0].IsZero() {
+		now = at[0].UTC()
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	segments := make([]SegmentInventory, 0, len(j.segments))
@@ -922,7 +939,7 @@ func (j *Journal) Summary() (JournalSummary, error) {
 		LastMaintenance: j.lastMaintenance,
 	}
 	if j.policy.HasRetention() {
-		plan, err := j.planRetentionLocked(time.Now().UTC())
+		plan, err := j.planRetentionLocked(now)
 		if err != nil {
 			return JournalSummary{}, err
 		}

@@ -387,7 +387,11 @@ func (s *Server) Recovery() Recovery {
 
 // JournalSummary exposes rotation/retention/recovery facts for the ready line.
 func (s *Server) JournalSummary() (JournalSummary, error) {
-	return s.journal.Summary()
+	now := time.Now().UTC()
+	if s.opts.Now != nil {
+		now = s.opts.Now().UTC()
+	}
+	return s.journal.Summary(now)
 }
 
 // TrustRealms exposes the configured peer realm names for the ready line.
