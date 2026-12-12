@@ -95,7 +95,7 @@ cargo test
 QUIC feature build/test (Windows GNU: MinGW `gcc`/`dlltool` on `PATH`):
 
 ```powershell
-$env:PATH = "C:\Users\USER\obs\toolchains\mingw-16.2.0\mingw64\bin;$env:PATH"
+$env:PATH = "$HOME/obs/toolchains/mingw-16.2.0/mingw64/bin;$env:PATH"
 cd packages/core/impl/rust
 cargo build --release --features quic
 cargo test --features quic
@@ -132,7 +132,7 @@ npm test                                                    # 89 pass / 1 skip /
 ```
 
 Raw evidence (outside the repository):
-`C:\Users\USER\obs\evidence\mf-quic-spike-20261213\` —
+`$HOME/obs/evidence/mf-quic-spike-20261213/` —
 `quic-spike-feature.json`/`-console.log`, `default-no-cc-build.log`,
 `feature-build.log`, `l2-rust-default.json`, `npm-test.log`.
 
@@ -145,7 +145,7 @@ credential file is read.
 `crates.io` was reachable and the quinn/rustls/tokio/ring dependencies resolved
 and built. The Windows GNU host did not have `gcc`/`dlltool`, so the feature
 build needed a portable MinGW toolchain unpacked outside the repository at
-`C:\Users\USER\obs\toolchains\mingw-16.2.0` and put on `PATH`; no system/global
+`$HOME/obs/toolchains/mingw-16.2.0` and put on `PATH`; no system/global
 install or PATH change was made.
 
 The feature gate was verified in both directions:

@@ -84,8 +84,8 @@ rather than skipped.
 ## Rollback
 
 ```powershell
-git -C C:\Users\USER\source\repos\mail-fabric worktree remove ..\mail-fabric-mtls
-git -C C:\Users\USER\source\repos\mail-fabric branch -D feat/mtls-first-slice
+git -C <repo> worktree remove ..\mail-fabric-mtls
+git -C <repo> branch -D feat/mtls-first-slice
 ```
 
 The branch is local and unpushed; removing it leaves `master` at `37372fa` untouched.

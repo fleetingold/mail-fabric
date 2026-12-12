@@ -634,5 +634,5 @@ plaintext frame getting no reply, and journal persistence across a restart. At t
 the default `cargo test` and `cargo test --features quic` were both 44/44; the later
 journal-retention slice adds 13 default-build tests (57/57 now) and did not re-run the
 `--features quic` build (it needs MinGW). Rust L2 on the default build is 11/11. Raw evidence
-is under `C:\Users\USER\obs\evidence\mf-quic-spike-20261213\`; the full record is
+is under `$HOME/obs/evidence/mf-quic-spike-20261213/`; the full record is
 `docs/quic-spike-20261213.md`.
