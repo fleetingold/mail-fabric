@@ -392,6 +392,13 @@ pub fn upgrade_tls_endpoint(endpoint: &str) -> Result<String> {
     if endpoint.starts_with("quic://") {
         return Ok(endpoint.to_string());
     }
+    #[cfg(not(feature = "quic"))]
+    if endpoint.starts_with("quic://") {
+        return Err(not_implemented(
+            "quic",
+            "QUIC support is not compiled in; rebuild with `cargo build --features quic`",
+        ));
+    }
     if let Some(rest) = endpoint.strip_prefix("tcp://") {
         return Ok(format!("tls://{rest}"));
     }
@@ -455,7 +462,8 @@ mod tests {
             assert_eq!(error.code, "E_UNSUPPORTED");
             assert!(error.message.contains("NOT_IMPLEMENTED"));
             assert!(error.message.contains("--features quic"));
-            assert!(upgrade_tls_endpoint("quic://127.0.0.1:1").is_err());
+            let upgrade = upgrade_tls_endpoint("quic://127.0.0.1:1").unwrap_err();
+            assert!(upgrade.message.contains("--features quic"));
         }
         assert!(parse_endpoint("unix://relative.sock").is_err());
         assert!(parse_endpoint("pipe://bad/name").is_err());
