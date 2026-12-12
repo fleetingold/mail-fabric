@@ -1857,6 +1857,53 @@ mod tests {
     }
 
     #[test]
+    fn documented_downgrade_merge_preserves_order_and_dedup() {
+        let dir = temp_dir("downgrade-source");
+        let segment = two_record_segment();
+        let policy = policy(segment, 0, 0);
+        let journal =
+            Journal::open_with_policy(&dir, 24 * 3600 * 1000, 10_000, base_ms(), policy)
+                .expect("open");
+        for index in 1..=5u8 {
+            accept_record(&journal, index, base_ms() + index as i64 * 1000);
+        }
+        let sealed = sealed_names(&dir);
+        assert!(sealed.len() >= 2, "test needs sealed segments: {sealed:?}");
+
+        // The documented downgrade step: stop the server, concatenate the
+        // sealed files in ascending sequence followed by the active file into
+        // the active path, and let the older single-file code read it.
+        let merged_dir = temp_dir("downgrade-merged");
+        let mut merged = Vec::new();
+        for name in &sealed {
+            merged.extend(fs::read(dir.join(name)).expect("sealed segment"));
+        }
+        merged.extend(fs::read(dir.join(JOURNAL_FILE)).expect("active segment"));
+        fs::write(merged_dir.join(JOURNAL_FILE), &merged).expect("write merged journal");
+        let merged_journal =
+            Journal::open(&merged_dir, 24 * 3600 * 1000, 10_000, base_ms()).expect("open merged");
+        assert_eq!(merged_journal.len(), 5);
+        let items = merged_journal.list();
+        for (index, item) in items.iter().enumerate() {
+            assert_eq!(item.msg_id, id(index as u8 + 1), "merged order at {index}");
+        }
+        assert!(merged_journal
+            .accept(
+                "win-a",
+                &id(1),
+                "sak-1",
+                &nonce(1),
+                raw_envelope_with_body(1, &body(1)),
+                base_ms() + 6000,
+            )
+            .expect("duplicate after merge")
+            .duplicate);
+        assert!(sealed_names(&merged_dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&merged_dir);
+    }
+
+    #[test]
     fn sealed_only_directory_recovers_an_empty_active_file() {
         let dir = temp_dir("sealed-only");
         let journal = Journal::open(&dir, 24 * 3600 * 1000, 10_000, base_ms()).expect("open");
