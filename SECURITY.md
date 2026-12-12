@@ -20,18 +20,11 @@ No production support is offered.
 
 **Do not open a public issue for a security report.**
 
-**Contact status (internal alpha): placeholder — no dedicated security email or public
-reporting channel is configured yet.**
-Until a real contact is assigned, report privately to the repository owner through the
-private channel used for this project. A named security contact must be published before
-any public release; this policy is a proposal until then.
+Use GitHub's private vulnerability reporting on the repository:
+**Security** tab → **Report a vulnerability**. The maintainer is **@fleetingold**.
 
-- The repository is not public yet. Report privately to the repository owner through the
-  private channel used for this project.
-- Once the repository is published, use GitHub's private vulnerability reporting:
-  **Security** tab → **Report a vulnerability**.
-- A dedicated security email address is **not configured**; see the contact status above.
-  It must be added before the public release.
+No dedicated security email is configured. Do not send secrets, live mailbox
+content, credentials or private keys in a report.
 
 Please include:
 

@@ -58,15 +58,11 @@ representative at an online or offline event.
 
 ## Enforcement
 
-**Contact status (internal alpha): placeholder — no dedicated conduct address is
-configured yet. Use the private project channel described below.**
-
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the maintainers responsible for enforcement. The repository is not
-public yet: use the private project channel. Once the repository is published,
-contact the repository owner through the private contact options on GitHub. A
-dedicated conduct address will be published before the public release. Do not
-file a public issue for a report.
+reported privately to the maintainer **@fleetingold** through GitHub's private
+contact options or a private GitHub Security Advisory. Do not file a public
+issue for a report. Include only the minimum information needed to investigate;
+do not include credentials, live mailbox content or private keys.
 
 All complaints will be reviewed and investigated promptly and fairly. All
 community leaders are obligated to respect the privacy and security of the
