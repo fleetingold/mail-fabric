@@ -145,6 +145,7 @@ production path is read. Evidence root: `$HOME/obs/evidence/journal-retention-20
 | Hygiene | `npm run hygiene:check` | PASS (0 private paths) |
 | L3 Node/Go/Rust | `node packages/core/conformance/l3/run-l3.mjs --json <evidence>/l3.json --junit <evidence>/l3.xml --evidence <evidence>` | 184/184 pass, 0 fail (2026-12-13 03:05:39–03:05:53 +08) |
 | Cross-read Node→Go | Node journal (1 sealed + active, 4 records) read by Go `transport-spool` | same spool order (`<evidence>/xread-compare.txt`) |
+| Go maintain CLI | Node-written 2-record journal, Go `transport-journal-maintain` dry-run then `--apply` | dry-run byte-identical, `apply.ok` + reloaded, active file kept (`<evidence>/go-maintain-compare.txt`) |
 
 Takeover verification (2026-12-13 03:03–03:06 +08): the slice was independently rerun after
 taking over the worktree. The conformance runner edit present in the original WIP was
@@ -156,7 +157,7 @@ Focused coverage:
 - policy defaults, unknown keys, duplicate keys, wrong types, range caps and the
   `max_total_bytes >= segment_max_bytes` rule;
 - rotation boundary, sealed file size, order/dedup/spool/replay across restart;
-- age cutoff exactness (`received_at == cutoff` retained; 1 ms older removed);
+- age cutoff exactness (`received_at == cutoff` retained; an older record removed);
 - dry-run immutability and apply reporting;
 - partial-segment compaction content equality and no tmp leftovers;
 - active-file compaction without deletion;
