@@ -15,6 +15,33 @@ import { loadTrustFile, TrustError } from "./trust.mjs";
 import { Outbox, OutboxError, deliver, summarize } from "./outbox.mjs";
 import { ReceiptStore, ReceiptError } from "./receipt.mjs";
 import { parseStrictJson } from "./strict-json.mjs";
+import { createPolicyGate } from "./policy-gate.mjs";
+import { POLICY_MODES } from "../policy.mjs";
+import { appendAudit, loadPolicyMode, setPolicyMode, PolicyStateError } from "../policy-state.mjs";
+
+// Resolve the effective realm mode.
+//
+// An audited switch (policy-mode.json) always wins: a command-line flag that
+// disagrees with it is a start-time error rather than a silent downgrade. The
+// flag only chooses the mode when no switch has ever been applied, where it is
+// reported in the ready line so the run is still attributable.
+function resolvePolicyMode(args, stateDir, defaultMode = "off") {
+  const requested = option(args, "--policy-mode");
+  if (requested !== null && !POLICY_MODES.includes(requested)) {
+    throw new Error(`--policy-mode must be ${POLICY_MODES.join(", ")}`);
+  }
+  const persisted = loadPolicyMode(stateDir, { fallback: defaultMode });
+  if (persisted.persisted) {
+    if (requested !== null && requested !== persisted.mode) {
+      throw new Error(
+        `--policy-mode ${requested} conflicts with the audited mode ${persisted.mode}; ` +
+          "switch it with transport-policy-mode instead of overriding the audited value"
+      );
+    }
+    return { mode: persisted.mode, source: "policy-mode.json", revision: persisted.revision, actor: persisted.actor };
+  }
+  return { mode: requested === null ? defaultMode : requested, source: "flag", revision: 0, actor: null };
+}
 
 function option(args, name, fallback = null) {
   const index = args.indexOf(name);
@@ -82,6 +109,18 @@ async function serve(args) {
   if (!trustFile) throw new Error("transport-serve requires --trust <file>");
   if (!stateDir) throw new Error("transport-serve requires --state-dir <dir>");
   const trust = loadTrustFile(trustFile);
+  const resolved = resolvePolicyMode(args, stateDir, "off");
+  // Record which mode this process actually ran with, so an enforced realm has
+  // an attributable start even when nobody switched it during the run.
+  appendAudit(stateDir, {
+    at: new Date().toISOString(),
+    op: "policy.serve-start",
+    mode: resolved.mode,
+    source: resolved.source,
+    revision: resolved.revision,
+    actor: resolved.actor,
+    realm,
+  });
   const instance = await startServer({
     listen,
     trust,
@@ -92,6 +131,7 @@ async function serve(args) {
     tlsKey,
     tlsClientCa,
     journalPolicyFile,
+    policyMode: resolved.mode,
   });
   process.stdout.write(
     `MF_TRANSPORT_READY ${JSON.stringify({
@@ -102,6 +142,7 @@ async function serve(args) {
       tls: instance.tls,
       trust: trust.status(),
       journal: instance.journal.summary(),
+      policy: { mode: resolved.mode, source: resolved.source, revision: resolved.revision },
     })}\n`
   );
   await new Promise((resolve) => {
@@ -164,12 +205,18 @@ async function deliverCommand(args) {
   if (!stateDir) throw new Error("transport-deliver requires --state-dir");
   const envelope = readJsonFile(envelopeFile, "envelope file");
   const outbox = new Outbox(stateDir);
+  const resolved = resolvePolicyMode(args, stateDir, "off");
+  const policyGate =
+    resolved.mode === "off"
+      ? null
+      : createPolicyGate({ mode: resolved.mode, realm: option(args, "--realm", "local"), stateDir });
   const record = await deliver(outbox, envelope, {
     endpoint,
     timeoutMs: integerOption(args, "--timeout-ms", 10000),
     maxAttempts: integerOption(args, "--max-attempts", 8),
     retryWindowMs: integerOption(args, "--retry-window-ms", 3600000),
     backoffMs: backoffOption(args),
+    policyGate,
     connect: ({ endpoint: target, timeoutMs }) =>
       TransportClient.connect({ endpoint: target, timeoutMs, caFile, serverName, clientCertFile, clientKeyFile }),
   });
@@ -259,12 +306,45 @@ function journalMaintain(args) {
   return report.ok ? 0 : 2;
 }
 
+// O10 mode switch: realm authority + audit. The authority is the RIK key id
+// pinned for the realm in the trust store; anything else is refused.
+function policyMode(args) {
+  const stateDir = option(args, "--state-dir");
+  if (!stateDir) throw new Error("transport-policy-mode requires --state-dir");
+  const realm = option(args, "--realm");
+  if (!realm) throw new Error("transport-policy-mode requires --realm");
+  const mode = option(args, "--mode");
+  if (!mode) throw new Error("transport-policy-mode requires --mode <off|observe|enforce>");
+  const actor = option(args, "--actor");
+  if (!actor) throw new Error("transport-policy-mode requires --actor <rik-key-id>");
+  const trustFile = option(args, "--trust");
+  let rikKeyId = null;
+  if (trustFile) {
+    const entry = loadTrustFile(trustFile).realm(realm);
+    rikKeyId = entry === null ? null : entry.rikKeyId;
+  }
+  const result = setPolicyMode(stateDir, {
+    realm,
+    mode,
+    actor,
+    now: nowOption(args).toISOString(),
+    localRealm: realm,
+    rikKeyId,
+    currentMode: option(args, "--policy-mode", "off"),
+    apply: hasFlag(args, "--apply"),
+  });
+  writeJson(result);
+  return 0;
+}
+
 export async function runTransportCli(args) {
   const command = args[0];
   try {
     switch (command) {
       case "transport-serve":
         return await serve(args.slice(1));
+      case "transport-policy-mode":
+        return policyMode(args.slice(1));
       case "transport-send":
         return await send(args.slice(1));
       case "transport-deliver":
@@ -292,7 +372,8 @@ export async function runTransportCli(args) {
       err instanceof ReceiptError ||
       err instanceof TlsMaterialError ||
       err instanceof TransportConfigError ||
-      err instanceof JournalPolicyError
+      err instanceof JournalPolicyError ||
+      err instanceof PolicyStateError
     ) {
       writeJson({ ok: false, error: { code: err.code, message: err.message } });
       return 2;

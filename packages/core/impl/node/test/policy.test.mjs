@@ -104,13 +104,14 @@ function signEnvelope(value, privateKey) {
   };
 }
 
-test("policy info reports policy/1 observe layer and deferred enforce/grant", () => {
+test("policy info reports the three-state policy/1 layer", () => {
   const info = policyInfo();
   assert.equal(info.v, 1);
   assert.equal(info.capability, "policy/1");
-  assert.deepEqual(info.modes, ["off", "observe"]);
-  assert.equal(info.grant, "NOT_IMPLEMENTED");
-  assert.equal(info.enforce, "NOT_IMPLEMENTED");
+  assert.deepEqual(info.modes, ["off", "observe", "enforce"]);
+  assert.equal(info.enforce, "IMPLEMENTED");
+  assert.equal(info.grant, "LOCAL_STORE_ONLY");
+  assert.equal(info.grant_rik_signature, "NOT_IMPLEMENTED");
   assert.equal(info.default_mode, "observe");
 });
 
@@ -143,10 +144,56 @@ test("missing policy is would-deny in observe", () => {
   assert.equal(observed.audit.at(-1).kind, "would-deny");
 });
 
-test("enforce mode is explicitly NOT_IMPLEMENTED in this slice", () => {
+test("enforce mode denies authorization failures that observe only records", () => {
+  // Same forged-role input, three modes: off allows, observe records, enforce blocks.
+  const forged = envelope({
+    from: { ...envelope().from, id: OTHER_SENDER },
+    policy: policy(),
+  });
+  const off = evaluatePolicy(forged, context({ mode: "off" }));
+  assert.equal(off.allowed, true);
+  assert.equal(off.decision, "allow");
+  assert.equal(off.code, null);
+
+  const observed = evaluatePolicy(forged, context({ mode: "observe" }));
+  assert.equal(observed.allowed, true);
+  assert.equal(observed.decision, "would-deny");
+
+  const enforced = evaluatePolicy(forged, context({ mode: "enforce" }));
+  assert.equal(enforced.allowed, false);
+  assert.equal(enforced.decision, "deny");
+  assert.equal(enforced.code, "E_ROLE_FORBIDDEN");
+  assert.equal(enforced.audit.at(-1).kind, "deny");
+});
+
+test("enforce keeps hard R1-R4 failures hard", () => {
+  const downgrade = evaluatePolicy(withEnvelopePolicy(), context({ mode: "enforce", peer: { capabilities: [] } }));
+  assert.equal(downgrade.allowed, false);
+  assert.equal(downgrade.code, "E_UNSUPPORTED");
+  assert.equal(downgrade.detail.reason, "peer_capability_missing");
+});
+
+test("enforce denies a forged role while a bound role still passes", () => {
+  const valid = evaluatePolicy(withEnvelopePolicy(), context({ mode: "enforce" }));
+  assert.equal(valid.allowed, true);
+  assert.equal(valid.decision, "allow");
+
+  const forged = evaluatePolicy(
+    envelope({
+      from: { ...withEnvelopePolicy().from, id: OTHER_SENDER },
+      policy: policy(),
+    }),
+    context({ mode: "enforce" })
+  );
+  assert.equal(forged.allowed, false);
+  assert.equal(forged.code, "E_ROLE_FORBIDDEN");
+  assert.equal(forged.detail.reason, "role_not_bound");
+});
+
+test("enforce denies an unknown/unsupported mode string", () => {
   assert.throws(
-    () => evaluatePolicy(envelope(), context({ mode: "enforce" })),
-    (err) => err instanceof PolicyInputError && err.code === "E_UNSUPPORTED"
+    () => evaluatePolicy(envelope(), context({ mode: "block" })),
+    (err) => err instanceof PolicyInputError && err.code === "E_PROTO"
   );
 });
 
@@ -261,7 +308,7 @@ test("lease mismatch and expiry are E_LEASE_EXPIRED", () => {
   assert.equal(expired.detail.reason, "lease_expired");
 });
 
-test("cross-realm role delivery is denied: grant missing and grant deferred", () => {
+test("cross-realm role delivery is denied: grant missing and grant unchecked", () => {
   const cross = envelope({
     to: { realm: "win-b", kind: "role", id: "main" },
     policy: policy(),
@@ -271,13 +318,42 @@ test("cross-realm role delivery is denied: grant missing and grant deferred", ()
   assert.equal(missing.code, "E_REALM_DENIED");
   assert.equal(missing.detail.reason, "grant_missing");
 
-  const deferred = evaluatePolicy(
+  // A syntactically valid grant reference proves nothing on its own: the caller
+  // must resolve it and pass a decision. Unresolved stays denied.
+  const unchecked = evaluatePolicy(
     envelope({ to: { realm: "win-b", kind: "role", id: "main" }, policy: policy({ grant_id: GRANT }) }),
     context()
   );
-  assert.equal(deferred.code, "E_REALM_DENIED");
-  assert.equal(deferred.detail.reason, "grant_not_implemented");
-  assert.equal(deferred.allowed, true);
+  assert.equal(unchecked.code, "E_REALM_DENIED");
+  assert.equal(unchecked.detail.reason, "grant_unchecked");
+  assert.equal(unchecked.allowed, true);
+});
+
+test("cross-realm follows the caller-supplied grant decision", () => {
+  const cross = envelope({ to: { realm: "win-b", kind: "role", id: "main" }, policy: policy({ grant_id: GRANT }) });
+  const allowed = evaluatePolicy(
+    cross,
+    context({ mode: "enforce", grant: { allowed: true, code: null, reason: null } })
+  );
+  assert.equal(allowed.allowed, true);
+  assert.equal(allowed.decision, "allow");
+  assert.equal(allowed.checks.realm, "cross_realm_granted");
+
+  const denied = evaluatePolicy(
+    cross,
+    context({ mode: "enforce", grant: { allowed: false, code: "E_REALM_DENIED", reason: "grant_expired" } })
+  );
+  assert.equal(denied.allowed, false);
+  assert.equal(denied.code, "E_REALM_DENIED");
+  assert.equal(denied.detail.reason, "grant_expired");
+
+  // Observe still only records the grant denial.
+  const observed = evaluatePolicy(
+    cross,
+    context({ grant: { allowed: false, code: "E_REALM_DENIED", reason: "grant_expired" } })
+  );
+  assert.equal(observed.allowed, true);
+  assert.equal(observed.decision, "would-deny");
 });
 
 test("topic scope: default deny, no wildcard, and enumeration-resistant detail", () => {

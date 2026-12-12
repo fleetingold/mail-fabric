@@ -288,6 +288,7 @@ export async function deliver(
     clock = () => new Date(),
     sleep = defaultSleep,
     connect = TransportClient.connect,
+    policyGate = null,
   } = {}
 ) {
   if (!endpoint) throw new OutboxError("deliver requires an endpoint", "E_PROTO");
@@ -330,6 +331,32 @@ export async function deliver(
       const client = await connect({ endpoint, timeoutMs });
       let ack;
       try {
+        // R4 send door: the target's capabilities are only known after its hello,
+        // so the check runs locally between hello and the envelope. A v0-only
+        // target is refused here instead of being handed a policy envelope it
+        // would silently ignore.
+        if (policyGate !== null && policyGate.mode !== "off") {
+          const peerCapabilities =
+            client.hello && Array.isArray(client.hello.capabilities) ? client.hello.capabilities : [];
+          const decision = policyGate.evaluate({
+            envelope: record.envelope,
+            direction: "send",
+            peerCapabilities,
+          });
+          if (!decision.allowed) {
+            return outbox.transition(record, "rejected", {
+              now: at,
+              patch: {
+                last_ack_state: "rejected",
+                last_ack_code: decision.code,
+                last_error: {
+                  code: decision.code,
+                  message: `policy denied at send: ${decision.detail ? decision.detail.reason : "policy"}`,
+                },
+              },
+            });
+          }
+        }
         ack = await client.sendEnvelope(record.envelope, { timeoutMs });
       } finally {
         client.close();

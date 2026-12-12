@@ -42,6 +42,8 @@ import { TrustStore, loadTrustFile } from "./trust.mjs";
 import { loadCaFile, loadServerMaterial, serverTlsOptions, serverTlsInfo, tlsInfoOf } from "./tls.mjs";
 import { hardenNamedPipeAcl } from "./pipe-acl.mjs";
 import { acceptWebSocket } from "./websocket.mjs";
+import { createPolicyGate } from "./policy-gate.mjs";
+import { POLICY_MODES } from "../policy.mjs";
 
 const HANDSHAKE_VERSION = { min: 0, max: 0 };
 
@@ -123,6 +125,9 @@ export async function startServer({
   tlsClientCa = null,
   journalPolicy = null,
   journalPolicyFile = null,
+  policyMode = "off",
+  policyStateDir = null,
+  requiredCapabilities = [],
   now = () => new Date(),
 } = {}) {
   if (binding !== null) {
@@ -137,6 +142,19 @@ export async function startServer({
   if (!(trust instanceof TrustStore)) throw new Error("trust must be a TrustStore");
   if (typeof stateDir !== "string" || stateDir.length === 0) throw new Error("--state-dir is required");
   if (!isRealm(realm)) throw new Error("--realm must match ^[a-z][a-z0-9-]{2,31}$");
+  if (!POLICY_MODES.includes(policyMode)) {
+    throw new Error(`--policy-mode must be ${POLICY_MODES.join(", ")}`);
+  }
+  // The gate reads the realm registry from the same state directory and writes
+  // the enforcement audit there. In `off` it is inert (the evaluator returns
+  // before any registry read), so existing v0 deployments are unaffected.
+  const policyGate = createPolicyGate({
+    mode: policyMode,
+    realm,
+    stateDir: policyStateDir === null ? stateDir : policyStateDir,
+    requiredCapabilities,
+    now,
+  });
 
   let endpoint = listen;
   if (endpoint === null) {
@@ -205,6 +223,9 @@ export async function startServer({
     const cid = connectionId(socket, parsed.binding);
     let stage = "hello";
     let closed = false;
+    // Capabilities the peer declared in its hello. R2 uses exactly this set: an
+    // endpoint that did not declare `policy/1` cannot have its policy honoured.
+    let peerCapabilities = [];
 
     const send = (frame) => {
       if (closed || socket.destroyed) return;
@@ -241,6 +262,9 @@ export async function startServer({
             return;
           }
           stage = "ready";
+          peerCapabilities = Array.isArray(frame.capabilities)
+            ? frame.capabilities.filter((item) => typeof item === "string")
+            : [];
           send(helloFrame("node", capabilities, realm, { binding: parsed.binding, tls: tlsInfo }));
           return;
         }
@@ -266,6 +290,29 @@ export async function startServer({
         if (!admitted.ok) {
           send(ackFrame(frame.envelope.id, "rejected", admitted.code, { realm, broker, streamId: frame.stream_id, now: at }));
           return;
+        }
+
+        // Policy gate (off/observe/enforce). Runs after signature/trust admission
+        // and before the journal append, so a denied envelope is never persisted
+        // and never delivered. `would-deny` (observe) returns allowed=true and
+        // falls through with only the audit record written.
+        if (policyGate.mode !== "off") {
+          const decision = policyGate.evaluate({
+            envelope: frame.envelope,
+            direction: "receive",
+            peerCapabilities,
+          });
+          if (!decision.allowed) {
+            send(
+              ackFrame(admitted.msgId, "rejected", decision.code, {
+                realm,
+                broker,
+                streamId: frame.stream_id,
+                now: at,
+              })
+            );
+            return;
+          }
         }
 
         if (crashBeforeAppendEnabled()) {
