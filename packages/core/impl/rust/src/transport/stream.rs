@@ -348,6 +348,8 @@ fn connect_tcp(
     endpoint: &Endpoint,
     ca_file: &str,
     server_name: &str,
+    client_cert_file: &str,
+    client_key_file: &str,
     timeout: Duration,
 ) -> Result<Conn> {
     if endpoint.port == 0 {
@@ -366,7 +368,8 @@ fn connect_tcp(
     .map_err(|err| Error::new("E_UNAVAILABLE", format!("cannot connect to {address}: {err}")))?;
     let _ = tcp.set_nodelay(true);
     let (stream, tls_facts): (Box<dyn ReadWrite>, Value) = if endpoint.secure {
-        let material = tls::load_client_material(ca_file, server_name)?;
+        let material =
+            tls::load_client_material(ca_file, server_name, client_cert_file, client_key_file)?;
         let handshake = tls::client_handshake(tcp, &material, timeout)?;
         let facts = handshake.facts.clone();
         (
@@ -431,10 +434,33 @@ pub fn connect_conn(
     endpoint: &Endpoint,
     ca_file: &str,
     server_name: &str,
+    client_cert_file: &str,
+    client_key_file: &str,
     timeout: Duration,
 ) -> Result<Conn> {
+    if (!client_cert_file.is_empty() || !client_key_file.is_empty()) && !endpoint.secure {
+        return Err(Error::new(
+            "E_TLS_CONFIG",
+            "client certificate material requires tls:// or wss://",
+        ));
+    }
+    if endpoint.kind == "quic"
+        && (!client_cert_file.is_empty() || !client_key_file.is_empty())
+    {
+        return Err(Error::new(
+            "E_UNSUPPORTED",
+            "mTLS is not defined over quic in this Rust build",
+        ));
+    }
     match endpoint.kind {
-        "tcp" | "tls" | "ws" | "wss" => connect_tcp(endpoint, ca_file, server_name, timeout),
+        "tcp" | "tls" | "ws" | "wss" => connect_tcp(
+            endpoint,
+            ca_file,
+            server_name,
+            client_cert_file,
+            client_key_file,
+            timeout,
+        ),
         #[cfg(feature = "quic")]
         "quic" => {
             let material = tls::load_quic_client_material(ca_file, server_name)?;

@@ -39,6 +39,7 @@ pub struct ServerOptions {
     pub tls: bool,
     pub tls_cert: String,
     pub tls_key: String,
+    pub tls_client_ca: String,
     pub journal_policy_file: String,
 }
 
@@ -173,10 +174,20 @@ pub fn serve(options: &ServerOptions) -> Result<()> {
         listen
     };
     let endpoint = parse_endpoint(&endpoint_text)?;
-    if !endpoint.secure && (!options.tls_cert.is_empty() || !options.tls_key.is_empty()) {
+    if !endpoint.secure
+        && (!options.tls_cert.is_empty()
+            || !options.tls_key.is_empty()
+            || !options.tls_client_ca.is_empty())
+    {
         return Err(Error::new(
             "E_TLS_CONFIG",
             "TLS material was supplied but the endpoint is not TLS; use tls://, wss:// or quic://",
+        ));
+    }
+    if endpoint.kind == "quic" && !options.tls_client_ca.is_empty() {
+        return Err(Error::new(
+            "E_UNSUPPORTED",
+            "mTLS is not defined over quic in this Rust build",
         ));
     }
     if options.trust_file.is_empty() {
@@ -216,6 +227,7 @@ pub fn serve(options: &ServerOptions) -> Result<()> {
         Some(tls::load_server_material(
             &options.tls_cert,
             &options.tls_key,
+            &options.tls_client_ca,
         )?)
     } else {
         None

@@ -19,6 +19,8 @@ pub mod json;
 pub mod outbox;
 #[cfg(windows)]
 pub mod pipe;
+#[cfg(windows)]
+mod pipe_acl_windows;
 pub mod protocol;
 #[cfg(feature = "quic")]
 pub mod quic;
@@ -84,7 +86,7 @@ pub fn status() -> Value {
         "POSIX-only binding; AF_UNIX is not available in this Rust build"
     };
     let pipe_note = if cfg!(windows) {
-        "Windows named pipe; byte mode with PIPE_REJECT_REMOTE_CLIENTS. Windows caps one pipe name at 255 concurrent instances and TLS is not layered over a named pipe."
+        "Windows named pipe; byte mode with PIPE_REJECT_REMOTE_CLIENTS and an explicit protected DACL granting full control only to LOCAL SYSTEM and the current user (Everyone/ANONYMOUS LOGON absent). Windows caps one pipe name at 255 concurrent instances and TLS is not layered over a named pipe."
     } else {
         "Windows-only binding; this runtime is not Windows"
     };
@@ -126,7 +128,7 @@ pub fn status() -> Value {
             "provider": tls_provider,
             "min_version": tls::MIN_TLS_VERSION,
             "quic_min_version": quic_min_version,
-            "client_auth": "none (server certificate only)",
+            "client_auth": "opt-in mTLS (--tls-client-ca; --tls-client-cert/--tls-client-key); default is server-certificate authentication only",
             "client_trust": "pinned CA file (--tls-ca); the system trust store is not used",
             "server_auth": "certificate + private key files (--tls-cert/--tls-key)",
             "hostname_check": "IP SAN 127.0.0.1 or explicit --tls-server-name"
@@ -223,12 +225,14 @@ fn usage() {
     eprintln!(
         "mf-broker (rust) transport commands:\n  \
          transport-serve --listen <endpoint> --trust <file> --state-dir <dir> [--realm <realm>]\n                 \
-         [--tls] [--tls-cert <pem> --tls-key <pem>] [--journal-policy <file>]\n  \
+         [--tls] [--tls-cert <pem> --tls-key <pem>] [--tls-client-ca <pem>] [--journal-policy <file>]\n  \
          transport-send --endpoint <endpoint> --envelope-file <file> [--handshake-only]\n                \
-         [--tls] [--tls-ca <pem>] [--tls-server-name <name>]\n  \
+         [--tls] [--tls-ca <pem>] [--tls-server-name <name>]\n                \
+         [--tls-client-cert <pem> --tls-client-key <pem>]\n  \
          transport-deliver --endpoint <endpoint> --envelope-file <file> --state-dir <dir>\n                 \
          [--tls] [--tls-ca <pem>] [--tls-server-name <name>] [--max-attempts N]\n                 \
-         [--retry-window-ms N] [--backoff-ms 1000,2000]\n  \
+         [--retry-window-ms N] [--backoff-ms 1000,2000]\n                 \
+         [--tls-client-cert <pem> --tls-client-key <pem>]\n  \
          transport-outbox --state-dir <dir> [--id <envelope-id>]\n  \
          transport-receipt-apply --state-dir <dir> --trust <file> --receipt-file <file>\n  \
          transport-receipt-state --state-dir <dir> --msg-id <uuidv7>\n  \
@@ -355,6 +359,7 @@ fn run_serve(args: &[String]) -> i32 {
         tls: has_flag(args, "--tls"),
         tls_cert: arg_value(args, "--tls-cert", ""),
         tls_key: arg_value(args, "--tls-key", ""),
+        tls_client_ca: arg_value(args, "--tls-client-ca", ""),
         journal_policy_file: arg_value(args, "--journal-policy", ""),
     };
     match server::serve(&options) {
@@ -389,6 +394,8 @@ fn run_send(args: &[String]) -> i32 {
         tls: has_flag(args, "--tls"),
         tls_ca: arg_value(args, "--tls-ca", ""),
         tls_server_name: arg_value(args, "--tls-server-name", ""),
+        tls_client_cert: arg_value(args, "--tls-client-cert", ""),
+        tls_client_key: arg_value(args, "--tls-client-key", ""),
         timeout,
     };
     match client::send(&options) {
@@ -441,6 +448,8 @@ fn run_deliver(args: &[String]) -> i32 {
         tls: has_flag(args, "--tls"),
         tls_ca: arg_value(args, "--tls-ca", ""),
         tls_server_name: arg_value(args, "--tls-server-name", ""),
+        tls_client_cert: arg_value(args, "--tls-client-cert", ""),
+        tls_client_key: arg_value(args, "--tls-client-key", ""),
     };
     let record = match outbox::deliver(&outbox, &envelope, &options) {
         Ok(record) => record,

@@ -19,6 +19,8 @@ pub struct SendOptions {
     pub tls: bool,
     pub tls_ca: String,
     pub tls_server_name: String,
+    pub tls_client_cert: String,
+    pub tls_client_key: String,
     pub timeout: Duration,
 }
 
@@ -28,6 +30,8 @@ pub struct ConnectOptions {
     pub tls: bool,
     pub tls_ca: String,
     pub tls_server_name: String,
+    pub tls_client_cert: String,
+    pub tls_client_key: String,
     pub timeout: Duration,
 }
 
@@ -70,12 +74,29 @@ impl Client {
         } else {
             options.timeout
         };
-        let mut conn = connect_conn(
+        let mut conn = match connect_conn(
             &endpoint,
             &options.tls_ca,
             &options.tls_server_name,
+            &options.tls_client_cert,
+            &options.tls_client_key,
             timeout,
-        )?;
+        ) {
+            Ok(conn) => conn,
+            Err(err) => {
+                // On TLS/WSS the mTLS rejection can arrive after the client
+                // Finished and surface as a closed channel or a WebSocket
+                // read failure. Report it as the TLS failure it is, and never
+                // as a usable hello.
+                if endpoint.secure && err.code != "E_TLS" && err.code != "E_TLS_CONFIG" {
+                    return Err(Error::new(
+                        "E_TLS",
+                        format!("TLS channel failed before hello: {}", err.message),
+                    ));
+                }
+                return Err(err);
+            }
+        };
         let client_hello = json!({
             "type": "hello",
             "v": 0,
@@ -86,12 +107,24 @@ impl Client {
         });
         if let Err(err) = conn.write_frame(&client_hello).and_then(|()| conn.flush()) {
             conn.close();
+            if endpoint.secure {
+                return Err(Error::new(
+                    "E_TLS",
+                    format!("TLS channel failed before hello: {}", err.message),
+                ));
+            }
             return Err(err);
         }
         let hello = match read_frame_value(&mut conn) {
             Ok(value) => value,
             Err(err) => {
                 conn.close();
+                if endpoint.secure {
+                    return Err(Error::new(
+                        "E_TLS",
+                        format!("TLS channel failed before hello: {}", err.message),
+                    ));
+                }
                 return Err(err);
             }
         };
@@ -160,6 +193,8 @@ pub fn send(options: &SendOptions) -> Result<Value> {
         tls: options.tls,
         tls_ca: options.tls_ca.clone(),
         tls_server_name: options.tls_server_name.clone(),
+        tls_client_cert: options.tls_client_cert.clone(),
+        tls_client_key: options.tls_client_key.clone(),
         timeout,
     })?;
     if options.handshake_only {

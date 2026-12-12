@@ -9,8 +9,9 @@ quic`, §16; `docs/quic-spike-20261213.md`); Node QUIC remains `NOT_IMPLEMENTED`
 Rust build does not compile QUIC. TLS and WebSocket are implemented for Node/Go in the round 3
 slice described in §13 and for Rust in the round 4 slice described in §14. Round 5 (§15) adds
 the Rust named pipe, Unix socket (POSIX), sender outbox and receipt state machine. A later
-Node/Go mTLS first slice adds opt-in client-certificate verification in §13; Rust mTLS
-remains out.
+Node/Go/Rust mTLS slice adds opt-in client-certificate verification in §13; the Rust
+named-pipe DACL is hardened in §15 and the Rust parity record is
+`docs/rust-mtls-pipe-acl-20261213.md`.
 
 ## 1. Binding matrix
 
@@ -40,18 +41,23 @@ boundary rule "listen only on a Unix socket or loopback" (`spec/protocol-v0.md` 
 is not the production local API; the production target remains a named pipe or Unix socket.
 
 **Named pipe:** Node, Go and Rust implement a byte-mode Windows named pipe with
-`PIPE_REJECT_REMOTE_CLIENTS`. Node and Go create every instance with an explicit protected
+`PIPE_REJECT_REMOTE_CLIENTS`. All three create every instance with an explicit protected
 DACL that grants full control only to the current user and LOCAL SYSTEM; Everyone,
 ANONYMOUS LOGON and any inherited/default ACE (including a dynamic logon-session SID) are
-absent, and the live DACL is read back and checked. Go passes the descriptor to
+absent, and the live DACL is read back and checked. Go and Rust pass the descriptor to
 `CreateNamedPipeW` atomically; Node has no create-time `SECURITY_ATTRIBUTES` API, so it
 opens the live pipe with owner `READ_CONTROL|WRITE_DAC` rights through a bundled native
 helper immediately after `listen()`, sets a protected DACL, reads it back, and verifies it
-(with a short documented window; see `docs/pipe-acl-20261213.md`). Rust keeps the process
-default DACL and reports named-pipe ACL hardening `NOT_IMPLEMENTED`. Windows caps one pipe
-name at **255 concurrent instances**; the 1000-connection bench is therefore reported
-`NOT_IMPLEMENTED` for named pipes rather than approximated with a different mechanism. The
-Rust binding is a minimal direct `kernel32` wrapper
+(with a short documented window; see `docs/pipe-acl-20261213.md`). Rust builds
+`O:<user>G:<user>D:P(A;;GA;;;SY)(A;;GA;;;<user>)` from the token user SID and fails the
+listener if the descriptor cannot be built; a live `GetSecurityInfo`/`GetAce` test checks
+the protected flag, the exact SID set and full-control masks, and rejects Everyone
+(`S-1-1-0`) and ANONYMOUS LOGON (`S-1-5-7`). In the 2026-12-13 agent session the process
+token is LOCAL SYSTEM, so the live single-ACE branch was exercised; the two-ACE
+(current-user) branch is covered by the SDDL unit test and awaits the desktop user session.
+Windows caps one pipe name at **255 concurrent instances**; the 1000-connection bench is
+therefore reported `NOT_IMPLEMENTED` for named pipes rather than approximated with a
+different mechanism. The Rust binding is a minimal direct `kernel32` wrapper
 (CreateNamedPipeW/ConnectNamedPipe/CreateFileW/ReadFile/WriteFile); it reuses the same
 frame, hello, envelope admission and journal layers as every other binding.
 Node↔Rust and Go↔Rust named-pipe interop is measured in both directions on 2026-12-13
@@ -442,14 +448,15 @@ is the only writer; stop the server before applying maintenance against a live d
   client constant; 2 samples). 1000 is **NOT_RUN** and Windows AF_UNIX is Go↔Go only, so
   the Windows rows are not bench-comparable; see
   `bench/reports/20261211-transport-wsl-unix.md` and `docs/wsl-unix-bench-20261211.md`.
-- TLS is server-authenticated by default. Node and Go support opt-in mTLS
+- TLS is server-authenticated by default. Node, Go and Rust support opt-in mTLS
   (`--tls-client-ca` plus `--tls-client-cert`/`--tls-client-key`): a client certificate
   chained to the pinned client CA and currently valid is mandatory. Without mTLS the
   envelope Ed25519 certificate/SAK chain remains the client identity proof; TLS is channel
-  protection, not authorization. Rust TLS remains server-authenticated only.
+  protection, not authorization. Rust supports the same opt-in mTLS material; mTLS is not
+  defined over `quic://` and is rejected with `E_UNSUPPORTED` rather than silently downgraded.
 - QUIC is implemented in Go over quic-go (§17) and in Rust behind `--features quic` (§16);
-  Node `quic://` remains `NOT_IMPLEMENTED` and fails closed. Go client↔Rust feature server
-  interop passed accepted + duplicate + replay in both directions on 2026-12-13 (11/11,
+  Node `quic://` remains `NOT_IMPLEMENTED` and fails closed. Go↔Rust QUIC interop passed
+  accepted + duplicate + replay in both directions on 2026-12-13 (11/11,
   `impl/go/tests/quic-interop.mjs`), with the client pinning one CA and ALPN `mf/0`. No
   Node QUIC, 0-RTT, migration, datagram, multi-stream or QUIC throughput claim is made. The
   Go module now requires Go 1.24+ because quic-go v0.59.1 does; the dependency is pure Go.
@@ -460,7 +467,8 @@ is the only writer; stop the server before applying maintenance against a live d
   process; it is not claimed as measured.
 - Rust TCP TLS uses rustls 0.23 with the pure-Rust RustCrypto provider; the QUIC feature uses
   rustls' TLS 1.3 QUIC cipher-suite wiring from the `ring` provider. Both are test/P2-grade,
-  not FIPS-validated and not production crypto claims; TLS is server-authenticated only.
+  not FIPS-validated and not production crypto claims. mTLS client-certificate
+  verification uses rustls `WebPkiClientVerifier` pinned to the caller-supplied client CA.
   `impl/rust/.cargo/config.toml` selects getrandom's `windows_legacy` backend through the
   bundled `advapi32` import library. The default Windows GNU build needs no C toolchain; only
   the `quic` feature (ring) needs MinGW `gcc`/`dlltool` on `PATH`. This is a build-environment
@@ -479,13 +487,13 @@ is the only writer; stop the server before applying maintenance against a live d
 
 ## 13. TLS and WebSocket slice (round 3)
 
-**Scope**: Node and Go implement `tls://`, `ws://` and `wss://` over the same frozen frame,
-hello, envelope/ack, certificate/SAK chain, replay and journal path as the plaintext
+**Scope**: Node, Go and Rust implement `tls://`, `ws://` and `wss://` over the same frozen
+frame, hello, envelope/ack, certificate/SAK chain, replay and journal path as the plaintext
 bindings. `spec/` is untouched; this is a transport profile addition, not a protocol
-version. A later first slice adds opt-in mTLS for Node/Go, described below; Rust stays
-server-authenticated only.
+version. Opt-in mTLS is implemented by all three bindings as described below; the Rust
+parity record is `docs/rust-mtls-pipe-acl-20261213.md`.
 
-**Certificate and trust semantics (identical in Node and Go):**
+**Certificate and trust semantics (identical in Node, Go and Rust):**
 
 | Concern | Rule |
 |---|---|
@@ -615,10 +623,11 @@ profile and harness now include Rust named-pipe rows; the Rust Unix row is expli
 `NOT_RUN` on Windows instead of being assigned invented numbers.
 
 **Still out of scope**: Node QUIC, Node↔Rust QUIC, QUIC benchmarking, 0-RTT/migration/
-multi-stream/datagrams, QUIC mTLS/client certificates, Rust mTLS/client certificates,
-peer/topic/principal authorization, Rust named-pipe ACL hardening, client impersonation on
-the named pipe, Unix runtime interop, and any production deployment or push. (Go↔Rust QUIC
-interop moved in-scope with the Go slice, §17.)
+multi-stream/datagrams, QUIC mTLS/client certificates, Rust policy enforce/registry/RIK,
+client impersonation on the named pipe, Unix runtime interop on this Windows host (a WSL
+script is ready for the desktop-5656 session; see `scripts/rust-hardening-wsl.sh`), and any
+production deployment or push. Go↔Rust QUIC interop is in scope (§17); Rust mTLS and
+named-pipe ACL are in scope but their WSL/desktop-user checks remain pending.
 (Rust journal rotation/retention landed in the following slice; see
 `docs/journal-retention-20261213.md`.)
 

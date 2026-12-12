@@ -499,6 +499,8 @@ pub struct DeliverOptions {
     pub tls: bool,
     pub tls_ca: String,
     pub tls_server_name: String,
+    pub tls_client_cert: String,
+    pub tls_client_key: String,
 }
 
 impl Default for DeliverOptions {
@@ -512,6 +514,8 @@ impl Default for DeliverOptions {
             tls: false,
             tls_ca: String::new(),
             tls_server_name: String::new(),
+            tls_client_cert: String::new(),
+            tls_client_key: String::new(),
         }
     }
 }
@@ -578,6 +582,8 @@ pub fn deliver(
                 tls: options.tls,
                 tls_ca: options.tls_ca.clone(),
                 tls_server_name: options.tls_server_name.clone(),
+                tls_client_cert: options.tls_client_cert.clone(),
+                tls_client_key: options.tls_client_key.clone(),
                 timeout: options.timeout,
             })?;
             let bytes = serde_json::to_vec(&record.envelope).map_err(|err| {

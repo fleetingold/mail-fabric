@@ -3,12 +3,19 @@
 // certificate/SAK admission and the one-fsync journal are layered above it by
 // `stream.rs` and `server.rs`, exactly as for the other bindings.
 //
-// Scope limits match the Node/Go bindings: byte-mode pipe, default process DACL,
-// PIPE_REJECT_REMOTE_CLIENTS, no TLS over the pipe. Read/write deadlines are
-// no-ops because synchronous ReadFile/WriteFile cannot be cancelled by a
-// deadline; the transport protocol itself is request/ack and does not depend on
-// deadlines. Windows caps one pipe name at 255 instances, so 1000-connection
-// benches remain NOT_IMPLEMENTED rather than approximated.
+// The listener creates every instance with an explicit, protected DACL that
+// grants full control only to LOCAL SYSTEM and the current user (see
+// `pipe_acl_windows.rs`); Everyone and ANONYMOUS LOGON are absent, inherited
+// ACEs are disabled, and PIPE_REJECT_REMOTE_CLIENTS is kept. A failure to build
+// the descriptor fails the listener instead of falling back to the process
+// default DACL.
+//
+// Scope limits match the Node/Go bindings: byte-mode pipe, no TLS over the
+// pipe. Read/write deadlines are no-ops because synchronous ReadFile/WriteFile
+// cannot be cancelled by a deadline; the transport protocol itself is
+// request/ack and does not depend on deadlines. Windows caps one pipe name at
+// 255 instances, so 1000-connection benches remain NOT_IMPLEMENTED rather than
+// approximated.
 
 use std::ffi::c_void;
 use std::io::{self, Read, Write};
@@ -19,6 +26,7 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use super::pipe_acl_windows::PipeSecurity;
 use super::stream::ReadWrite;
 use super::{Error, Result};
 
@@ -216,8 +224,9 @@ impl ReadWrite for PipeStream {
     }
 }
 
-fn create_instance(name: &str) -> io::Result<Handle> {
+fn create_instance(name: &str, security: &PipeSecurity) -> io::Result<Handle> {
     let path = wide(&pipe_path(name));
+    let mut attributes = security.attributes();
     let handle = unsafe {
         CreateNamedPipeW(
             path.as_ptr(),
@@ -227,7 +236,7 @@ fn create_instance(name: &str) -> io::Result<Handle> {
             PIPE_BUFFER_BYTES,
             PIPE_BUFFER_BYTES,
             0,
-            std::ptr::null_mut(),
+            &mut attributes as *mut _ as *mut c_void,
         )
     };
     if invalid_handle(handle) {
@@ -256,7 +265,11 @@ pub struct PipeListener {
 }
 
 pub fn listen(name: &str) -> Result<PipeListener> {
-    let first = create_instance(name)
+    let security = Arc::new(
+        PipeSecurity::new()
+            .map_err(|err| Error::new("E_UNAVAILABLE", format!("named pipe DACL: {err}")))?,
+    );
+    let first = create_instance(name, &security)
         .map_err(|err| Error::new("E_UNAVAILABLE", format!("named pipe listener: {err}")))?;
     let (sender, receiver) = mpsc::channel();
     let closed = Arc::new(AtomicBool::new(false));
@@ -264,7 +277,7 @@ pub fn listen(name: &str) -> Result<PipeListener> {
     let thread_name = name.to_string();
     let thread = thread::Builder::new()
         .name(format!("mf-rust-pipe-{name}"))
-        .spawn(move || accept_loop(thread_name, first, sender, thread_closed))
+        .spawn(move || accept_loop(thread_name, first, sender, thread_closed, security))
         .map_err(|err| Error::new("E_INTERNAL", format!("cannot spawn pipe acceptor: {err}")))?;
     Ok(PipeListener {
         name: name.to_string(),
@@ -274,12 +287,16 @@ pub fn listen(name: &str) -> Result<PipeListener> {
     })
 }
 
-fn next_instance(name: &str, closed: &AtomicBool) -> Option<Handle> {
+fn next_instance(
+    name: &str,
+    closed: &AtomicBool,
+    security: &PipeSecurity,
+) -> Option<Handle> {
     loop {
         if closed.load(Ordering::SeqCst) {
             return None;
         }
-        match create_instance(name) {
+        match create_instance(name, security) {
             Ok(handle) => return Some(handle),
             Err(err) => {
                 let code = err.raw_os_error().unwrap_or(0) as u32;
@@ -293,7 +310,13 @@ fn next_instance(name: &str, closed: &AtomicBool) -> Option<Handle> {
     }
 }
 
-fn accept_loop(name: String, first: Handle, sender: Sender<PipeStream>, closed: Arc<AtomicBool>) {
+fn accept_loop(
+    name: String,
+    first: Handle,
+    sender: Sender<PipeStream>,
+    closed: Arc<AtomicBool>,
+    security: Arc<PipeSecurity>,
+) {
     let mut current = first;
     loop {
         if closed.load(Ordering::SeqCst) {
@@ -307,7 +330,7 @@ fn accept_loop(name: String, first: Handle, sender: Sender<PipeStream>, closed: 
         // must not close it again. `next_instance` produces the next pending
         // instance before the handoff so a client never sees a listen gap.
         current.0 = std::ptr::null_mut();
-        let next = next_instance(&name, &closed);
+        let next = next_instance(&name, &closed, &security);
         if sender.send(stream).is_err() {
             break;
         }
@@ -382,5 +405,105 @@ pub fn dial(name: &str, timeout: Duration) -> Result<PipeStream> {
             ));
         }
         thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::transport::pipe_acl_windows::{
+        read_live_dacl, ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE, FILE_ALL_ACCESS,
+        LOCAL_SYSTEM_SID,
+    };
+    use super::*;
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static NEXT_NAME: AtomicUsize = AtomicUsize::new(0);
+
+    fn unique_name(label: &str) -> String {
+        format!(
+            "mf-rust-{label}-{}-{}",
+            std::process::id(),
+            NEXT_NAME.fetch_add(1, Ordering::SeqCst)
+        )
+    }
+
+    #[test]
+    fn live_dacl_grants_only_system_and_current_user() {
+        let name = unique_name("acl");
+        let security = PipeSecurity::new().expect("pipe security descriptor");
+        let handle = create_instance(&name, &security).expect("pipe instance");
+        let live = read_live_dacl(handle.0).expect("live DACL");
+        drop(handle);
+
+        assert!(
+            live.protected,
+            "pipe DACL is not protected; inherited ACEs could grant Everyone"
+        );
+        let user = security.user_sid();
+        let expected = if user == LOCAL_SYSTEM_SID { 1 } else { 2 };
+        assert_eq!(
+            live.entries.len(),
+            expected,
+            "unexpected ACE count: {:?}",
+            live.entries
+        );
+        for entry in &live.entries {
+            assert_eq!(
+                entry.ace_type, ACCESS_ALLOWED_ACE_TYPE,
+                "unexpected ACE type in {}",
+                entry.sid
+            );
+            assert_eq!(
+                entry.mask & FILE_ALL_ACCESS, FILE_ALL_ACCESS,
+                "ACE {} does not grant full control (mask {:#x})",
+                entry.sid, entry.mask
+            );
+            assert!(
+                entry.sid == LOCAL_SYSTEM_SID || entry.sid == user,
+                "DACL grants unexpected SID {} (user {}, system {})",
+                entry.sid,
+                user,
+                LOCAL_SYSTEM_SID
+            );
+        }
+        assert!(
+            live.entries
+                .iter()
+                .all(|entry| entry.ace_type != ACCESS_DENIED_ACE_TYPE),
+            "unexpected deny ACE in the pipe DACL"
+        );
+        assert!(live.entries.iter().any(|entry| entry.sid == LOCAL_SYSTEM_SID));
+        assert!(live.entries.iter().any(|entry| entry.sid == user));
+        for broad in ["S-1-1-0", "S-1-5-7", "S-1-5-32-544"] {
+            assert!(
+                !live.entries.iter().any(|entry| entry.sid == broad),
+                "live DACL grants {broad}"
+            );
+        }
+    }
+
+    #[test]
+    fn acl_does_not_break_loopback_roundtrip() {
+        let name = unique_name("loop");
+        let mut listener = listen(&name).expect("listener with explicit DACL");
+        let mut client = dial(&name, Duration::from_secs(2)).expect("loopback dial");
+        let mut server = listener.accept().expect("accepted connection");
+
+        let live = read_live_dacl(client.handle.0).expect("live client-side DACL");
+        assert!(live.protected);
+        assert!(live.entries.iter().any(|entry| entry.sid == LOCAL_SYSTEM_SID));
+
+        client.write_all(b"ping").expect("client write");
+        let mut buf = [0u8; 4];
+        server.read_exact(&mut buf).expect("server read");
+        assert_eq!(&buf, b"ping");
+        server.write_all(b"pong").expect("server write");
+        client.read_exact(&mut buf).expect("client read");
+        assert_eq!(&buf, b"pong");
+
+        client.shutdown();
+        server.shutdown();
+        listener.close();
     }
 }
