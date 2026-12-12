@@ -1771,7 +1771,7 @@ async function main() {
       "Rust transport: loopback IPC/TLS/ws/wss plus the platform-local binding and sender outbox/receipts are implemented; its Node↔Rust and Go↔Rust interop is the separate packages/core/impl/rust/tests/interop.mjs slice, not these Node/Go L3 groups. Unix-socket runtime on this Windows host is NOT_RUN (WSL is unavailable to the SYSTEM process)",
       "TLS client-certificate/mTLS authentication: Node and Go implement the first slice (valid/no-cert/unknown-CA/expired/self-signed); Rust is NOT_IMPLEMENTED (server certificate only). L3 asserts admission/rejection; per-case server-side verification reasons are covered by the Go TestMTLS unit test",
       "peer/topic/principal/role policy: not in this slice",
-      "rotation/retention/compaction: not in this slice",
+      "rotation/retention/compaction: implemented (Node/Go/Rust) in the dedicated journal-retention slice, but not covered by these L3 groups; Rust rotation and the Node/Go cross-read live in packages/core/impl/rust/tests/interop.mjs",
     ],
   };
   const json = `${JSON.stringify(report, null, 2)}\n`;

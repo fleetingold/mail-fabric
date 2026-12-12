@@ -157,6 +157,73 @@ function assertErrorFrame(frame, code) {
   return frame;
 }
 
+// Runs one CLI command for any implementation and returns its last JSON line.
+function runImplCli(impl, args, { timeoutMs = 30000 } = {}) {
+  let command;
+  let fullArgs;
+  let cwd;
+  if (impl === "rust") {
+    command = bin;
+    fullArgs = args;
+    cwd = rustDir;
+  } else if (impl === "node") {
+    command = process.execPath;
+    fullArgs = [nodeMain, ...args];
+    cwd = path.join(coreRoot, "impl", "node");
+  } else if (impl === "go") {
+    command = goBin;
+    fullArgs = args;
+    cwd = path.join(coreRoot, "impl", "go");
+  } else {
+    throw new Error(`unknown CLI impl ${impl}`);
+  }
+  return new Promise((resolve) => {
+    const proc = spawn(command, fullArgs, {
+      cwd,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    proc.stdout.setEncoding("utf8");
+    proc.stderr.setEncoding("utf8");
+    proc.stdout.on("data", (chunk) => (stdout += chunk));
+    proc.stderr.on("data", (chunk) => (stderr += chunk));
+    const timer = setTimeout(() => {
+      proc.kill();
+      resolve({ code: null, stdout, stderr, json: null, timeout: true });
+    }, timeoutMs);
+    proc.once("exit", (code) => {
+      clearTimeout(timer);
+      const line = stdout.trim().split("\n").filter(Boolean).pop();
+      let json = null;
+      if (line) {
+        try {
+          json = JSON.parse(line);
+        } catch {}
+      }
+      resolve({ code, stdout, stderr, json });
+    });
+  });
+}
+
+function dirSnapshot(dir) {
+  const snapshot = {};
+  for (const name of fs.readdirSync(dir)) {
+    const full = path.join(dir, name);
+    if (!fs.statSync(full).isFile()) continue;
+    snapshot[name] = fs.readFileSync(full).length;
+  }
+  return snapshot;
+}
+
+function assertSameSpoolOrder(left, right, label) {
+  assert.equal(left.length, right.length, `${label}: spool length`);
+  const leftIds = left.map((item) => item.msg_id);
+  const rightIds = right.map((item) => item.msg_id);
+  assert.deepEqual(rightIds, leftIds, `${label}: spool order`);
+}
+
 function runRust(args, { env = {}, timeoutMs = 30000 } = {}) {
   return new Promise((resolve) => {
     const proc = spawn(bin, args, {
@@ -999,6 +1066,175 @@ async function main() {
         await stopServer(server);
         cleanup(dir);
       }
+    });
+
+    await check("rust-journal.retention.cross-read", async () => {
+      const dir = tempDir("retention");
+      const stateDir = path.join(dir, "state");
+      const policyFile = path.join(dir, "journal-policy.json");
+      fs.writeFileSync(
+        policyFile,
+        JSON.stringify({
+          v: 0,
+          segment_max_bytes: 4096,
+          retention: { max_age_days: 1, max_total_bytes: 0, apply_on_open: false },
+        }),
+        "utf8"
+      );
+      const server = startServer({
+        impl: "rust",
+        listen: "tcp://127.0.0.1:0",
+        trustFile,
+        stateDir,
+        extraArgs: ["--journal-policy", policyFile],
+      });
+      try {
+        const ready = await server.ready;
+        assert.equal(ready.journal.policy.segment_max_bytes, 4096);
+        assert.ok(ready.journal.retention, "ready line must carry the dry-run retention plan");
+        assert.equal(ready.journal.retention.enabled, true);
+        for (let index = 0; index < 3; index++) {
+          const envelope = makeEnvelope(identity, { body: `retention-${index}-${"x".repeat(400)}` });
+          assertAck(await nodeSend(ready.endpoint, envelope), envelope.id, "accepted");
+        }
+      } finally {
+        await stopServer(server);
+      }
+
+      const rustSpool = await runRust(["transport-spool", "--state-dir", stateDir]);
+      assert.equal(rustSpool.code, 0, rustSpool.stderr);
+      assert.equal(rustSpool.json.items.length, 3);
+      const sealed = rustSpool.json.journal.segments.filter((segment) => !segment.active);
+      assert.ok(sealed.length >= 1, `expected a sealed segment: ${JSON.stringify(rustSpool.json.journal.segments)}`);
+      for (const segment of sealed) {
+        assert.ok(segment.bytes <= 4096, `${segment.name} is ${segment.bytes} bytes`);
+      }
+      assert.equal(rustSpool.json.journal.segments.filter((segment) => segment.active).length, 1);
+
+      for (const impl of ["node", "go"]) {
+        const result = await runImplCli(impl, ["transport-spool", "--state-dir", stateDir]);
+        assert.equal(result.code, 0, `${impl} spool: ${result.stdout} ${result.stderr}`);
+        assert.equal(result.json.items.length, 3, `${impl} cross-read count`);
+        assertSameSpoolOrder(rustSpool.json.items, result.json.items, `${impl} cross-read`);
+      }
+
+      const before = dirSnapshot(stateDir);
+      const future = new Date(Date.now() + 3 * 24 * 3600 * 1000).toISOString();
+      const dry = await runRust([
+        "transport-journal-maintain",
+        "--state-dir",
+        stateDir,
+        "--journal-policy",
+        policyFile,
+        "--now",
+        future,
+      ]);
+      assert.equal(dry.code, 0, `dry-run: ${dry.stdout} ${dry.stderr}`);
+      assert.equal(dry.json.dry_run, true);
+      assert.equal(dry.json.enabled, true);
+      assert.ok(dry.json.deletes.length + dry.json.compactions.length > 0, "dry-run must report a plan");
+      assert.deepEqual(dirSnapshot(stateDir), before, "dry-run modified the state directory");
+
+      const applied = await runRust([
+        "transport-journal-maintain",
+        "--state-dir",
+        stateDir,
+        "--journal-policy",
+        policyFile,
+        "--now",
+        future,
+        "--apply",
+      ]);
+      assert.equal(applied.code, 0, `apply: ${applied.stdout} ${applied.stderr}`);
+      assert.equal(applied.json.ok, true);
+      assert.equal(applied.json.applied.reloaded, true);
+      assert.ok(applied.json.applied.deleted.length + applied.json.applied.compacted.length > 0);
+
+      const empty = await runRust(["transport-spool", "--state-dir", stateDir]);
+      assert.equal(empty.code, 0);
+      assert.equal(empty.json.items.length, 0);
+      assert.ok(fs.existsSync(path.join(stateDir, "transport-journal.jsonl")), "active file must survive retention");
+      for (const impl of ["node", "go"]) {
+        const result = await runImplCli(impl, ["transport-spool", "--state-dir", stateDir]);
+        assert.equal(result.code, 0);
+        assert.equal(result.json.items.length, 0, `${impl} after apply`);
+      }
+      return "3 records, sealed rotation, Node/Go cross-read, dry-run no-write, apply keeps active";
+    });
+
+    await check("rust-server.journal.apply-on-open", async () => {
+      const dir = tempDir("apply-on-open");
+      const stateDir = path.join(dir, "state");
+      fs.mkdirSync(stateDir, { recursive: true });
+      const policyFile = path.join(dir, "journal-policy.json");
+      const writePolicy = (applyOnOpen) =>
+        fs.writeFileSync(
+          policyFile,
+          JSON.stringify({
+            v: 0,
+            segment_max_bytes: 64 * 1024 * 1024,
+            retention: { max_age_days: 1, max_total_bytes: 0, apply_on_open: applyOnOpen },
+          }),
+          "utf8"
+        );
+      const legacyLine = (index, daysAgo) => {
+        const id = `0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f${String(index).padStart(2, "0")}`;
+        const nonce = `N${String(index).padStart(21, "0")}`;
+        return JSON.stringify({
+          v: 0,
+          type: "accepted",
+          key: `win-a:${id}`,
+          msg_id: id,
+          origin_realm: "win-a",
+          received_at: new Date(Date.now() - daysAgo * 24 * 3600 * 1000).toISOString(),
+          envelope: { v: 0, id, from: { realm: "win-a", key_id: "sak-1" }, nonce },
+        });
+      };
+      const journalFile = path.join(stateDir, "transport-journal.jsonl");
+      fs.writeFileSync(journalFile, `${legacyLine(1, 10)}\n${legacyLine(2, 9)}\n`, "utf8");
+      const seeded = fs.readFileSync(journalFile);
+
+      writePolicy(false);
+      const reporting = startServer({
+        impl: "rust",
+        listen: "tcp://127.0.0.1:0",
+        trustFile,
+        stateDir,
+        extraArgs: ["--journal-policy", policyFile],
+      });
+      try {
+        const ready = await reporting.ready;
+        assert.equal(ready.journal.records, 2);
+        assert.ok(ready.journal.retention, "dry-run plan must be reported");
+        assert.equal(ready.journal.retention.compactions.length, 1);
+        assert.equal(ready.journal.retention.compactions[0].records_after, 0);
+        assert.equal(ready.journal.last_maintenance, null);
+      } finally {
+        await stopServer(reporting);
+      }
+      assert.deepEqual(fs.readFileSync(journalFile), seeded, "server modified the journal without apply_on_open");
+
+      writePolicy(true);
+      const applying = startServer({
+        impl: "rust",
+        listen: "tcp://127.0.0.1:0",
+        trustFile,
+        stateDir,
+        extraArgs: ["--journal-policy", policyFile],
+      });
+      try {
+        const ready = await applying.ready;
+        assert.equal(ready.journal.records, 0);
+        assert.ok(ready.journal.last_maintenance, "applied maintenance must be visible");
+        assert.equal(ready.journal.last_maintenance.ok, true);
+        assert.equal(ready.journal.last_maintenance.applied.reloaded, true);
+        assert.equal(ready.journal.last_maintenance.applied.compacted.length, 1);
+        assert.ok(fs.existsSync(journalFile), "active file must survive apply_on_open");
+        assert.equal(fs.statSync(journalFile).size, 0);
+      } finally {
+        await stopServer(applying);
+      }
+      return "dry-run reported without writes; apply_on_open compacted and reloaded";
     });
 
     await check("status.rust", async () => {

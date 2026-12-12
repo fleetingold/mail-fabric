@@ -92,11 +92,11 @@ pub struct PublicRecord {
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
+#[allow(dead_code)] // used by unit tests and kept as the spool recovery view
 pub struct Recovery {
     pub truncated_bytes: i64,
     pub records: i64,
 }
-
 #[derive(Debug, Clone, Copy)]
 pub struct AcceptOutcome {
     pub duplicate: bool,
@@ -811,6 +811,7 @@ impl Journal {
         })
     }
 
+    #[allow(dead_code)] // kept as the recovery view for callers and tests
     pub fn recovery(&self) -> Recovery {
         let inner = self.inner.lock().expect("journal lock poisoned");
         Recovery {
