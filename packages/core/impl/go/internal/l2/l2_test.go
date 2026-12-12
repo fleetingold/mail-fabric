@@ -154,6 +154,43 @@ func TestCanonicalSignedSet(t *testing.T) {
 	}
 }
 
+// TestPolicyFieldSignedWhenPresent locks the policy/1 additive rule: a declared
+// top-level policy is part of the signed set, while an envelope without it keeps
+// the frozen v0 canonical bytes. Tampering with the signed policy must fail.
+func TestPolicyFieldSignedWhenPresent(t *testing.T) {
+	publicKey, privateKey := testKey(t)
+	envelope := testEnvelope()
+	envelope["policy"] = map[string]any{
+		"v": 1, "role": "main", "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+		"role_epoch": 7, "registry_epoch": 12, "topic_scope": []string{"task"}, "grant_id": nil,
+	}
+	canonical, err := canonicalSignedSet(envelope)
+	if err != nil {
+		t.Fatalf("canonicalize: %v", err)
+	}
+	if !strings.Contains(string(canonical), `"policy":{`) {
+		t.Fatalf("canonical signed set is missing policy: %s", canonical)
+	}
+	signTestEnvelope(t, envelope, privateKey)
+	result, err := VerifyEnvelope(verifyPayload(t, envelope, publicKey))
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if object := requireVerifyResult(t, result); object["valid"] != true {
+		t.Fatalf("valid policy envelope did not verify: %#v", object)
+	}
+
+	envelope["policy"].(map[string]any)["role_epoch"] = 8
+	result, err = VerifyEnvelope(verifyPayload(t, envelope, publicKey))
+	if err != nil {
+		t.Fatalf("verify tampered: %v", err)
+	}
+	object := requireVerifyResult(t, result)
+	if object["valid"] != false || object["code"] != "E_SIGNATURE" {
+		t.Fatalf("tampered policy verified: %#v", object)
+	}
+}
+
 // TestCanonicalSignedSetOmitsAbsentOptionalFields checks that optional signed
 // fields are omitted (not nulled) when the envelope does not carry them.
 func TestCanonicalSignedSetOmitsAbsentOptionalFields(t *testing.T) {

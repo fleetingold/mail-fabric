@@ -37,7 +37,7 @@ func Get() Manifest {
 			Status:   "skeleton",
 			Build:    "go 1.22+; standard library only",
 		},
-		Capabilities: []string{"boundary-guard", "policy/1"},
+		Capabilities: []string{"boundary-guard"},
 		Conformance: Conformance{
 			Control: 0,
 			Tiers:   []string{"L0-static", "L1-control"},

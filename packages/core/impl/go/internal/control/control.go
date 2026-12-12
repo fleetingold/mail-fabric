@@ -84,6 +84,21 @@ func writeL2(enc *json.Encoder, id json.RawMessage, result any, err error) {
 	write(enc, id, false, nil, code, message)
 }
 
+// writePolicy reports one l2.policy.* outcome. Policy denials are structured
+// results, so only malformed payloads become control errors (E_PROTO).
+func writePolicy(enc *json.Encoder, id json.RawMessage, result any, err error) {
+	if err == nil {
+		write(enc, id, true, result, "", "")
+		return
+	}
+	var input *policy.InputError
+	if errors.As(err, &input) {
+		write(enc, id, false, nil, input.Code, input.Message)
+		return
+	}
+	write(enc, id, false, nil, "E_INTERNAL", err.Error())
+}
+
 func Run() int {
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
@@ -114,7 +129,7 @@ func Run() int {
 			write(enc, req.ID, true, map[string]any{
 				"protocol":     "mf/0",
 				"impl":         "go",
-				"capabilities": []string{},
+				"capabilities": []string{"policy/1"},
 				"realm":        nil,
 				"time":         time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
 			}, "", "")
@@ -166,6 +181,9 @@ func Run() int {
 			write(enc, req.ID, true, transport.L2Info(), "", "")
 		case "l2.policy.info":
 			write(enc, req.ID, true, policy.Info(), "", "")
+		case "l2.policy.evaluate":
+			result, err := policy.Evaluate(req.Payload)
+			writePolicy(enc, req.ID, result, err)
 		case "l3.transport.status":
 			write(enc, req.ID, true, transport.Status(), "", "")
 		case "shutdown":

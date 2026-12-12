@@ -111,9 +111,12 @@ func stringField(fields map[string]json.RawMessage, name string) (string, error)
 
 // signedFields is the exact signed field set from protocol §5.2. JCS sorts the
 // keys itself, so this list exists only to select and document the set.
+// `policy` is the policy/1 additive capability: it is included only when the
+// envelope declares it, so a v0 envelope canonicalizes exactly as before.
 var signedFields = []string{
 	"v", "id", "issued_at", "expires_at", "from", "to", "topic", "body",
 	"body_type", "reply_to", "expect", "seq", "nonce", "headers", "ext",
+	"policy",
 }
 
 // requiredSignedFields is the subset protocol §5.2 marks as required. Missing

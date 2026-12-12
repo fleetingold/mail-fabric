@@ -20,7 +20,7 @@
     "lint:spec": "node conformance/bin/mf-conformance.mjs lint",
     "boundary:check": "node conformance/bin/mf-boundary-check.mjs",
     "boundary:test": "node --test conformance/test/mf-boundary-check.test.mjs",
-    "test": "node --test conformance/test/canonical-json.test.mjs conformance/test/spec-lint.test.mjs conformance/test/schema-validator.test.mjs conformance/test/mf-boundary-check.test.mjs impl/node/test/boundary.test.mjs impl/node/test/manifest.test.mjs impl/node/test/transport.test.mjs",
+    "test": "node --test conformance/test/canonical-json.test.mjs conformance/test/spec-lint.test.mjs conformance/test/schema-validator.test.mjs conformance/test/mf-boundary-check.test.mjs impl/node/test/boundary.test.mjs impl/node/test/manifest.test.mjs impl/node/test/policy.test.mjs impl/node/test/transport.test.mjs",
     "conformance:node": "node conformance/bin/mf-conformance.mjs run --impl node",
     "conformance:all": "node conformance/bin/mf-conformance.mjs run --impl all",
     "conformance:l2": "node conformance/l2/run-l2.mjs --impl all",

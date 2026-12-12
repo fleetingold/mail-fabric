@@ -2,7 +2,7 @@ import readline from "node:readline";
 import { getManifest } from "./manifest.mjs";
 import { checkBoundary } from "./boundary.mjs";
 import { verifyEnvelope, dedupCheck, spoolAppend, spoolList, transportInfo } from "./l2.mjs";
-import { policyInfo } from "./policy.mjs";
+import { policyInfo, evaluatePolicy, PolicyInputError } from "./policy.mjs";
 import { transportStatus } from "./transport/status.mjs";
 
 const MAX_FRAME = 1024 * 1024;
@@ -63,7 +63,7 @@ export function runControl({ input = process.stdin, output = process.stdout } = 
         sendOk(output, id, {
           protocol: "mf/0",
           impl: "node",
-          capabilities: [],
+          capabilities: ["policy/1"],
           realm: null,
           time: new Date().toISOString(),
         });
@@ -133,6 +133,22 @@ export function runControl({ input = process.stdin, output = process.stdout } = 
       case "l2.policy.info":
         sendOk(output, id, policyInfo());
         return;
+      case "l2.policy.evaluate": {
+        try {
+          const payload = req.payload && typeof req.payload === "object" ? req.payload : {};
+          if (!payload.envelope || typeof payload.envelope !== "object") {
+            throw new PolicyInputError("E_PROTO", "payload.envelope must be an object");
+          }
+          sendOk(output, id, evaluatePolicy(payload.envelope, payload.context));
+        } catch (err) {
+          if (err instanceof PolicyInputError) {
+            sendError(output, id, err.code, err.message);
+          } else {
+            sendError(output, id, "E_INTERNAL", err.message);
+          }
+        }
+        return;
+      }
       case "l3.transport.status":
         sendOk(output, id, transportStatus());
         return;

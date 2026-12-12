@@ -25,6 +25,10 @@ const SIGNED_FIELDS = [
   "nonce",
   "headers",
   "ext",
+  // policy/1 additive capability: the declared top-level policy is inside the
+  // signed set when present. An envelope without `policy` canonicalizes exactly
+  // as before, so frozen v0 vectors are unchanged.
+  "policy",
 ];
 
 function proto(message) {
