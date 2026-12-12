@@ -14,6 +14,7 @@ import (
 	"mailfabric.local/impl-go/internal/boundary"
 	"mailfabric.local/impl-go/internal/control"
 	"mailfabric.local/impl-go/internal/manifest"
+	mfpolicy "mailfabric.local/impl-go/internal/policy"
 	"mailfabric.local/impl-go/internal/transport"
 )
 
@@ -22,9 +23,10 @@ func usage() {
   manifest
   conformance
   boundary-check --config <file>
-  transport-serve --listen tcp://127.0.0.1:<port>|tls://127.0.0.1:<port>|ws://127.0.0.1:<port>/mf|wss://127.0.0.1:<port>/mf|pipe://<name>|unix://<path> --trust <file> --state-dir <dir> [--realm <realm>] [--tls --tls-cert <pem> --tls-key <pem> [--tls-client-ca <pem>]] [--journal-policy <file>]
-  transport-send --endpoint <endpoint> --envelope-file <file> [--handshake-only] [--tls] [--tls-ca <pem>] [--tls-server-name <name>] [--tls-client-cert <pem> --tls-client-key <pem>]
-  transport-deliver --endpoint <endpoint> --envelope-file <file> --state-dir <dir> [--tls] [--tls-ca <pem>] [--tls-server-name <name>] [--tls-client-cert <pem> --tls-client-key <pem>]
+  transport-serve --listen tcp://127.0.0.1:<port>|tls://127.0.0.1:<port>|ws://127.0.0.1:<port>/mf|wss://127.0.0.1:<port>/mf|pipe://<name>|unix://<path> --trust <file> --state-dir <dir> [--realm <realm>] [--policy-mode <off|observe|enforce>] [--tls --tls-cert <pem> --tls-key <pem> [--tls-client-ca <pem>]] [--journal-policy <file>]
+  transport-policy-mode --state-dir <dir> --realm <realm> --mode <off|observe|enforce> --actor <rik-key-id> [--trust <file>] [--policy-mode <default>] [--now <RFC3339>] [--apply]
+  transport-send --endpoint <endpoint> --envelope-file <file> [--handshake-only] [--state-dir <dir>] [--realm <realm>] [--policy-mode <off|observe|enforce>] [--tls] [--tls-ca <pem>] [--tls-server-name <name>] [--tls-client-cert <pem> --tls-client-key <pem>]
+  transport-deliver --endpoint <endpoint> --envelope-file <file> --state-dir <dir> [--realm <realm>] [--policy-mode <off|observe|enforce>] [--tls] [--tls-ca <pem>] [--tls-server-name <name>] [--tls-client-cert <pem> --tls-client-key <pem>]
   transport-outbox --state-dir <dir> [--id <envelope-id>]
   transport-receipt-apply --state-dir <dir> --trust <file> --receipt-file <file>
   transport-receipt-state --state-dir <dir> --msg-id <uuidv7>
@@ -111,6 +113,10 @@ func fail(err error) {
 	if errors.As(err, &transportErr) {
 		code = transportErr.Code
 	}
+	var stateErr *mfpolicy.StateError
+	if errors.As(err, &stateErr) {
+		code = stateErr.Code
+	}
 	printJSON(map[string]any{"ok": false, "error": map[string]any{"code": code, "message": err.Error()}})
 	os.Exit(2)
 }
@@ -172,6 +178,8 @@ func main() {
 		}
 	case "transport-serve":
 		serve(args[1:])
+	case "transport-policy-mode":
+		policyMode(args[1:])
 	case "transport-send":
 		send(args[1:])
 	case "transport-deliver":
@@ -203,16 +211,42 @@ func serve(args []string) {
 		fmt.Fprintln(os.Stderr, "transport-serve: --public-key is no longer accepted; supply --trust <file>")
 		os.Exit(3)
 	}
+	stateDir := argValue(args, "--state-dir", "")
+	realm := argValue(args, "--realm", "local")
+	if stateDir == "" {
+		fmt.Fprintln(os.Stderr, "transport-serve requires --state-dir <dir>")
+		os.Exit(3)
+	}
+	resolved, err := resolvePolicyMode(args, stateDir, "off")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "transport-serve: %v\n", err)
+		os.Exit(3)
+	}
+	// Record the mode this process actually ran with, so an enforced realm has an
+	// attributable start even when nobody switched it during the run (O10).
+	if err := mfpolicy.AppendAudit(stateDir, map[string]any{
+		"at":       time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
+		"op":       "policy.serve-start",
+		"mode":     resolved.Mode,
+		"source":   resolved.Source,
+		"revision": resolved.Revision,
+		"actor":    resolved.Actor,
+		"realm":    realm,
+	}); err != nil {
+		fmt.Fprintf(os.Stderr, "transport-serve: %v\n", err)
+		os.Exit(3)
+	}
 	server, endpoint, err := transport.StartServer(transport.ServerOptions{
 		Listen:            argValue(args, "--listen", "tcp://127.0.0.1:0"),
 		TrustFile:         argValue(args, "--trust", ""),
-		StateDir:          argValue(args, "--state-dir", ""),
-		Realm:             argValue(args, "--realm", "local"),
+		StateDir:          stateDir,
+		Realm:             realm,
 		TLS:               hasFlag(args, "--tls"),
 		TLSCertFile:       argValue(args, "--tls-cert", ""),
 		TLSKeyFile:        argValue(args, "--tls-key", ""),
 		TLSClientCAFile:   argValue(args, "--tls-client-ca", ""),
 		JournalPolicyFile: argValue(args, "--journal-policy", ""),
+		PolicyMode:        resolved.Mode,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "transport-serve: %v\n", err)
@@ -231,6 +265,7 @@ func serve(args []string) {
 		"tls":      server.TLSInfo(),
 		"trust":    map[string]any{"realms": server.TrustRealms()},
 		"journal":  journalSummary,
+		"policy":   map[string]any{"mode": resolved.Mode, "source": resolved.Source, "revision": resolved.Revision},
 	})
 	fmt.Printf("MF_TRANSPORT_READY %s\n", ready)
 	signals := make(chan os.Signal, 1)
@@ -242,6 +277,8 @@ func serve(args []string) {
 func send(args []string) {
 	endpoint := argValue(args, "--endpoint", "")
 	envelopeFile := argValue(args, "--envelope-file", "")
+	stateDir := argValue(args, "--state-dir", "")
+	realm := argValue(args, "--realm", "local")
 	caFile := argValue(args, "--tls-ca", "")
 	serverName := argValue(args, "--tls-server-name", "")
 	clientCertFile := argValue(args, "--tls-client-cert", "")
@@ -249,6 +286,27 @@ func send(args []string) {
 	if endpoint == "" {
 		fmt.Fprintln(os.Stderr, "transport-send requires --endpoint")
 		os.Exit(3)
+	}
+	if stateDir == "" && argValue(args, "--policy-mode", "") != "" {
+		fmt.Fprintln(os.Stderr, "transport-send --policy-mode requires --state-dir (realm registry)")
+		os.Exit(3)
+	}
+	resolved := resolvedPolicy{Mode: "off", Source: "default"}
+	if stateDir != "" {
+		var err error
+		resolved, err = resolvePolicyMode(args, stateDir, "off")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "transport-send: %v\n", err)
+			os.Exit(3)
+		}
+	}
+	var gate *mfpolicy.Gate
+	if resolved.Mode != "off" {
+		var err error
+		gate, err = mfpolicy.NewGate(mfpolicy.GateOptions{Mode: resolved.Mode, Realm: realm, StateDir: stateDir})
+		if err != nil {
+			fail(err)
+		}
 	}
 	if hasFlag(args, "--tls") {
 		upgraded, err := transport.UpgradeTLSEndpoint(endpoint)
@@ -270,13 +328,20 @@ func send(args []string) {
 		}
 		envelope = json.RawMessage(data)
 	}
+	capabilities := []string{"ack", "dedup"}
+	if gate != nil {
+		// A policy-enabled sender must declare policy/1; otherwise a
+		// policy-enabled receiver correctly applies R2 and rejects the envelope.
+		capabilities = append(capabilities, "policy/1")
+	}
 	client, err := transport.ConnectClientOpts(transport.ClientOptions{
-		Endpoint:    endpoint,
-		Timeout:     10 * time.Second,
-		CAFile:      caFile,
-		ServerName:  serverName,
-		TLSCertFile: clientCertFile,
-		TLSKeyFile:  clientKeyFile,
+		Endpoint:     endpoint,
+		Timeout:      10 * time.Second,
+		CAFile:       caFile,
+		ServerName:   serverName,
+		TLSCertFile:  clientCertFile,
+		TLSKeyFile:   clientKeyFile,
+		Capabilities: capabilities,
 	})
 	if err != nil {
 		fail(err)
@@ -285,6 +350,30 @@ func send(args []string) {
 	if envelope == nil {
 		printJSON(map[string]any{"ok": true, "hello": client.Hello, "binding": client.Binding, "tls": client.TLSInfo})
 		return
+	}
+	if gate != nil {
+		decision, err := gate.EvaluateRaw(envelope, "send", client.HelloCapabilities())
+		if err != nil {
+			fail(err)
+		}
+		if decision["allowed"] != true {
+			code, _ := decision["code"].(string)
+			reason := policyReason(decision)
+			printJSON(map[string]any{
+				"ok": false,
+				"policy": map[string]any{
+					"mode":     resolved.Mode,
+					"decision": decision["decision"],
+					"code":     code,
+					"reason":   reason,
+				},
+				"error": map[string]any{
+					"code":    code,
+					"message": "policy denied at send: " + reason,
+				},
+			})
+			os.Exit(2)
+		}
 	}
 	ack, err := client.SendEnvelope(envelope)
 	if err != nil {
@@ -298,6 +387,7 @@ func deliver(args []string) {
 	endpoint := argValue(args, "--endpoint", "")
 	envelopeFile := argValue(args, "--envelope-file", "")
 	stateDir := argValue(args, "--state-dir", "")
+	realm := argValue(args, "--realm", "local")
 	caFile := argValue(args, "--tls-ca", "")
 	serverName := argValue(args, "--tls-server-name", "")
 	clientCertFile := argValue(args, "--tls-client-cert", "")
@@ -305,6 +395,24 @@ func deliver(args []string) {
 	if endpoint == "" || envelopeFile == "" || stateDir == "" {
 		fmt.Fprintln(os.Stderr, "transport-deliver requires --endpoint, --envelope-file and --state-dir")
 		os.Exit(3)
+	}
+	resolved, err := resolvePolicyMode(args, stateDir, "off")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "transport-deliver: %v\n", err)
+		os.Exit(3)
+	}
+	var gate *mfpolicy.Gate
+	if resolved.Mode != "off" {
+		gate, err = mfpolicy.NewGate(mfpolicy.GateOptions{Mode: resolved.Mode, Realm: realm, StateDir: stateDir})
+		if err != nil {
+			fail(err)
+		}
+	}
+	capabilities := []string{"ack", "dedup"}
+	if gate != nil {
+		// A policy-enabled sender must declare policy/1 in its hello; otherwise a
+		// policy-enabled receiver correctly applies R2 and rejects the envelope.
+		capabilities = append(capabilities, "policy/1")
 	}
 	if hasFlag(args, "--tls") {
 		upgraded, err := transport.UpgradeTLSEndpoint(endpoint)
@@ -348,14 +456,16 @@ func deliver(args []string) {
 		MaxAttempts: maxAttempts,
 		RetryWindow: retryWindow,
 		Backoff:     backoff,
+		PolicyGate:  gate,
 		Connect: func(target string, connectTimeout time.Duration) (*transport.Client, error) {
 			return transport.ConnectClientOpts(transport.ClientOptions{
-				Endpoint:    target,
-				Timeout:     connectTimeout,
-				CAFile:      caFile,
-				ServerName:  serverName,
-				TLSCertFile: clientCertFile,
-				TLSKeyFile:  clientKeyFile,
+				Endpoint:     target,
+				Timeout:      connectTimeout,
+				CAFile:       caFile,
+				ServerName:   serverName,
+				TLSCertFile:  clientCertFile,
+				TLSKeyFile:   clientKeyFile,
+				Capabilities: capabilities,
 			})
 		},
 	})
@@ -381,6 +491,116 @@ func deliver(args []string) {
 	if record.State != "accepted" && record.State != "duplicate" {
 		os.Exit(2)
 	}
+}
+
+// resolvedPolicy is the effective realm mode plus its provenance. An audited
+// switch (policy-mode.json) always wins; a conflicting flag is a start-time
+// error rather than a silent downgrade.
+type resolvedPolicy struct {
+	Mode     string
+	Source   string
+	Revision int64
+	Actor    string
+}
+
+func resolvePolicyMode(args []string, stateDir, fallback string) (resolvedPolicy, error) {
+	requested := argValue(args, "--policy-mode", "")
+	if requested != "" && !mfpolicy.ValidMode(requested) {
+		return resolvedPolicy{}, errors.New("--policy-mode must be off, observe or enforce")
+	}
+	if stateDir == "" {
+		mode := fallback
+		if requested != "" {
+			mode = requested
+		}
+		return resolvedPolicy{Mode: mode, Source: "flag"}, nil
+	}
+	state, err := mfpolicy.LoadMode(stateDir, fallback)
+	if err != nil {
+		return resolvedPolicy{}, err
+	}
+	if state.Persisted {
+		if requested != "" && requested != state.Mode {
+			return resolvedPolicy{}, fmt.Errorf(
+				"--policy-mode %s conflicts with the audited mode %s; switch it with transport-policy-mode instead of overriding the audited value",
+				requested, state.Mode)
+		}
+		return resolvedPolicy{
+			Mode: state.Mode, Source: mfpolicy.ModeFile, Revision: state.Revision, Actor: state.Actor,
+		}, nil
+	}
+	mode := fallback
+	if requested != "" {
+		mode = requested
+	}
+	return resolvedPolicy{Mode: mode, Source: "flag"}, nil
+}
+
+func policyReason(decision map[string]any) string {
+	if detail, ok := decision["detail"].(map[string]any); ok {
+		if reason, ok := detail["reason"].(string); ok && reason != "" {
+			return reason
+		}
+	}
+	return "policy"
+}
+
+// policyMode is the O10 realm-authority switch: the authority is the RIK key id
+// pinned for the realm in the trust store; anything else is refused. apply=false
+// previews without writing.
+func policyMode(args []string) {
+	stateDir := argValue(args, "--state-dir", "")
+	realm := argValue(args, "--realm", "")
+	mode := argValue(args, "--mode", "")
+	actor := argValue(args, "--actor", "")
+	if stateDir == "" {
+		fmt.Fprintln(os.Stderr, "transport-policy-mode requires --state-dir")
+		os.Exit(3)
+	}
+	if realm == "" {
+		fmt.Fprintln(os.Stderr, "transport-policy-mode requires --realm")
+		os.Exit(3)
+	}
+	if mode == "" {
+		fmt.Fprintln(os.Stderr, "transport-policy-mode requires --mode <off|observe|enforce>")
+		os.Exit(3)
+	}
+	if actor == "" {
+		fmt.Fprintln(os.Stderr, "transport-policy-mode requires --actor <rik-key-id>")
+		os.Exit(3)
+	}
+	rikKeyID := ""
+	if trustFile := argValue(args, "--trust", ""); trustFile != "" {
+		trust, err := transport.LoadTrustFile(trustFile)
+		if err != nil {
+			fail(err)
+		}
+		rikKeyID, _ = trust.RealmAuthority(realm)
+	}
+	now := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+	if raw := argValue(args, "--now", ""); raw != "" {
+		parsed, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "transport-policy-mode: --now is not a valid timestamp\n")
+			os.Exit(3)
+		}
+		now = parsed.UTC().Format("2006-01-02T15:04:05.000Z")
+	}
+	result, err := mfpolicy.SetMode(mfpolicy.SetModeOptions{
+		StateDir:    stateDir,
+		Realm:       realm,
+		Mode:        mode,
+		Actor:       actor,
+		Now:         now,
+		LocalRealm:  realm,
+		RIKKeyID:    rikKeyID,
+		CurrentMode: argValue(args, "--policy-mode", "off"),
+		Apply:       hasFlag(args, "--apply"),
+	})
+	if err != nil {
+		fail(err)
+	}
+	printJSON(result)
 }
 
 func outbox(args []string) {
@@ -527,6 +747,10 @@ func errorCode(err error) string {
 	var transportErr *transport.Error
 	if errors.As(err, &transportErr) {
 		return transportErr.Code
+	}
+	var stateErr *mfpolicy.StateError
+	if errors.As(err, &stateErr) {
+		return stateErr.Code
 	}
 	return "E_INTERNAL"
 }

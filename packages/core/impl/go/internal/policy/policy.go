@@ -136,11 +136,14 @@ func evaluate(envelope, context map[string]any) (any, error) {
 	if !ok {
 		return nil, &InputError{Code: "E_PROTO", Message: "envelope.to must be an object"}
 	}
-	fromRealm := stringValue(from["realm"])
-	fromID := stringValue(from["id"])
-	toRealm := stringValue(to["realm"])
-	toKind := stringValue(to["kind"])
-	if fromRealm == "" || fromID == "" || toRealm == "" || toKind == "" {
+	// Mirror the JS evaluator: the fields must be present as strings, but an
+	// empty string is a value, not a missing field. Treating "" as absent here
+	// would turn a wire-level E_REALM_DENIED into a control-plane E_PROTO.
+	fromRealm, fromRealmOK := from["realm"].(string)
+	fromID, fromIDOK := from["id"].(string)
+	toRealm, toRealmOK := to["realm"].(string)
+	toKind, toKindOK := to["kind"].(string)
+	if !fromRealmOK || !fromIDOK || !toRealmOK || !toKindOK {
 		return nil, &InputError{Code: "E_PROTO", Message: "envelope.from/to are required for policy evaluation"}
 	}
 
@@ -209,12 +212,16 @@ func evaluate(envelope, context map[string]any) (any, error) {
 		return decide(mode, "", "", checks, audit, false, false), nil
 	}
 
-	// Role addressing needs the realm registry even without a policy claim. An
-	// explicitly unavailable registry is fail-closed (O7), never fail-open.
+	// Role addressing needs the realm registry even without a policy claim. Only
+	// an explicit available:false is fail-closed here (O7); a registry object
+	// with a missing flag is handled by the policy path below, matching the JS
+	// `context.registry.available === false` test.
 	if roleAddressed {
-		if registry, ok := objectField(context, "registry"); ok && boolValue(registry["available"]) == false {
-			checks["registry"] = "unavailable"
-			return decide(mode, "E_UNAVAILABLE", "registry_unavailable", checks, audit, true, true), nil
+		if registry, ok := objectField(context, "registry"); ok {
+			if available, isBool := registry["available"].(bool); isBool && !available {
+				checks["registry"] = "unavailable"
+				return decide(mode, "E_UNAVAILABLE", "registry_unavailable", checks, audit, true, true), nil
+			}
 		}
 	}
 

@@ -763,3 +763,29 @@ test("gate decisions match a direct evaluator call", (t) => {
   });
   assert.deepEqual(viaGate, direct);
 });
+
+// The evaluator must also match the shared vector file the Go side replays
+// (packages/core/conformance/policy-parity/vectors.json). Regenerate it with
+// `node packages/core/conformance/policy-parity/generate.mjs` after a semantic
+// change; both test suites fail on a stale or divergent vector.
+test("Node evaluator matches the shared Node<->Go parity vectors", () => {
+  const file = fileURLToPath(
+    new URL("../../../conformance/policy-parity/vectors.json", import.meta.url)
+  );
+  const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(parsed.format, "mf-policy-parity/1");
+  assert.ok(parsed.vectors.length >= 20, `unexpected coverage: ${parsed.vectors.length}`);
+  for (const vector of parsed.vectors) {
+    const decision = evaluatePolicy(vector.envelope, vector.context);
+    const actual = {
+      decision: decision.decision,
+      allowed: decision.allowed,
+      code: decision.code,
+      retryable: decision.retryable,
+      reason: decision.detail ? decision.detail.reason : null,
+      checks: decision.checks,
+      audit_kinds: decision.audit.map((record) => record.kind),
+    };
+    assert.deepEqual(actual, vector.expected, `${vector.name}: Node decision drifted`);
+  }
+});

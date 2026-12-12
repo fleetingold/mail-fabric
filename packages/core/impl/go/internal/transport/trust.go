@@ -168,6 +168,16 @@ func (t *TrustStore) Realms() []string {
 	return names
 }
 
+// RealmAuthority returns the pinned RIK key id for realm. The policy mode switch
+// (O10) uses it as the only accepted realm authority actor.
+func (t *TrustStore) RealmAuthority(realm string) (string, bool) {
+	entry := t.realm(realm)
+	if entry == nil || entry.rikKeyID == "" {
+		return "", false
+	}
+	return entry.rikKeyID, true
+}
+
 func (t *TrustStore) realm(name string) *realmTrust {
 	return t.realms[name]
 }
@@ -553,6 +563,11 @@ func canonicalSignedSet(envelope map[string]any) ([]byte, error) {
 	signedFields := []string{
 		"v", "id", "issued_at", "expires_at", "from", "to", "topic", "body",
 		"body_type", "reply_to", "expect", "seq", "nonce", "headers", "ext",
+		// policy/1 additive field: authorization material must be
+		// signature-covered, or an on-path party could rewrite role/lease/epoch/
+		// topic_scope after the sender signed it. Envelopes without `policy`
+		// canonicalize unchanged, so frozen mf/0 vectors keep verifying.
+		"policy",
 	}
 	signed := make(map[string]any, len(signedFields))
 	for _, field := range signedFields {

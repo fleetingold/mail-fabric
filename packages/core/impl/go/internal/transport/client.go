@@ -15,14 +15,15 @@ import (
 // (--tls-client-cert/--tls-client-key) present a client certificate for an
 // mTLS listener; both are required together.
 type ClientOptions struct {
-	Endpoint    string
-	VersionMin  int
-	VersionMax  int
-	Timeout     time.Duration
-	CAFile      string
-	ServerName  string
-	TLSCertFile string
-	TLSKeyFile  string
+	Endpoint     string
+	VersionMin   int
+	VersionMax   int
+	Timeout      time.Duration
+	CAFile       string
+	ServerName   string
+	TLSCertFile  string
+	TLSKeyFile   string
+	Capabilities []string
 }
 
 // Client is a minimal local transport client.
@@ -96,12 +97,18 @@ func ConnectClientOpts(opts ClientOptions) (*Client, error) {
 	}
 	_ = conn.SetDeadline(time.Now().Add(opts.Timeout))
 	client := &Client{conn: conn, Binding: info.Binding, Endpoint: info.Endpoint, TLSInfo: tlsInfo}
+	capabilities := opts.Capabilities
+	if capabilities == nil {
+		// The v0 baseline. A policy-enabled sender adds policy/1 explicitly so a
+		// receiver's R2 gate can tell "understood" from "silently ignored".
+		capabilities = []string{"ack", "dedup"}
+	}
 	if err := WriteFrame(conn, map[string]any{
 		"type":         "hello",
 		"v":            0,
 		"version":      map[string]int{"min": opts.VersionMin, "max": opts.VersionMax},
 		"impl":         "go-client",
-		"capabilities": []string{"ack", "dedup"},
+		"capabilities": capabilities,
 		"transport":    map[string]any{"binding": info.Binding, "tls": tlsInfo},
 	}); err != nil {
 		if info.Secure {
@@ -163,6 +170,24 @@ func (c *Client) SendEnvelope(envelope json.RawMessage) (map[string]any, error) 
 func (c *Client) HelloVersion() map[string]any {
 	version, _ := c.Hello["version"].(map[string]any)
 	return version
+}
+
+// HelloCapabilities reads the capability strings the server declared in hello.
+func (c *Client) HelloCapabilities() []string {
+	if c == nil || c.Hello == nil {
+		return nil
+	}
+	items, ok := c.Hello["capabilities"].([]any)
+	if !ok {
+		return nil
+	}
+	capabilities := make([]string, 0, len(items))
+	for _, item := range items {
+		if text, ok := item.(string); ok {
+			capabilities = append(capabilities, text)
+		}
+	}
+	return capabilities
 }
 
 // Close closes the client connection.

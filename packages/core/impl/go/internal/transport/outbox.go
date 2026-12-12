@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"sort"
 	"time"
+
+	mfpolicy "mailfabric.local/impl-go/internal/policy"
 )
 
 // OutboxDir is the per-envelope sender state directory.
@@ -389,6 +391,9 @@ type DeliverOptions struct {
 	Now         func() time.Time
 	Sleep       func(time.Duration)
 	Connect     func(endpoint string, timeout time.Duration) (*Client, error)
+	// PolicyGate, when non-nil and not in `off`, is applied after the target's
+	// hello and before the envelope is written (R4 send door).
+	PolicyGate *mfpolicy.Gate
 }
 
 func (o *DeliverOptions) defaults() {
@@ -525,9 +530,30 @@ func Deliver(outbox *Outbox, envelope json.RawMessage, options DeliverOptions) (
 				return nil, err
 			}
 			defer client.Close()
+			// R4 send door: the target's capabilities are only known after its
+			// hello, so the check runs locally between hello and the envelope. A
+			// v0-only target is refused here instead of being handed a policy
+			// envelope it would silently ignore.
+			if options.PolicyGate != nil && options.PolicyGate.Mode() != "off" {
+				decision, err := options.PolicyGate.EvaluateRaw(record.Envelope, "send", client.HelloCapabilities())
+				if err != nil {
+					return nil, &Error{Code: "E_INTERNAL", Message: "policy evaluation failed: " + err.Error()}
+				}
+				if decision["allowed"] != true {
+					return nil, policyDenial(decision)
+				}
+			}
 			return client.SendEnvelope(record.Envelope)
 		}()
 		if sendErr != nil {
+			var denied *policyDeniedError
+			if errors.As(sendErr, &denied) {
+				return outbox.transition(record, "rejected", options.Now(), func(next *OutboxRecord) {
+					next.LastAckState = stringPtr("rejected")
+					next.LastAckCode = stringPtr(denied.Code)
+					next.LastError = &OutboxErrorInfo{Code: denied.Code, Message: denied.Message}
+				})
+			}
 			code, message, retryable := classifyDeliveryError(sendErr)
 			if !retryable {
 				return outbox.transition(record, "rejected", options.Now(), func(next *OutboxRecord) {
@@ -578,6 +604,30 @@ func Deliver(outbox *Outbox, envelope json.RawMessage, options DeliverOptions) (
 		})
 	}
 	return record, nil
+}
+
+// policyDeniedError marks a locally enforced send denial: it is terminal and is
+// never retried through the transport backoff loop.
+type policyDeniedError struct {
+	Code    string
+	Reason  string
+	Message string
+}
+
+func (e *policyDeniedError) Error() string { return e.Message }
+
+func policyDenial(decision map[string]any) *policyDeniedError {
+	code, _ := decision["code"].(string)
+	if code == "" {
+		code = "E_POLICY"
+	}
+	reason := "policy"
+	if detail, ok := decision["detail"].(map[string]any); ok {
+		if text, ok := detail["reason"].(string); ok && text != "" {
+			reason = text
+		}
+	}
+	return &policyDeniedError{Code: code, Reason: reason, Message: "policy denied at send: " + reason}
 }
 
 func stringPtr(value string) *string {

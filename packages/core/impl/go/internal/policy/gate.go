@@ -14,6 +14,8 @@
 package policy
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -82,11 +84,32 @@ func (g *Gate) registryView(at string) (map[string]any, *registry.Store) {
 	return view, store
 }
 
+// EvaluateRaw decodes one wire envelope with UseNumber (JSON policy epochs are
+// integers on the wire; the default float64 decode would make every policy block
+// look malformed) and evaluates it.
+func (g *Gate) EvaluateRaw(envelope json.RawMessage, direction string, peerCapabilities []string) (map[string]any, error) {
+	decoder := json.NewDecoder(bytes.NewReader(envelope))
+	decoder.UseNumber()
+	var object map[string]any
+	if err := decoder.Decode(&object); err != nil || object == nil {
+		return nil, newStateError("E_PROTO", "envelope_not_object", "envelope must be a JSON object")
+	}
+	return g.Evaluate(object, direction, peerCapabilities)
+}
+
 // Evaluate runs the policy layer for one envelope and writes the audit record.
 // direction is "receive" or "send".
 func (g *Gate) Evaluate(envelope map[string]any, direction string, peerCapabilities []string) (map[string]any, error) {
 	at := g.now().UTC().Format("2006-01-02T15:04:05.000Z")
-	view, store := g.registryView(at)
+	// `off` is inert: the evaluator never consults the registry on the off path,
+	// so do not read (and potentially fail on) it here either.
+	var view map[string]any
+	var store *registry.Store
+	if g.mode == "off" {
+		view = map[string]any{"available": false}
+	} else {
+		view, store = g.registryView(at)
+	}
 
 	from, _ := envelope["from"].(map[string]any)
 	to, _ := envelope["to"].(map[string]any)
@@ -104,13 +127,15 @@ func (g *Gate) Evaluate(envelope map[string]any, direction string, peerCapabilit
 				topic, _ := envelope["topic"].(string)
 				decision, err := registry.CheckGrant(store, grantID, toRealm, toRole, topic, at)
 				if err != nil {
-					grant = map[string]any{"allowed": false, "code": err.Code, "reason": err.Reason}
-				} else {
-					grant = map[string]any{
-						"allowed": decision.Allowed,
-						"code":    decision.Code,
-						"reason":  decision.Reason,
-					}
+					// A malformed grant reference is a control-plane failure, not
+					// a wire denial: the caller turns it into E_INTERNAL, matching
+					// the JS gate (checkGrant throws).
+					return nil, err
+				}
+				grant = map[string]any{
+					"allowed": decision.Allowed,
+					"code":    decision.Code,
+					"reason":  decision.Reason,
 				}
 			}
 		}

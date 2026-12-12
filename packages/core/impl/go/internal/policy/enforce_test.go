@@ -9,6 +9,7 @@ package policy
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -326,20 +327,25 @@ func TestGateOffIsInert(t *testing.T) {
 }
 
 func TestGateRegistryUnavailableFailsClosed(t *testing.T) {
-	dir := gateTempDir(t)
-	for _, mode := range []string{"observe", "enforce"} {
-		decision, err := fixedGate(t, dir, mode).Evaluate(gateEnvelope(nil), "receive", nil)
-		if err != nil {
-			t.Fatalf("%s: %v", mode, err)
-		}
-		if decision["allowed"] != false || decisionField(t, decision, "code") != "E_UNAVAILABLE" {
-			t.Fatalf("%s must fail closed: %#v", mode, decision)
-		}
-		if decision["retryable"] != true {
-			t.Fatalf("%s must be retryable: %#v", mode, decision)
-		}
-		if decisionReason(t, decision) != "registry_unavailable" {
-			t.Fatalf("%s reason = %v", mode, decisionReason(t, decision))
+	corruptDir := gateTempDir(t)
+	if err := os.WriteFile(filepath.Join(corruptDir, registry.FileName), []byte("{not json"), 0o644); err != nil {
+		t.Fatalf("write corrupt registry: %v", err)
+	}
+	for _, dir := range []string{gateTempDir(t), corruptDir} {
+		for _, mode := range []string{"observe", "enforce"} {
+			decision, err := fixedGate(t, dir, mode).Evaluate(gateEnvelope(nil), "receive", nil)
+			if err != nil {
+				t.Fatalf("%s: %v", mode, err)
+			}
+			if decision["allowed"] != false || decisionField(t, decision, "code") != "E_UNAVAILABLE" {
+				t.Fatalf("%s must fail closed: %#v", mode, decision)
+			}
+			if decision["retryable"] != true {
+				t.Fatalf("%s must be retryable: %#v", mode, decision)
+			}
+			if decisionReason(t, decision) != "registry_unavailable" {
+				t.Fatalf("%s reason = %v", mode, decisionReason(t, decision))
+			}
 		}
 	}
 }
@@ -498,5 +504,43 @@ func TestGateR4RefusesDowngradeInObserve(t *testing.T) {
 	}
 	if decisionReason(t, decision) != "send_target_capability_missing" {
 		t.Fatalf("reason = %v", decisionReason(t, decision))
+	}
+}
+
+// TestGateDecisionMatchesDirectEvaluator mirrors the Node sanity check: the gate
+// is only a registry/audit seam and must not change the evaluator decision.
+func TestGateDecisionMatchesDirectEvaluator(t *testing.T) {
+	dir := seededRegistry(t)
+	envelope := gateEnvelope(map[string]any{"policy": gatePolicy(nil)})
+	gate := fixedGate(t, dir, "enforce")
+	viaGate, err := gate.Evaluate(envelope, "receive", []string{"policy/1"})
+	if err != nil {
+		t.Fatalf("gate evaluate: %v", err)
+	}
+
+	store, loadErr := registry.Load(dir)
+	if loadErr != nil {
+		t.Fatalf("load registry: %v", loadErr)
+	}
+	view, viewErr := registry.PolicyView(store, gateT0)
+	if viewErr != nil {
+		t.Fatalf("policy view: %v", viewErr)
+	}
+	direct, err := evaluate(envelope, map[string]any{
+		"mode":        "enforce",
+		"direction":   "receive",
+		"local_realm": gateRealm,
+		"now":         gateT0,
+		"peer": map[string]any{
+			"capabilities":          []any{"policy/1"},
+			"required_capabilities": []any{},
+		},
+		"registry": view,
+	})
+	if err != nil {
+		t.Fatalf("direct evaluate: %v", err)
+	}
+	if !reflect.DeepEqual(viaGate, direct) {
+		t.Fatalf("gate decision differs from the evaluator:\n gate=%#v\ndirect=%#v", viaGate, direct)
 	}
 }

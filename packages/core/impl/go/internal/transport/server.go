@@ -306,9 +306,9 @@ func (s *Server) handle(conn net.Conn, tlsInfo map[string]any) {
 
 	// First frame must be hello.
 	var hello struct {
-		Type         string   `json:"type"`
-		Capabilities []string `json:"capabilities"`
-		V            int      `json:"v"`
+		Type         string `json:"type"`
+		Capabilities []any  `json:"capabilities"`
+		V            int    `json:"v"`
 		Version      struct {
 			Min *int `json:"min"`
 			Max *int `json:"max"`
@@ -335,7 +335,7 @@ func (s *Server) handle(conn net.Conn, tlsInfo map[string]any) {
 		"v":            0,
 		"version":      map[string]int{"min": 0, "max": 0},
 		"impl":         "go",
-		"capabilities": []string{"ack", "dedup", "spool", "cert-chain", "replay-cache", "tls", "wss"},
+		"capabilities": s.Capabilities(),
 		"realm":        s.opts.Realm,
 		"transport":    map[string]any{"binding": s.binding, "tls": tlsInfo},
 	}) {
@@ -360,7 +360,7 @@ func (s *Server) handle(conn net.Conn, tlsInfo map[string]any) {
 			_ = send(ErrorFrame("E_PROTO", "hello was already negotiated", cid))
 			return
 		case "envelope":
-			if !s.handleEnvelope(conn, raw, cid, hello.Capabilities) {
+			if !s.handleEnvelope(conn, raw, cid, stringCapabilities(hello.Capabilities)) {
 				return
 			}
 		default:
@@ -403,12 +403,7 @@ func (s *Server) handleEnvelope(conn net.Conn, raw json.RawMessage, cid string, 
 	// before the journal append, so a denied envelope is never persisted and never
 	// delivered. In observe mode `allowed` stays true and only the audit is written.
 	if s.gate != nil && s.gate.Mode() != "off" {
-		var envelopeObject map[string]any
-		if err := json.Unmarshal(envelopeRaw, &envelopeObject); err != nil {
-			_ = send(ErrorFrame("E_PROTO", "envelope is not a JSON object", cid))
-			return false
-		}
-		decision, policyErr := s.gate.Evaluate(envelopeObject, "receive", peerCapabilities)
+		decision, policyErr := s.gate.EvaluateRaw(envelopeRaw, "receive", peerCapabilities)
 		if policyErr != nil {
 			_ = send(ErrorFrame("E_INTERNAL", "policy evaluation failed: "+policyErr.Error(), cid))
 			return false
@@ -506,4 +501,38 @@ func (s *Server) TLSInfo() map[string]any {
 		return map[string]any{"active": false}
 	}
 	return s.material.info(s.clientCACount)
+}
+
+// stringCapabilities filters a peer-declared capability array to strings,
+// matching the Node hello parser (non-string entries are ignored, not fatal).
+func stringCapabilities(values []any) []string {
+	capabilities := make([]string, 0, len(values))
+	for _, value := range values {
+		if text, ok := value.(string); ok {
+			capabilities = append(capabilities, text)
+		}
+	}
+	return capabilities
+}
+
+// Capabilities returns the capability set this listener advertises in hello.
+// Only a policy-enabled listener may claim policy/1: advertising it in `off`
+// would let a sender believe a policy envelope was understood while the
+// receiver deliberately ignores it (the silent-downgrade channel R2/R4 close).
+func (s *Server) Capabilities() []string {
+	capabilities := []string{"ack", "dedup", "spool", "cert-chain", "replay-cache", "tls", "wss"}
+	if s.gate != nil && s.gate.Mode() != "off" {
+		capabilities = append(capabilities, "policy/1")
+	}
+	return capabilities
+}
+
+// Policy returns the effective realm mode and advertised capability set for the
+// ready line and tests.
+func (s *Server) Policy() map[string]any {
+	mode := "off"
+	if s.gate != nil {
+		mode = s.gate.Mode()
+	}
+	return map[string]any{"mode": mode, "capabilities": s.Capabilities()}
 }
