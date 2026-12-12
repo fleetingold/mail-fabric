@@ -17,6 +17,7 @@ use super::journal_policy::{load_journal_policy, JournalPolicy};
 use super::json::{is_realm, now_ms};
 #[cfg(windows)]
 use super::pipe;
+use super::policy_gate::{Gate, GateOptions};
 use super::protocol::{
     ack_frame, error_frame, frame_envelope, frame_type, new_connection_id,
 };
@@ -41,6 +42,13 @@ pub struct ServerOptions {
     pub tls_key: String,
     pub tls_client_ca: String,
     pub journal_policy_file: String,
+    /// Realm policy switch: off (default), observe or enforce.
+    pub policy_mode: String,
+    /// Directory holding the registry store and the policy audit. Defaults to
+    /// the state directory when empty.
+    pub policy_state_dir: String,
+    /// Pinned capabilities (R3) for already-bound peers.
+    pub required_capabilities: Vec<String>,
 }
 
 struct State {
@@ -50,6 +58,7 @@ struct State {
     broker: String,
     endpoint: Endpoint,
     tls_material: Option<ServerMaterial>,
+    gate: Gate,
 }
 
 #[cfg(feature = "quic")]
@@ -212,6 +221,23 @@ pub fn serve(options: &ServerOptions) -> Result<()> {
     } else {
         options.broker.clone()
     };
+    let policy_state_dir = if options.policy_state_dir.is_empty() {
+        options.state_dir.clone()
+    } else {
+        options.policy_state_dir.clone()
+    };
+    let policy_mode = if options.policy_mode.is_empty() {
+        "off".to_string()
+    } else {
+        options.policy_mode.clone()
+    };
+    let gate = Gate::new(GateOptions {
+        mode: policy_mode.clone(),
+        realm: realm.clone(),
+        state_dir: policy_state_dir,
+        required_capabilities: options.required_capabilities.clone(),
+        now_ms: None,
+    })?;
     #[cfg(feature = "quic")]
     let quic_material = if endpoint.kind == "quic" {
         Some(tls::load_quic_server_material(
@@ -298,6 +324,7 @@ pub fn serve(options: &ServerOptions) -> Result<()> {
         broker,
         endpoint: endpoint.clone(),
         tls_material,
+        gate,
     });
     let ready = json!({
         "impl": "rust",
@@ -307,6 +334,7 @@ pub fn serve(options: &ServerOptions) -> Result<()> {
         "tls": tls_info,
         "trust": { "realms": state.trust.realm_names() },
         "journal": journal_summary,
+        "policy": { "mode": state.gate.mode(), "capabilities": hello_capabilities(&state.gate) },
     });
     println!("MF_TRANSPORT_READY {}", serde_json::to_string(&ready).unwrap_or_default());
     use std::io::Write as _;
@@ -417,10 +445,21 @@ fn serve_connection(raw: RawConn, state: Arc<State>) {
         "v": 0,
         "version": { "min": 0, "max": 0 },
         "impl": "rust",
-        "capabilities": ["ack", "dedup", "spool", "cert-chain", "replay-cache", "tls", "ws", "wss"],
+        "capabilities": hello_capabilities(&state.gate),
         "realm": state.realm,
         "transport": { "binding": state.endpoint.binding, "tls": conn.tls },
     });
+    let peer_capabilities: Vec<String> = hello
+        .get("capabilities")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
     if conn.write_frame(&response).is_err() {
         conn.close();
         return;
@@ -449,7 +488,13 @@ fn serve_connection(raw: RawConn, state: Arc<State>) {
                 return;
             }
             "envelope" => {
-                if !handle_envelope(&mut conn, &body, &state, &connection_id) {
+                if !handle_envelope(
+                    &mut conn,
+                    &body,
+                    &state,
+                    &connection_id,
+                    &peer_capabilities,
+                ) {
                     conn.close();
                     return;
                 }
@@ -472,7 +517,33 @@ fn send_error(conn: &mut Conn, code: &str, message: &str, connection_id: &str) {
     let _ = conn.write_frame(&error_frame(code, message, connection_id));
 }
 
-fn handle_envelope(conn: &mut Conn, body: &[u8], state: &State, connection_id: &str) -> bool {
+/// Only a policy-enabled listener may claim `policy/1`: advertising it in `off`
+/// would let a sender believe a policy envelope was understood while the
+/// receiver deliberately ignores it (the silent-downgrade channel R2/R4 close).
+fn hello_capabilities(gate: &Gate) -> Vec<&'static str> {
+    let mut capabilities = vec![
+        "ack",
+        "dedup",
+        "spool",
+        "cert-chain",
+        "replay-cache",
+        "tls",
+        "ws",
+        "wss",
+    ];
+    if gate.mode() != "off" {
+        capabilities.push("policy/1");
+    }
+    capabilities
+}
+
+fn handle_envelope(
+    conn: &mut Conn,
+    body: &[u8],
+    state: &State,
+    connection_id: &str,
+    peer_capabilities: &[String],
+) -> bool {
     let (envelope, stream_id) = match frame_envelope(body) {
         Ok(parsed) => parsed,
         Err(err) => {
@@ -511,6 +582,50 @@ fn handle_envelope(conn: &mut Conn, body: &[u8], state: &State, connection_id: &
                 .is_ok();
         }
     };
+    // Policy gate (off/observe/enforce). Runs after signature/trust admission and
+    // before the journal append, so a denied envelope is never persisted and
+    // never delivered. In observe mode `allowed` stays true and only the audit is
+    // written.
+    if state.gate.mode() != "off" {
+        let envelope_value: Value = match serde_json::from_slice(envelope.get().as_bytes()) {
+            Ok(value) => value,
+            Err(_) => {
+                let _ = conn.write_frame(&error_frame(
+                    "E_INTERNAL",
+                    "policy evaluation failed: envelope is not JSON",
+                    connection_id,
+                ));
+                return false;
+            }
+        };
+        let decision = match state.gate.evaluate(&envelope_value, "receive", peer_capabilities) {
+            Ok(decision) => decision,
+            Err(err) => {
+                let _ = conn.write_frame(&error_frame(
+                    "E_INTERNAL",
+                    &format!("policy evaluation failed: {err}"),
+                    connection_id,
+                ));
+                return false;
+            }
+        };
+        if decision.get("allowed") != Some(&Value::Bool(true)) {
+            let code = decision
+                .get("code")
+                .and_then(Value::as_str)
+                .unwrap_or("E_POLICY");
+            return conn
+                .write_frame(&ack_frame(
+                    &admission.msg_id,
+                    "rejected",
+                    Some(code),
+                    &state.realm,
+                    &state.broker,
+                    stream_id,
+                ))
+                .is_ok();
+        }
+    }
     if std::env::var("MF_TRANSPORT_CRASH_BEFORE_APPEND").as_deref() == Ok("1") {
         std::process::exit(98);
     }

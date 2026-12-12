@@ -21,6 +21,7 @@ pub mod outbox;
 pub mod pipe;
 #[cfg(windows)]
 mod pipe_acl_windows;
+pub mod policy_gate;
 pub mod protocol;
 #[cfg(feature = "quic")]
 pub mod quic;
@@ -37,6 +38,10 @@ use std::fmt;
 use std::time::Duration;
 
 use serde_json::{json, Value};
+
+use crate::policy::POLICY_MODES;
+use crate::policy_state::{self, SetModeOptions};
+use crate::transport::policy_gate::{Gate, GateOptions};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error {
@@ -225,11 +230,16 @@ fn usage() {
     eprintln!(
         "mf-broker (rust) transport commands:\n  \
          transport-serve --listen <endpoint> --trust <file> --state-dir <dir> [--realm <realm>]\n                 \
+         [--policy-mode off|observe|enforce] [--policy-state-dir <dir>]\n                 \
          [--tls] [--tls-cert <pem> --tls-key <pem>] [--tls-client-ca <pem>] [--journal-policy <file>]\n  \
+         transport-policy-mode --state-dir <dir> --realm <realm> --mode off|observe|enforce\n                 \
+         --actor <rik-key-id> [--trust <file>] [--policy-mode <default>] [--now <RFC3339>] [--apply]\n  \
          transport-send --endpoint <endpoint> --envelope-file <file> [--handshake-only]\n                \
+         [--state-dir <dir>] [--realm <realm>] [--policy-mode off|observe|enforce]\n                \
          [--tls] [--tls-ca <pem>] [--tls-server-name <name>]\n                \
          [--tls-client-cert <pem> --tls-client-key <pem>]\n  \
          transport-deliver --endpoint <endpoint> --envelope-file <file> --state-dir <dir>\n                 \
+         [--realm <realm>] [--policy-mode off|observe|enforce]\n                 \
          [--tls] [--tls-ca <pem>] [--tls-server-name <name>] [--max-attempts N]\n                 \
          [--retry-window-ms N] [--backoff-ms 1000,2000]\n                 \
          [--tls-client-cert <pem> --tls-client-key <pem>]\n  \
@@ -345,22 +355,148 @@ fn read_strict_file(file: &str, label: &str) -> Result<Value> {
         .map_err(|err| Error::proto(format!("{label} is not valid JSON: {err}")))
 }
 
+fn state_error(error: policy_state::PolicyStateError) -> Error {
+    Error::new(error.code, error.message)
+}
+
+#[derive(Debug, Clone)]
+struct ResolvedMode {
+    mode: String,
+    source: &'static str,
+    revision: i64,
+    actor: Option<String>,
+}
+
+/// Resolve the effective realm mode.
+///
+/// An audited switch (`policy-mode.json`) always wins: a command-line flag that
+/// disagrees with the persisted value is a start-time error, never an override.
+/// The flag only chooses the mode when no switch has ever been applied.
+fn resolve_policy_mode(
+    args: &[String],
+    state_dir: &str,
+    command: &str,
+) -> Result<ResolvedMode> {
+    let requested = arg_value(args, "--policy-mode", "");
+    if !requested.is_empty() && !POLICY_MODES.contains(&requested.as_str()) {
+        return Err(Error::proto("--policy-mode must be off, observe or enforce"));
+    }
+    if state_dir.is_empty() {
+        if requested.is_empty() {
+            return Ok(ResolvedMode {
+                mode: "off".to_string(),
+                source: "default",
+                revision: 0,
+                actor: None,
+            });
+        }
+        return Err(Error::proto(format!(
+            "{command} --policy-mode requires --state-dir (realm registry)"
+        )));
+    }
+    let persisted = policy_state::load_mode(state_dir, "off").map_err(state_error)?;
+    if persisted.persisted {
+        if !requested.is_empty() && requested != persisted.mode {
+            return Err(Error::new(
+                "E_POLICY",
+                format!(
+                    "--policy-mode {requested} conflicts with the audited mode {}; switch it with transport-policy-mode instead of overriding the audited value",
+                    persisted.mode
+                ),
+            ));
+        }
+        return Ok(ResolvedMode {
+            mode: persisted.mode,
+            source: "policy-mode.json",
+            revision: persisted.revision,
+            actor: persisted.actor,
+        });
+    }
+    let source = if requested.is_empty() { "default" } else { "flag" };
+    let mode = if requested.is_empty() {
+        "off".to_string()
+    } else {
+        requested
+    };
+    Ok(ResolvedMode {
+        mode,
+        source,
+        revision: 0,
+        actor: None,
+    })
+}
+
+fn gate_from(
+    resolved: &ResolvedMode,
+    realm: &str,
+    state_dir: &str,
+    required_capabilities: Vec<String>,
+) -> Result<Option<Gate>> {
+    if resolved.mode == "off" {
+        return Ok(None);
+    }
+    Gate::new(GateOptions {
+        mode: resolved.mode.clone(),
+        realm: realm.to_string(),
+        state_dir: state_dir.to_string(),
+        required_capabilities,
+        now_ms: None,
+    })
+    .map(Some)
+}
+
+fn policy_capabilities(gate: &Option<Gate>) -> Vec<String> {
+    if gate.is_some() {
+        vec![
+            "ack".to_string(),
+            "dedup".to_string(),
+            "policy/1".to_string(),
+        ]
+    } else {
+        Vec::new()
+    }
+}
+
 fn run_serve(args: &[String]) -> i32 {
     if !arg_value(args, "--public-key", "").is_empty() {
         eprintln!("transport-serve: --public-key is no longer accepted; supply --trust <file>");
         return 3;
     }
+    let state_dir = arg_value(args, "--state-dir", "");
+    let realm = arg_value(args, "--realm", "local");
+    let resolved = match resolve_policy_mode(args, &state_dir, "transport-serve") {
+        Ok(resolved) => resolved,
+        Err(error) => return print_failure(&error, 3),
+    };
+    if !state_dir.is_empty() {
+        let at = json::format_timestamp(json::now_ms());
+        let entry = json!({
+            "at": at,
+            "op": "policy.serve-start",
+            "mode": resolved.mode,
+            "source": resolved.source,
+            "revision": resolved.revision,
+            "actor": resolved.actor,
+            "realm": realm,
+        });
+        if let Err(error) = policy_state::append_audit(&state_dir, entry) {
+            return print_failure(&state_error(error), 3);
+        }
+    }
     let options = server::ServerOptions {
         listen: arg_value(args, "--listen", "tcp://127.0.0.1:0"),
         trust_file: arg_value(args, "--trust", ""),
-        state_dir: arg_value(args, "--state-dir", ""),
-        realm: arg_value(args, "--realm", "local"),
+        state_dir: state_dir.clone(),
+        realm,
         broker: arg_value(args, "--broker", "mf-rust"),
         tls: has_flag(args, "--tls"),
         tls_cert: arg_value(args, "--tls-cert", ""),
         tls_key: arg_value(args, "--tls-key", ""),
         tls_client_ca: arg_value(args, "--tls-client-ca", ""),
         journal_policy_file: arg_value(args, "--journal-policy", ""),
+        policy_mode: resolved.mode,
+        policy_state_dir: arg_value(args, "--policy-state-dir", ""),
+        required_capabilities: Vec::new(),
     };
     match server::serve(&options) {
         Ok(()) => 0,
@@ -368,6 +504,57 @@ fn run_serve(args: &[String]) -> i32 {
             eprintln!("transport-serve: {error}");
             3
         }
+    }
+}
+
+fn run_policy_mode(args: &[String]) -> i32 {
+    let state_dir = arg_value(args, "--state-dir", "");
+    if state_dir.is_empty() {
+        eprintln!("transport-policy-mode requires --state-dir");
+        return 3;
+    }
+    let realm = arg_value(args, "--realm", "");
+    if realm.is_empty() {
+        eprintln!("transport-policy-mode requires --realm");
+        return 3;
+    }
+    let mode = arg_value(args, "--mode", "");
+    if mode.is_empty() {
+        eprintln!("transport-policy-mode requires --mode <off|observe|enforce>");
+        return 3;
+    }
+    let actor = arg_value(args, "--actor", "");
+    if actor.is_empty() {
+        eprintln!("transport-policy-mode requires --actor <rik-key-id>");
+        return 3;
+    }
+    let trust_file = arg_value(args, "--trust", "");
+    let rik_key_id = if trust_file.is_empty() {
+        None
+    } else {
+        let trust = match trust::TrustStore::load(&trust_file) {
+            Ok(trust) => trust,
+            Err(error) => return print_failure(&error, 2),
+        };
+        trust.realm(&realm).map(|entry| entry.rik_key_id.clone())
+    };
+    let now = arg_value(args, "--now", "");
+    let options = SetModeOptions {
+        realm: realm.clone(),
+        mode,
+        actor,
+        now: if now.is_empty() { None } else { Some(now) },
+        local_realm: Some(realm),
+        rik_key_id,
+        current_mode: Some(arg_value(args, "--policy-mode", "off")),
+        apply: has_flag(args, "--apply"),
+    };
+    match policy_state::set_mode(&state_dir, &options) {
+        Ok(result) => {
+            print_json(&result);
+            0
+        }
+        Err(error) => print_failure(&state_error(error), 2),
     }
 }
 
@@ -387,6 +574,17 @@ fn run_send(args: &[String]) -> i32 {
         Ok(timeout) => timeout,
         Err(error) => return print_failure(&error, 3),
     };
+    let state_dir = arg_value(args, "--state-dir", "");
+    let realm = arg_value(args, "--realm", "local");
+    let resolved = match resolve_policy_mode(args, &state_dir, "transport-send") {
+        Ok(resolved) => resolved,
+        Err(error) => return print_failure(&error, 3),
+    };
+    let gate = match gate_from(&resolved, &realm, &state_dir, Vec::new()) {
+        Ok(gate) => gate,
+        Err(error) => return print_failure(&error, 3),
+    };
+    let capabilities = policy_capabilities(&gate);
     let options = client::SendOptions {
         endpoint,
         envelope_file,
@@ -397,6 +595,8 @@ fn run_send(args: &[String]) -> i32 {
         tls_client_cert: arg_value(args, "--tls-client-cert", ""),
         tls_client_key: arg_value(args, "--tls-client-key", ""),
         timeout,
+        capabilities,
+        policy_gate: gate,
     };
     match client::send(&options) {
         Ok(result) => {
@@ -439,6 +639,16 @@ fn run_deliver(args: &[String]) -> i32 {
         Ok(outbox) => outbox,
         Err(error) => return print_failure(&error, 2),
     };
+    let realm = arg_value(args, "--realm", "local");
+    let resolved = match resolve_policy_mode(args, &state_dir, "transport-deliver") {
+        Ok(resolved) => resolved,
+        Err(error) => return print_failure(&error, 3),
+    };
+    let gate = match gate_from(&resolved, &realm, &state_dir, Vec::new()) {
+        Ok(gate) => gate,
+        Err(error) => return print_failure(&error, 3),
+    };
+    let capabilities = policy_capabilities(&gate);
     let options = outbox::DeliverOptions {
         endpoint,
         timeout,
@@ -450,6 +660,8 @@ fn run_deliver(args: &[String]) -> i32 {
         tls_server_name: arg_value(args, "--tls-server-name", ""),
         tls_client_cert: arg_value(args, "--tls-client-cert", ""),
         tls_client_key: arg_value(args, "--tls-client-key", ""),
+        policy_gate: gate,
+        capabilities,
     };
     let record = match outbox::deliver(&outbox, &envelope, &options) {
         Ok(record) => record,
@@ -709,6 +921,7 @@ pub fn run_cli(args: &[String]) -> i32 {
             0
         }
         "transport-serve" => run_serve(rest),
+        "transport-policy-mode" => run_policy_mode(rest),
         "transport-send" => run_send(rest),
         "transport-deliver" => run_deliver(rest),
         "transport-outbox" => run_outbox(rest),

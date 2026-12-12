@@ -1,9 +1,9 @@
-// Control-channel coverage for the Rust policy/1 observe slice.
+// Control-channel coverage for the Rust policy/1 enforce slice.
 //
 // The evaluator is unit-tested in src/policy.rs; this test proves the two new
 // test-only control ops are wired, that malformed policy input is still a
-// structured decision (not a control error), and that the unimplemented
-// `enforce` mode is rejected instead of silently accepted.
+// structured decision (not a control error), and that `enforce` now returns a
+// real enforced decision instead of being rejected at the control edge.
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{ChildStdin, ChildStdout, Command, Stdio};
@@ -90,8 +90,10 @@ fn control_policy_info_and_evaluate() {
     assert_eq!(info["result"]["v"], 1);
     assert_eq!(info["result"]["capability"], "policy/1");
     assert_eq!(info["result"]["default_mode"], "observe");
-    assert_eq!(info["result"]["enforce"], "NOT_IMPLEMENTED");
-    assert_eq!(info["result"]["modes"], json!(["off", "observe"]));
+    assert_eq!(info["result"]["enforce"], "IMPLEMENTED");
+    assert_eq!(info["result"]["transport"], "WIRED");
+    assert_eq!(info["result"]["grant"], "LOCAL_OUTBOUND_ONLY");
+    assert_eq!(info["result"]["modes"], json!(["off", "observe", "enforce"]));
 
     let hello = request(&mut stdin, &mut stdout, 2, json!({"op": "hello"}));
     assert_eq!(hello["ok"], true, "hello: {hello}");
@@ -149,23 +151,57 @@ fn control_policy_info_and_evaluate() {
             "op": "l2.policy.evaluate",
             "payload": {
                 "envelope": valid_envelope(),
-                "context": {"mode": "enforce", "direction": "receive"}
+                "context": {
+                    "mode": "enforce",
+                    "direction": "receive",
+                    "local_realm": "win-a",
+                    "now": "2026-12-13T04:00:00.000Z",
+                    "peer": {"capabilities": ["policy/1"], "required_capabilities": []},
+                    "registry": observe_context()["registry"].clone()
+                }
             }
         }),
     );
-    assert_eq!(enforce["ok"], false, "enforce: {enforce}");
-    assert_eq!(enforce["error"]["code"], "E_UNSUPPORTED");
+    assert_eq!(enforce["ok"], true, "enforce: {enforce}");
+    assert_eq!(enforce["result"]["mode"], "enforce");
+    assert_eq!(enforce["result"]["decision"], "allow");
+
+    let mut forged_envelope = valid_envelope();
+    forged_envelope["from"]["id"] = json!("session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f99");
+    let forged = request(
+        &mut stdin,
+        &mut stdout,
+        7,
+        json!({
+            "op": "l2.policy.evaluate",
+            "payload": {
+                "envelope": forged_envelope,
+                "context": {
+                    "mode": "enforce",
+                    "direction": "receive",
+                    "local_realm": "win-a",
+                    "now": "2026-12-13T04:00:00.000Z",
+                    "peer": {"capabilities": ["policy/1"], "required_capabilities": []},
+                    "registry": observe_context()["registry"].clone()
+                }
+            }
+        }),
+    );
+    assert_eq!(forged["ok"], true, "forged: {forged}");
+    assert_eq!(forged["result"]["decision"], "deny");
+    assert_eq!(forged["result"]["code"], "E_ROLE_FORBIDDEN");
+    assert_eq!(forged["result"]["detail"]["reason"], "role_not_bound");
 
     let malformed = request(
         &mut stdin,
         &mut stdout,
-        7,
+        8,
         json!({"op": "l2.policy.evaluate", "payload": {}}),
     );
     assert_eq!(malformed["ok"], false, "malformed payload: {malformed}");
     assert_eq!(malformed["error"]["code"], "E_PROTO");
 
-    let shutdown = request(&mut stdin, &mut stdout, 8, json!({"op": "shutdown"}));
+    let shutdown = request(&mut stdin, &mut stdout, 9, json!({"op": "shutdown"}));
     assert_eq!(shutdown["ok"], true, "shutdown: {shutdown}");
     drop(stdin);
     let status = child.wait().expect("wait for mf-broker");

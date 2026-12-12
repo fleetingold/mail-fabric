@@ -3,9 +3,11 @@
 // management store; it is internal management state, not the mf/0 wire protocol.
 //
 // Deliberate limits of this slice:
-//   - no transport/data-plane enforcement, no policy/1 evaluator changes;
 //   - grants are local authority records, RIK signatures are later;
 //   - no mailbox/DSH/production state is read or written.
+// The policy gate (transport/policy_gate.rs) reads this store for same-realm
+// authorization and outbound grants; inbound cross-realm RIK verification is
+// still a later slice and stays fail-closed.
 
 pub mod cli;
 pub mod json;
@@ -21,7 +23,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process;
 
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 use crate::transport::json::{decode_strict_object, format_timestamp, now_ms};
 
@@ -1332,6 +1334,115 @@ pub fn grant_tombstone_live(store: &Store, grant_id: &str, now_ms: i64) -> bool 
         .get(&grant_key(grant_id))
         .map(|tombstone| tombstone_live(tombstone, now_ms))
         .unwrap_or(false)
+}
+
+/// Registry view consumed by the policy evaluator (`context.registry`).
+///
+/// Mirrors Node/Go `policyView`: the bound lease/expiry is exposed even when it
+/// has already elapsed; the evaluator (not the view) turns that into
+/// `E_LEASE_EXPIRED` so observe mode can still record the would-deny.
+pub fn policy_view(store: &Store) -> Value {
+    let mut roles = Map::new();
+    for role in store.roles.values() {
+        roles.insert(
+            role.role.clone(),
+            json!({
+                "holder": role.holder,
+                "role_epoch": role.role_epoch,
+                "lease_id": role.lease_id,
+                "lease_expires_at": role.expires_at,
+                "topics": role.topics,
+                "revoked": role.revoked,
+            }),
+        );
+    }
+    json!({
+        "available": true,
+        "registry_epoch": store.registry_epoch,
+        "roles": roles,
+    })
+}
+
+#[derive(Clone, Debug)]
+pub struct GrantDecision {
+    pub allowed: bool,
+    pub code: Option<String>,
+    pub reason: Option<String>,
+    pub message: String,
+}
+
+impl GrantDecision {
+    fn denied(code: &'static str, reason: &'static str) -> Self {
+        Self {
+            allowed: false,
+            code: Some(code.to_string()),
+            reason: Some(reason.to_string()),
+            message: "no usable cross-realm grant".to_string(),
+        }
+    }
+}
+
+/// Pure cross-realm grant decision over the local store. Unknown grant and
+/// wrong target share one code/reason shape; a topic denial never echoes the
+/// topic. Mirrors Node `checkGrant` / Go `CheckGrant`.
+pub fn check_grant(
+    store: &Store,
+    grant_id: &str,
+    to_realm: &str,
+    to_role: &str,
+    topic: &str,
+    at: &str,
+) -> RResult<GrantDecision> {
+    if !is_grant_id(grant_id) {
+        return Err(fail("E_PROTO", "grant id is invalid", "invalid_grant_id"));
+    }
+    if !is_realm(to_realm) {
+        return Err(fail("E_PROTO", "target realm is invalid", "invalid_realm"));
+    }
+    if !is_role_name(to_role) {
+        return Err(fail("E_PROTO", "target role is invalid", "invalid_role"));
+    }
+    if !is_valid_topic(topic) {
+        return Err(fail("E_PROTO", "topic is invalid", "invalid_topic"));
+    }
+    let Some(at_ms) = json::canonical_timestamp_ms(at) else {
+        return Err(fail("E_PROTO", "now is invalid", "invalid_timestamp"));
+    };
+    let Some(grant) = store.grants.get(grant_id) else {
+        return Ok(GrantDecision::denied("E_REALM_DENIED", "grant_unknown"));
+    };
+    if grant.revoked || grant_tombstone_live(store, grant_id, at_ms) {
+        return Ok(GrantDecision::denied("E_REALM_DENIED", "grant_revoked"));
+    }
+    if grant.to_realm != to_realm || grant.to_role != to_role {
+        return Ok(GrantDecision::denied(
+            "E_REALM_DENIED",
+            "grant_target_mismatch",
+        ));
+    }
+    let from_ms = json::canonical_timestamp_ms(&grant.valid_from).unwrap_or(0);
+    let until_ms = json::canonical_timestamp_ms(&grant.valid_until).unwrap_or(0);
+    if at_ms < from_ms {
+        return Ok(GrantDecision::denied(
+            "E_REALM_DENIED",
+            "grant_not_yet_valid",
+        ));
+    }
+    if at_ms >= until_ms {
+        return Ok(GrantDecision::denied("E_REALM_DENIED", "grant_expired"));
+    }
+    if !grant.topics.iter().any(|item| item == topic) {
+        return Ok(GrantDecision::denied(
+            "E_ROLE_FORBIDDEN",
+            "topic_scope_denied",
+        ));
+    }
+    Ok(GrantDecision {
+        allowed: true,
+        code: None,
+        reason: None,
+        message: "grant authorizes the delivery".to_string(),
+    })
 }
 
 pub fn now_timestamp() -> String {

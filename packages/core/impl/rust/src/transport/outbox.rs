@@ -25,6 +25,7 @@ use sha2::{Digest, Sha256};
 
 use super::client::{Client, ConnectOptions};
 use super::json::{format_timestamp, is_uuidv7, jcs, now_ms, parse_timestamp, strict_validate};
+use super::policy_gate::Gate;
 use super::protocol;
 use super::{Error, Result};
 
@@ -501,6 +502,10 @@ pub struct DeliverOptions {
     pub tls_server_name: String,
     pub tls_client_cert: String,
     pub tls_client_key: String,
+    /// Applied after hello and before the envelope is written to the wire.
+    pub policy_gate: Option<Gate>,
+    /// Capabilities this sender declares in hello (the gate adds `policy/1`).
+    pub capabilities: Vec<String>,
 }
 
 impl Default for DeliverOptions {
@@ -516,8 +521,15 @@ impl Default for DeliverOptions {
             tls_server_name: String::new(),
             tls_client_cert: String::new(),
             tls_client_key: String::new(),
+            policy_gate: None,
+            capabilities: Vec::new(),
         }
     }
+}
+
+enum SendOutcome {
+    Ack(Value),
+    PolicyDenied { code: String, reason: String },
 }
 
 pub fn deliver(
@@ -576,7 +588,7 @@ pub fn deliver(
             next.next_attempt_at = None;
         })?;
 
-        let send_result = (|| -> Result<Value> {
+        let send_result = (|| -> Result<SendOutcome> {
             let mut client = Client::connect(&ConnectOptions {
                 endpoint: options.endpoint.clone(),
                 tls: options.tls,
@@ -585,17 +597,53 @@ pub fn deliver(
                 tls_client_cert: options.tls_client_cert.clone(),
                 tls_client_key: options.tls_client_key.clone(),
                 timeout: options.timeout,
+                capabilities: options.capabilities.clone(),
             })?;
+            // R4 send door: the target's capabilities are only known after its
+            // hello, so the check runs locally between hello and the envelope.
+            // A v0-only target is refused here instead of being handed a policy
+            // envelope it would silently ignore.
+            if let Some(gate) = options.policy_gate.as_ref() {
+                if gate.mode() != "off" {
+                    let peer_capabilities = client.hello_capabilities();
+                    let decision = gate.evaluate(&record.envelope, "send", &peer_capabilities)?;
+                    if decision.get("allowed") != Some(&Value::Bool(true)) {
+                        let code = decision
+                            .get("code")
+                            .and_then(Value::as_str)
+                            .unwrap_or("E_POLICY")
+                            .to_string();
+                        let reason = decision
+                            .get("detail")
+                            .and_then(|detail| detail.get("reason"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("policy")
+                            .to_string();
+                        client.close();
+                        return Ok(SendOutcome::PolicyDenied { code, reason });
+                    }
+                }
+            }
             let bytes = serde_json::to_vec(&record.envelope).map_err(|err| {
                 Error::new("E_INTERNAL", format!("cannot encode stored envelope: {err}"))
             })?;
             let result = client.send_envelope(&bytes, 0);
             client.close();
-            result
+            result.map(SendOutcome::Ack)
         })();
 
         match send_result {
-            Ok(ack) => match classify_ack(&ack, &record.envelope_id) {
+            Ok(SendOutcome::PolicyDenied { code, reason }) => {
+                return outbox.transition(&record, "rejected", at, |next| {
+                    next.last_ack_state = Some("rejected".to_string());
+                    next.last_ack_code = Some(code.clone());
+                    next.last_error = Some(OutboxErrorInfo {
+                        code,
+                        message: format!("policy denied at send: {reason}"),
+                    });
+                });
+            }
+            Ok(SendOutcome::Ack(ack)) => match classify_ack(&ack, &record.envelope_id) {
                 Ok(classified) => {
                     if classified.state == "accepted" || classified.state == "duplicate" {
                         return outbox.transition(&record, &classified.state, at, |next| {

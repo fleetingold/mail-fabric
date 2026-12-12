@@ -20,8 +20,9 @@ use serde_json::{json, Map, Value};
 
 /// Signed field set from protocol §5.2. Only keys present on the envelope are copied,
 /// so an envelope that omits optional fields (`reply_to`, `expect`, `headers`, `ext`)
-/// canonicalizes without them.
-const SIGNED_FIELDS: [&str; 15] = [
+/// canonicalizes without them. `policy` is the policy/1 additive field and is
+/// covered by the signature whenever it is present, matching Node/Go.
+const SIGNED_FIELDS: [&str; 16] = [
     "v",
     "id",
     "issued_at",
@@ -37,6 +38,7 @@ const SIGNED_FIELDS: [&str; 15] = [
     "nonce",
     "headers",
     "ext",
+    "policy",
 ];
 
 const DEDUP_FILE: &str = "dedup.json";

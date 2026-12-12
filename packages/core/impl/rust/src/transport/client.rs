@@ -8,6 +8,7 @@ use serde_json::value::RawValue;
 use serde_json::{json, Value};
 
 use super::endpoint::{parse_endpoint, upgrade_tls_endpoint};
+use super::policy_gate::Gate;
 use super::stream::{connect_conn, Conn};
 use super::{Error, Result};
 
@@ -22,6 +23,12 @@ pub struct SendOptions {
     pub tls_client_cert: String,
     pub tls_client_key: String,
     pub timeout: Duration,
+    /// Extra hello capabilities. Empty keeps the v0 baseline (`ack`, `dedup`);
+    /// a policy-enabled sender adds `policy/1` so a receiver's R2 gate can tell
+    /// "understood" from "silently ignored".
+    pub capabilities: Vec<String>,
+    /// Evaluated after hello and before the envelope is written to the wire.
+    pub policy_gate: Option<Gate>,
 }
 
 #[derive(Debug, Clone)]
@@ -33,6 +40,7 @@ pub struct ConnectOptions {
     pub tls_client_cert: String,
     pub tls_client_key: String,
     pub timeout: Duration,
+    pub capabilities: Vec<String>,
 }
 
 pub struct Client {
@@ -102,7 +110,11 @@ impl Client {
             "v": 0,
             "version": { "min": 0, "max": 0 },
             "impl": "rust-client",
-            "capabilities": ["ack", "dedup"],
+            "capabilities": if options.capabilities.is_empty() {
+                vec!["ack".to_string(), "dedup".to_string()]
+            } else {
+                options.capabilities.clone()
+            },
             "transport": { "binding": endpoint.binding, "tls": conn.tls.clone() },
         });
         if let Err(err) = conn.write_frame(&client_hello).and_then(|()| conn.flush()) {
@@ -140,11 +152,26 @@ impl Client {
         Ok(Self { conn, hello })
     }
 
+    /// Capability strings the server declared in hello. A policy-enabled sender
+    /// uses exactly this set for the R4 target check.
+    pub fn hello_capabilities(&self) -> Vec<String> {
+        self.hello
+            .get("capabilities")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub fn send_envelope(&mut self, envelope: &[u8], stream_id: i64) -> Result<Value> {
         if envelope.is_empty() {
             return Err(Error::proto("envelope is empty"));
-        }
-        if let Err(err) = super::json::strict_validate(envelope) {
+        }        if let Err(err) = super::json::strict_validate(envelope) {
             return Err(Error::proto(format!("envelope is not strict JSON: {err}")));
         }
         let text = std::str::from_utf8(envelope)
@@ -196,6 +223,7 @@ pub fn send(options: &SendOptions) -> Result<Value> {
         tls_client_cert: options.tls_client_cert.clone(),
         tls_client_key: options.tls_client_key.clone(),
         timeout,
+        capabilities: options.capabilities.clone(),
     })?;
     if options.handshake_only {
         let result = json!({
@@ -225,6 +253,36 @@ pub fn send(options: &SendOptions) -> Result<Value> {
         return Err(Error::proto(format!(
             "envelope file is not strict JSON: {err}"
         )));
+    }
+    let envelope: Value = serde_json::from_slice(&envelope_bytes)
+        .map_err(|err| Error::proto(format!("envelope file is not valid JSON: {err}")))?;
+    if let Some(gate) = options.policy_gate.as_ref() {
+        if gate.mode() != "off" {
+            let decision = gate.evaluate(&envelope, "send", &client.hello_capabilities());
+            match decision {
+                Ok(decision) if decision.get("allowed") == Some(&Value::Bool(true)) => {}
+                Ok(decision) => {
+                    client.close();
+                    let code = decision
+                        .get("code")
+                        .and_then(Value::as_str)
+                        .unwrap_or("E_POLICY");
+                    let reason = decision
+                        .get("detail")
+                        .and_then(|detail| detail.get("reason"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("policy");
+                    return Err(Error::new(
+                        code,
+                        format!("policy denied at send: {reason}"),
+                    ));
+                }
+                Err(err) => {
+                    client.close();
+                    return Err(err);
+                }
+            }
+        }
     }
     let ack = match client.send_envelope(&envelope_bytes, 0) {
         Ok(ack) => ack,

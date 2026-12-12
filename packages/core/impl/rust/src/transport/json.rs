@@ -480,8 +480,13 @@ fn append_jcs_float(out: &mut Vec<u8>, number: f64) -> Result<()> {
 
 /// JCS of exactly the frozen signed field set, copying only fields that are
 /// present.
+///
+/// `policy` is the policy/1 additive field: authorization material must be
+/// signature-covered, or an on-path party could rewrite role/lease/epoch/
+/// topic_scope after the sender signed it. Envelopes without `policy`
+/// canonicalize unchanged, so frozen mf/0 vectors keep verifying.
 pub fn canonical_signed_set(envelope: &Map<String, Value>) -> Result<Vec<u8>> {
-    const SIGNED_FIELDS: [&str; 15] = [
+    const SIGNED_FIELDS: [&str; 16] = [
         "v",
         "id",
         "issued_at",
@@ -497,6 +502,7 @@ pub fn canonical_signed_set(envelope: &Map<String, Value>) -> Result<Vec<u8>> {
         "nonce",
         "headers",
         "ext",
+        "policy",
     ];
     let mut signed = Map::new();
     for field in SIGNED_FIELDS {
@@ -804,5 +810,28 @@ mod tests {
         let fingerprint = fingerprint_of(&[7u8; 32]);
         assert!(is_fingerprint(&fingerprint), "{fingerprint}");
         assert!(!is_fingerprint(&fingerprint.to_uppercase()));
+    }
+
+    #[test]
+    fn signed_set_covers_policy_and_only_present_fields() {
+        use serde_json::json;
+        let mut base = Map::new();
+        base.insert("v".to_string(), json!(0));
+        base.insert("id".to_string(), json!("0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70"));
+        base.insert(
+            "policy".to_string(),
+            json!({"v": 1, "role": "main", "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70", "role_epoch": 1, "registry_epoch": 1}),
+        );
+        base.insert("sig".to_string(), json!({"value": "ignored"}));
+        let canonical = String::from_utf8(canonical_signed_set(&base).unwrap()).unwrap();
+        assert!(canonical.contains("\"policy\""));
+        assert!(!canonical.contains("\"sig\""));
+
+        // Without policy the canonical bytes are byte-identical to the frozen
+        // v0 set, so pre-policy envelopes still verify.
+        base.remove("policy");
+        let canonical = String::from_utf8(canonical_signed_set(&base).unwrap()).unwrap();
+        assert!(!canonical.contains("\"policy\""));
+        assert_eq!(canonical, r#"{"id":"0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70","v":0}"#);
     }
 }

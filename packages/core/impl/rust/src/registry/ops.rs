@@ -1,6 +1,7 @@
 // Registry operations: leases/epochs/fence, grants, tombstones, report and
 // maintenance. Semantics mirror the Node implementation line by line; the
-// registry is local management state and is not wired into transport enforce.
+// transport policy gate reads the store directly through the pure
+// `policy_view`/`check_grant` helpers.
 
 use crate::registry::json::{
     canonical_timestamp_ms, normalize_timestamp as parse_normalized_timestamp, J,

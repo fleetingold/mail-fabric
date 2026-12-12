@@ -1,17 +1,18 @@
-// policy/1 observe/additive layer for the Rust implementation (test slice).
+// policy/1 observe/enforce layer for the Rust implementation.
 //
-// This module only *parses* a declared top-level `policy` object and makes the
-// pure observe decision for `l2.policy.evaluate`; it is not part of the frozen
-// mf/0 wire spec, never reads mailbox/role/credential/production state, and is
-// not wired into the transport, the registry, grant acquisition or `enforce`
-// mode. Every input a production broker would read is injected through
-// `context`, exactly like the Node/Go observe slice.
+// This module *parses* a declared top-level `policy` object and makes the pure
+// decision for `l2.policy.evaluate`; it is not part of the frozen mf/0 wire
+// spec, never reads mailbox/role/credential/production state, and does not
+// itself touch the registry or the transport. Every input a production broker
+// would read is injected through `context`, exactly like Node/Go. The transport
+// gate (transport/policy_gate.rs) is the seam that reads the registry store and
+// writes the enforcement audit.
 //
 // Rejection gates R1-R4 (docs/policy-design-20261213.md §2.3) are hard in every
-// implemented mode. Authorization decisions (role/epoch/lease/topic/realm) are
-// recorded as would-deny in observe mode; `off` only runs R1-R4 and is inert
-// otherwise. `ext.policy` and `headers.role_epoch` are never authorization
-// inputs.
+// mode. Authorization decisions (role/epoch/lease/topic/realm) are recorded as
+// would-deny in observe mode and enforced in enforce mode; `off` only runs R1-R4
+// and is inert otherwise. `ext.policy` and `headers.role_epoch` are never
+// authorization inputs.
 
 use std::collections::HashSet;
 
@@ -21,7 +22,7 @@ pub const POLICY_VERSION: i64 = 1;
 pub const POLICY_CAPABILITY: &str = "policy/1";
 pub const DEFAULT_POLICY_MODE: &str = "observe";
 
-const POLICY_MODES: [&str; 2] = ["off", "observe"];
+pub const POLICY_MODES: [&str; 3] = ["off", "observe", "enforce"];
 const POLICY_KEYS: [&str; 7] = [
     "v",
     "role",
@@ -61,13 +62,6 @@ impl PolicyError {
             message: message.into(),
         }
     }
-
-    fn unsupported(message: impl Into<String>) -> Self {
-        Self {
-            code: "E_UNSUPPORTED",
-            message: message.into(),
-        }
-    }
 }
 
 struct FormatError {
@@ -84,20 +78,22 @@ struct PolicyObject {
     grant_id: Option<String>,
 }
 
-/// `l2.policy.info` result. Only the observe slice is implemented in Rust; the
-/// status strings deliberately do not claim enforce/grant/transport wiring.
+/// `l2.policy.info` result. Enforce and the registry/transport wiring are
+/// implemented; inbound cross-realm RIK verification is still deferred, so the
+/// grant status says so instead of claiming a signature check.
 pub fn info() -> Value {
     json!({
         "v": POLICY_VERSION,
         "capability": POLICY_CAPABILITY,
         "modes": POLICY_MODES,
         "default_mode": DEFAULT_POLICY_MODE,
-        "enforce": "NOT_IMPLEMENTED",
-        "grant": "NOT_IMPLEMENTED",
+        "enforce": "IMPLEMENTED",
+        "grant": "LOCAL_OUTBOUND_ONLY",
+        "grant_rik_signature": "NOT_IMPLEMENTED",
         "lease": "CALLER_PROVIDED_VIEW",
-        "registry": "CALLER_PROVIDED_VIEW",
-        "transport": "NOT_WIRED",
-        "note": "Rust policy/1 observe slice: strict policy.v=1 parsing and pure observe evaluation over a caller-supplied view; R1-R4 always reject; enforce, transport, registry and grants are not wired",
+        "registry": "STORE_READ_BY_GATE",
+        "transport": "WIRED",
+        "note": "Rust policy/1 off/observe/enforce: R1-R4 always reject; same-realm role/epoch/lease/topic enforced from the registry store; outbound cross-realm grants use the local store; inbound cross-realm stays fail-closed until RIK-signed grant verification exists",
     })
 }
 
@@ -124,11 +120,7 @@ fn evaluate_values(envelope: &Value, context: &Value) -> Result<Value, PolicyErr
     let mode = match context.get("mode") {
         None => DEFAULT_POLICY_MODE.to_string(),
         Some(Value::String(value)) if value == "off" || value == "observe" => value.clone(),
-        Some(Value::String(value)) if value == "enforce" => {
-            return Err(PolicyError::unsupported(
-                "context.mode=enforce is not implemented in the Rust observe slice",
-            ));
-        }
+        Some(Value::String(value)) if value == "enforce" => value.clone(),
         Some(_) => {
             return Err(PolicyError::proto(
                 "context.mode must be off, observe or enforce",
@@ -383,21 +375,53 @@ fn evaluate_values(envelope: &Value, context: &Value) -> Result<Value, PolicyErr
                     false,
                 ));
             }
-            checks.insert("realm".to_string(), json!("cross_realm_grant_required"));
-            let reason = if policy.grant_id.is_none() {
-                "sender_realm_not_local"
-            } else {
-                "grant_unchecked"
+            // Inbound cross-realm material can only be authorized by a grant
+            // verified against the sending realm's pinned RIK. The RIK verifier
+            // is a later slice, so a caller-supplied grant is the only trusted
+            // input here; without one the delivery stays denied (fail-closed).
+            let Some(grant) = context.get("grant").and_then(Value::as_object) else {
+                if policy.grant_id.is_none() {
+                    checks.insert("realm".to_string(), json!("foreign_realm"));
+                    return Ok(decide(
+                        &mode,
+                        Some("E_REALM_DENIED"),
+                        Some("sender_realm_not_local"),
+                        checks,
+                        audit,
+                        false,
+                        false,
+                    ));
+                }
+                checks.insert("realm".to_string(), json!("cross_realm_grant_required"));
+                return Ok(decide(
+                    &mode,
+                    Some("E_REALM_DENIED"),
+                    Some("grant_unchecked"),
+                    checks,
+                    audit,
+                    false,
+                    false,
+                ));
             };
-            return Ok(decide(
-                &mode,
-                Some("E_REALM_DENIED"),
-                Some(reason),
-                checks,
-                audit,
-                false,
-                false,
-            ));
+            if grant.get("allowed") != Some(&Value::Bool(true)) {
+                checks.insert("realm".to_string(), json!("cross_realm_grant_denied"));
+                let code = grant.get("code").and_then(Value::as_str).unwrap_or("E_REALM_DENIED");
+                let reason = grant
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("grant_denied");
+                return Ok(decide(
+                    &mode,
+                    Some(code),
+                    Some(reason),
+                    checks,
+                    audit,
+                    false,
+                    false,
+                ));
+            }
+            checks.insert("realm".to_string(), json!("cross_realm_granted"));
+            return Ok(decide(&mode, None, None, checks, audit, false, false));
         }
         // Outbound (send): only this realm may sign messages it sends.
         if from_realm != local_realm {
@@ -412,24 +436,44 @@ fn evaluate_values(envelope: &Value, context: &Value) -> Result<Value, PolicyErr
                 false,
             ));
         }
-        checks.insert(
-            "realm".to_string(),
-            json!("cross_realm_grant_required"),
-        );
-        let reason = if policy.grant_id.is_none() {
-            "grant_missing"
-        } else {
-            "grant_unchecked"
+        // The grant is resolved by the caller from the local grant store and
+        // passed as a decision; `grant_id` alone never authorizes.
+        let Some(grant) = context.get("grant").and_then(Value::as_object) else {
+            checks.insert("realm".to_string(), json!("cross_realm_grant_required"));
+            let reason = if policy.grant_id.is_none() {
+                "grant_missing"
+            } else {
+                "grant_unchecked"
+            };
+            return Ok(decide(
+                &mode,
+                Some("E_REALM_DENIED"),
+                Some(reason),
+                checks,
+                audit,
+                false,
+                false,
+            ));
         };
-        return Ok(decide(
-            &mode,
-            Some("E_REALM_DENIED"),
-            Some(reason),
-            checks,
-            audit,
-            false,
-            false,
-        ));
+        if grant.get("allowed") != Some(&Value::Bool(true)) {
+            checks.insert("realm".to_string(), json!("cross_realm_grant_denied"));
+            let code = grant.get("code").and_then(Value::as_str).unwrap_or("E_REALM_DENIED");
+            let reason = grant
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or("grant_denied");
+            return Ok(decide(
+                &mode,
+                Some(code),
+                Some(reason),
+                checks,
+                audit,
+                false,
+                false,
+            ));
+        }
+        checks.insert("realm".to_string(), json!("cross_realm_granted"));
+        return Ok(decide(&mode, None, None, checks, audit, false, false));
     }
     if from_realm != local_realm {
         checks.insert("realm".to_string(), json!("foreign_realm"));
@@ -1404,15 +1448,82 @@ mod tests {
     }
 
     #[test]
+    fn enforce_blocks_forged_role_and_accepts_the_bound_holder() {
+        let forged = {
+            let mut env = envelope(Some(policy(json!({}))));
+            env["from"]["id"] = json!("session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f99");
+            env
+        };
+        let result = run(forged, context(json!({"mode": "enforce"})));
+        assert_eq!(result["decision"], "deny");
+        assert_eq!(result["allowed"], false);
+        assert_eq!(code(&result), Some("E_ROLE_FORBIDDEN"));
+        assert_eq!(result["detail"]["reason"], "role_not_bound");
+
+        let allowed = run(envelope(Some(policy(json!({})))), context(json!({"mode": "enforce"})));
+        assert_eq!(allowed["decision"], "allow");
+        assert_eq!(allowed["allowed"], true);
+    }
+
+    #[test]
+    fn enforce_blocks_expired_lease_and_revoked_role() {
+        let expired = run(
+            envelope(Some(policy(json!({})))),
+            context(json!({"mode": "enforce", "now": "2026-12-13T04:02:00.000Z"})),
+        );
+        assert_eq!(expired["decision"], "deny");
+        assert_eq!(code(&expired), Some("E_LEASE_EXPIRED"));
+        assert_eq!(expired["detail"]["reason"], "lease_expired");
+
+        let mut revoked_context = context(json!({"mode": "enforce"}));
+        revoked_context["registry"]["roles"]["main"]["revoked"] = json!(true);
+        let revoked = run(envelope(Some(policy(json!({})))), revoked_context);
+        assert_eq!(revoked["decision"], "deny");
+        assert_eq!(code(&revoked), Some("E_POLICY"));
+        assert_eq!(revoked["detail"]["reason"], "role_revoked");
+    }
+
+    #[test]
+    fn enforce_topic_denial_does_not_enumerate() {
+        let in_scope_denied = run(
+            envelope(Some(policy(json!({"topic_scope": ["info"]})))),
+            context(json!({"mode": "enforce"})),
+        );
+        let unknown_custom = {
+            let mut env = envelope(Some(policy(json!({}))));
+            env["topic"] = json!("x-vendor-not-registered");
+            run(env, context(json!({"mode": "enforce"})))
+        };
+        for result in [&in_scope_denied, &unknown_custom] {
+            assert_eq!(result["decision"], "deny");
+            assert_eq!(code(result), Some("E_ROLE_FORBIDDEN"));
+            assert_eq!(result["detail"]["reason"], "topic_scope_denied");
+            assert!(!result["detail"].to_string().contains("x-vendor"));
+            assert!(!result["detail"].to_string().contains("audit"));
+        }
+    }
+
+    #[test]
+    fn enforce_registry_unavailable_is_hard() {
+        for mode in ["observe", "enforce"] {
+            let result = run(
+                envelope(Some(policy(json!({})))),
+                context(json!({"mode": mode, "registry": {"available": false}})),
+            );
+            assert_eq!(result["decision"], "deny");
+            assert_eq!(result["allowed"], false);
+            assert_eq!(code(&result), Some("E_UNAVAILABLE"));
+            assert_eq!(result["retryable"], true);
+        }
+    }
+
+    #[test]
     fn invalid_control_inputs_are_errors() {
         assert_eq!(evaluate(&json!([])).unwrap_err().code, "E_PROTO");
         assert_eq!(
             evaluate(&json!({"context": {}})).unwrap_err().code,
             "E_PROTO"
         );
-        let err = evaluate(&json!({"envelope": envelope(None), "context": {"mode": "enforce"}}))
-            .unwrap_err();
-        assert_eq!(err.code, "E_UNSUPPORTED");
         let err = evaluate(&json!({"envelope": envelope(None), "context": {"mode": "bogus"}}))
             .unwrap_err();
         assert_eq!(err.code, "E_PROTO");
@@ -1433,7 +1544,7 @@ mod tests {
     }
 
     #[test]
-    fn node_generated_off_observe_vectors_parity() {
+    fn node_generated_vectors_parity() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../conformance/policy-parity/vectors.json");
         let text = fs::read_to_string(&path)
@@ -1442,12 +1553,6 @@ mod tests {
         let vectors = document["vectors"].as_array().expect("vectors array");
         let mut compared = 0usize;
         for case in vectors {
-            let mode = case["context"]["mode"].as_str().unwrap_or(DEFAULT_POLICY_MODE);
-            if mode == "enforce" {
-                // Enforce is out of scope for this observe slice; the shared
-                // vector file is still the Node reference for the rest.
-                continue;
-            }
             let name = case["name"].as_str().unwrap_or("?");
             let payload = json!({
                 "envelope": case["envelope"].clone(),
@@ -1490,13 +1595,13 @@ mod tests {
             }
             compared += 1;
         }
-        assert_eq!(compared, 11, "expected 11 off/observe Node vectors");
+        assert_eq!(compared, 32, "expected 32 Node off/observe/enforce vectors");
     }
 
     #[test]
     fn every_shared_vector_mode_is_known() {
-        // Guards against a future vector mode silently skipping parity: this
-        // slice understands off/observe and rejects enforce at the control edge.
+        // Guards against a future vector mode silently skipping parity: enforce
+        // is now part of the Rust surface, so all three modes must be accepted.
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../conformance/policy-parity/vectors.json");
         let text = fs::read_to_string(path).expect("vectors file");

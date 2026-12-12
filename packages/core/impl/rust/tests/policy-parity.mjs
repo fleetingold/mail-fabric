@@ -1,12 +1,11 @@
 #!/usr/bin/env node
-// Node↔Rust policy/1 observe fixture parity.
+// Node↔Rust policy/1 parity.
 //
 // `packages/core/conformance/policy-parity/vectors.json` is generated from the
-// Node evaluator and already consumed by the Go parity test. The Rust observe
-// slice implements off/observe (enforce is rejected at the control edge), so
-// this script compares the Rust `l2.policy.evaluate` result with the live Node
-// evaluator for exactly the vectors whose mode is off/observe, and also checks
-// them against the committed expected fields.
+// Node evaluator and already consumed by the Go parity test. The Rust slice now
+// implements off/observe/enforce, so this script compares the Rust
+// `l2.policy.evaluate` result with the live Node evaluator for every vector, and
+// also checks them against the committed expected fields.
 //
 // Usage:
 //   node packages/core/impl/rust/tests/policy-parity.mjs
@@ -31,7 +30,6 @@ const defaultBin = path.join(
   process.platform === "win32" ? "mf-broker.exe" : "mf-broker",
 );
 const bin = process.env.MF_RUST_BIN ? path.resolve(process.env.MF_RUST_BIN) : defaultBin;
-const modes = new Set(["off", "observe"]);
 
 function normalize(value) {
   return JSON.parse(JSON.stringify(value));
@@ -113,8 +111,8 @@ function startControl() {
 }
 
 const document = JSON.parse(fs.readFileSync(vectorsPath, "utf8"));
-const vectors = document.vectors.filter((vector) => modes.has(vector.context.mode));
-assert(vectors.length > 0, "no off/observe vectors found");
+const vectors = document.vectors;
+assert(vectors.length > 0, "no vectors found");
 assert(fs.existsSync(bin), `Rust binary not found: ${bin} (build with cargo build --release)`);
 
 const control = startControl();
@@ -126,7 +124,9 @@ try {
   assert.equal(info.result.v, 1);
   assert.equal(info.result.capability, "policy/1");
   assert.equal(info.result.default_mode, "observe");
-  assert.equal(info.result.enforce, "NOT_IMPLEMENTED");
+  assert.equal(info.result.enforce, "IMPLEMENTED");
+  assert.equal(info.result.transport, "WIRED");
+  assert.deepEqual(info.result.modes, ["off", "observe", "enforce"]);
 
   for (const vector of vectors) {
     const nodeDecision = evaluatePolicy(vector.envelope, vector.context);
@@ -169,5 +169,5 @@ if (mismatches > 0) {
   process.exit(1);
 }
 console.log(
-  `policy-parity: ${compared} off/observe cases (Node reference ↔ Rust l2.policy.evaluate), mismatches: 0`,
+  `policy-parity: ${compared} off/observe/enforce cases (Node reference ↔ Rust l2.policy.evaluate), mismatches: 0`,
 );
