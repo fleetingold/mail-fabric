@@ -1,0 +1,105 @@
+{
+  "registry": "mf-registry/1",
+  "realm": "win-a",
+  "registry_epoch": 4,
+  "updated_at": "2026-12-13T04:00:30.000Z",
+  "roles": {
+    "main": {
+      "role": "main",
+      "holder": null,
+      "lease_id": null,
+      "role_epoch": 2,
+      "fence": 2,
+      "topics": [
+        "task",
+        "info"
+      ],
+      "lease_ttl_ms": 120000,
+      "expires_at": null,
+      "handover": "pending",
+      "revoked": true,
+      "updated_at": "2026-12-13T04:00:30.000Z"
+    }
+  },
+  "grants": {
+    "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70": {
+      "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+      "from_realm": "win-a",
+      "to_realm": "wsl-b",
+      "from_role": "main",
+      "to_role": "ops",
+      "topics": [
+        "task"
+      ],
+      "valid_from": "2026-12-13T04:00:00.000Z",
+      "valid_until": "2026-12-20T04:00:00.000Z",
+      "revoked": false,
+      "revoked_at": null,
+      "created_at": "2026-12-13T04:00:20.000Z",
+      "updated_at": "2026-12-13T04:00:20.000Z"
+    }
+  },
+  "tombstones": {
+    "lease:lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70": {
+      "kind": "lease",
+      "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+      "role": "main",
+      "role_epoch": 1,
+      "reason": "revoked",
+      "at": "2026-12-13T04:00:30.000Z",
+      "retain_until": "2027-06-11T04:00:30.000Z"
+    }
+  },
+  "audit": [
+    {
+      "seq": 1,
+      "at": "2026-12-13T04:00:00.000Z",
+      "op": "init",
+      "registry_epoch": 0,
+      "role": null,
+      "lease_id": null,
+      "grant_id": null,
+      "role_epoch": null
+    },
+    {
+      "seq": 2,
+      "at": "2026-12-13T04:00:00.000Z",
+      "op": "lease.claim",
+      "registry_epoch": 1,
+      "role": "main",
+      "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+      "grant_id": null,
+      "role_epoch": 1
+    },
+    {
+      "seq": 3,
+      "at": "2026-12-13T04:00:10.000Z",
+      "op": "lease.renew",
+      "registry_epoch": 2,
+      "role": "main",
+      "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+      "grant_id": null,
+      "role_epoch": 1
+    },
+    {
+      "seq": 4,
+      "at": "2026-12-13T04:00:20.000Z",
+      "op": "grant.create",
+      "registry_epoch": 3,
+      "role": "main",
+      "lease_id": null,
+      "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+      "role_epoch": null
+    },
+    {
+      "seq": 5,
+      "at": "2026-12-13T04:00:30.000Z",
+      "op": "lease.revoke",
+      "registry_epoch": 4,
+      "role": "main",
+      "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+      "grant_id": null,
+      "role_epoch": 2
+    }
+  ]
+}

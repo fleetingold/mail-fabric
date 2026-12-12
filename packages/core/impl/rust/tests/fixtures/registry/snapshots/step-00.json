@@ -1,0 +1,21 @@
+{
+  "registry": "mf-registry/1",
+  "realm": "win-a",
+  "registry_epoch": 0,
+  "updated_at": "2026-12-13T04:00:00.000Z",
+  "roles": {},
+  "grants": {},
+  "tombstones": {},
+  "audit": [
+    {
+      "seq": 1,
+      "at": "2026-12-13T04:00:00.000Z",
+      "op": "init",
+      "registry_epoch": 0,
+      "role": null,
+      "lease_id": null,
+      "grant_id": null,
+      "role_epoch": null
+    }
+  ]
+}

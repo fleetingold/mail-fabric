@@ -1,0 +1,378 @@
+{
+  "generator": "node",
+  "note": "Fixed Node CLI parity fixture",
+  "commands": [
+    {
+      "args": [
+        "init",
+        "--realm",
+        "win-a",
+        "--now",
+        "2026-12-13T04:00:00.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"op\":\"registry.init\",\"realm\":\"win-a\",\"registry_epoch\":0}\n",
+      "snapshot": "step-00.json"
+    },
+    {
+      "args": [
+        "show",
+        "--now",
+        "2026-12-13T04:00:00.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"dry_run\":false,\"applied\":false,\"op\":\"registry.show\",\"realm\":\"win-a\",\"registry_epoch\":0,\"updated_at\":\"2026-12-13T04:00:00.000Z\",\"roles\":[],\"grants\":[],\"tombstones\":[],\"audit_count\":1}\n",
+      "snapshot": "step-01.json"
+    },
+    {
+      "args": [
+        "role-list",
+        "--now",
+        "2026-12-13T04:00:00.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"dry_run\":false,\"applied\":false,\"op\":\"role.list\",\"roles\":[]}\n",
+      "snapshot": "step-02.json"
+    },
+    {
+      "args": [
+        "lease-claim",
+        "--role",
+        "main",
+        "--holder",
+        "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "--expected-epoch",
+        "0",
+        "--topics",
+        "task,info",
+        "--lease-id",
+        "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "--now",
+        "2026-12-13T04:00:00.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"dry_run\":false,\"applied\":true,\"op\":\"lease.claim\",\"role\":{\"role\":\"main\",\"holder\":\"session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70\",\"lease_id\":\"lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70\",\"role_epoch\":1,\"fence\":1,\"topics\":[\"task\",\"info\"],\"lease_ttl_ms\":60000,\"expires_at\":\"2026-12-13T04:01:00.000Z\",\"handover\":\"pending\",\"revoked\":false,\"state\":\"active\",\"updated_at\":\"2026-12-13T04:00:00.000Z\"},\"tombstone\":null,\"registry_epoch\":1}\n",
+      "snapshot": "step-03.json"
+    },
+    {
+      "args": [
+        "lease-renew",
+        "--role",
+        "main",
+        "--lease-id",
+        "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "--role-epoch",
+        "1",
+        "--ttl-ms",
+        "120000",
+        "--now",
+        "2026-12-13T04:00:10.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"dry_run\":false,\"applied\":true,\"op\":\"lease.renew\",\"role\":{\"role\":\"main\",\"holder\":\"session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70\",\"lease_id\":\"lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70\",\"role_epoch\":1,\"fence\":1,\"topics\":[\"task\",\"info\"],\"lease_ttl_ms\":120000,\"expires_at\":\"2026-12-13T04:02:10.000Z\",\"handover\":\"pending\",\"revoked\":false,\"state\":\"active\",\"updated_at\":\"2026-12-13T04:00:10.000Z\"},\"registry_epoch\":2}\n",
+      "snapshot": "step-04.json"
+    },
+    {
+      "args": [
+        "role-get",
+        "--role",
+        "main",
+        "--now",
+        "2026-12-13T04:00:10.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"dry_run\":false,\"applied\":false,\"op\":\"role.get\",\"role\":{\"role\":\"main\",\"holder\":\"session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70\",\"lease_id\":\"lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70\",\"role_epoch\":1,\"fence\":1,\"topics\":[\"task\",\"info\"],\"lease_ttl_ms\":120000,\"expires_at\":\"2026-12-13T04:02:10.000Z\",\"handover\":\"pending\",\"revoked\":false,\"state\":\"active\",\"updated_at\":\"2026-12-13T04:00:10.000Z\"}}\n",
+      "snapshot": "step-05.json"
+    },
+    {
+      "args": [
+        "lease-claim",
+        "--role",
+        "main",
+        "--holder",
+        "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71",
+        "--expected-epoch",
+        "1",
+        "--now",
+        "2026-12-13T04:00:10.000Z"
+      ],
+      "status": 2,
+      "stdout": "{\"ok\":false,\"error\":{\"code\":\"E_ROLE_CONFLICT\",\"message\":\"role already has an active lease\",\"retryable\":false,\"reason\":\"role_conflict\",\"detail\":{\"current_epoch\":1,\"holder_hint\":\"session-0193f1a2…\"}}}\n",
+      "snapshot": "step-06.json"
+    },
+    {
+      "args": [
+        "lease-renew",
+        "--role",
+        "main",
+        "--lease-id",
+        "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "--role-epoch",
+        "0",
+        "--now",
+        "2026-12-13T04:00:10.000Z"
+      ],
+      "status": 2,
+      "stdout": "{\"ok\":false,\"error\":{\"code\":\"E_FENCE_STALE\",\"message\":\"role epoch is stale\",\"retryable\":false,\"reason\":\"role_epoch_stale\"}}\n",
+      "snapshot": "step-07.json"
+    },
+    {
+      "args": [
+        "grant-create",
+        "--from-realm",
+        "win-a",
+        "--to-realm",
+        "wsl-b",
+        "--from-role",
+        "main",
+        "--to-role",
+        "ops",
+        "--topics",
+        "task",
+        "--valid-from",
+        "2026-12-13T04:00:00.000Z",
+        "--valid-until",
+        "2026-12-20T04:00:00.000Z",
+        "--grant-id",
+        "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "--now",
+        "2026-12-13T04:00:20.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"dry_run\":false,\"applied\":true,\"op\":\"grant.create\",\"grant\":{\"grant_id\":\"grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70\",\"from_realm\":\"win-a\",\"to_realm\":\"wsl-b\",\"from_role\":\"main\",\"to_role\":\"ops\",\"topics\":[\"task\"],\"valid_from\":\"2026-12-13T04:00:00.000Z\",\"valid_until\":\"2026-12-20T04:00:00.000Z\",\"revoked\":false,\"revoked_at\":null,\"created_at\":\"2026-12-13T04:00:20.000Z\",\"updated_at\":\"2026-12-13T04:00:20.000Z\"},\"registry_epoch\":3}\n",
+      "snapshot": "step-08.json"
+    },
+    {
+      "args": [
+        "grant-check",
+        "--grant-id",
+        "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "--to-realm",
+        "wsl-b",
+        "--to-role",
+        "ops",
+        "--topic",
+        "task",
+        "--now",
+        "2026-12-13T04:00:20.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"dry_run\":false,\"applied\":false,\"op\":\"grant.check\",\"allowed\":true,\"grant_id\":\"grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70\",\"at\":\"2026-12-13T04:00:20.000Z\"}\n",
+      "snapshot": "step-09.json"
+    },
+    {
+      "args": [
+        "grant-check",
+        "--grant-id",
+        "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "--to-realm",
+        "wsl-b",
+        "--to-role",
+        "ops",
+        "--topic",
+        "info",
+        "--now",
+        "2026-12-13T04:00:20.000Z"
+      ],
+      "status": 2,
+      "stdout": "{\"ok\":false,\"error\":{\"code\":\"E_ROLE_FORBIDDEN\",\"message\":\"topic is not authorized\",\"retryable\":false,\"reason\":\"topic_scope_denied\"}}\n",
+      "snapshot": "step-10.json"
+    },
+    {
+      "args": [
+        "grant-list",
+        "--now",
+        "2026-12-13T04:00:20.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"dry_run\":false,\"applied\":false,\"op\":\"grant.list\",\"grants\":[{\"grant_id\":\"grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70\",\"from_realm\":\"win-a\",\"to_realm\":\"wsl-b\",\"from_role\":\"main\",\"to_role\":\"ops\",\"topics\":[\"task\"],\"valid_from\":\"2026-12-13T04:00:00.000Z\",\"valid_until\":\"2026-12-20T04:00:00.000Z\",\"revoked\":false,\"revoked_at\":null,\"created_at\":\"2026-12-13T04:00:20.000Z\",\"updated_at\":\"2026-12-13T04:00:20.000Z\",\"state\":\"active\"}]}\n",
+      "snapshot": "step-11.json"
+    },
+    {
+      "args": [
+        "report",
+        "--now",
+        "2026-12-13T04:00:20.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"dry_run\":false,\"applied\":false,\"op\":\"registry.report\",\"realm\":\"win-a\",\"registry_epoch\":3,\"updated_at\":\"2026-12-13T04:00:20.000Z\",\"roles\":{\"total\":1,\"active\":1,\"expired\":0,\"unowned\":0,\"revoked\":0},\"grants\":{\"total\":1,\"active\":1,\"revoked\":0},\"tombstones\":{\"total\":0,\"live\":0,\"retention_floor_days\":180},\"audit_count\":4,\"problems\":[]}\n",
+      "snapshot": "step-12.json"
+    },
+    {
+      "args": [
+        "audit",
+        "--now",
+        "2026-12-13T04:00:20.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"dry_run\":false,\"applied\":false,\"op\":\"registry.audit\",\"entries\":[{\"seq\":1,\"at\":\"2026-12-13T04:00:00.000Z\",\"op\":\"init\",\"registry_epoch\":0,\"role\":null,\"lease_id\":null,\"grant_id\":null,\"role_epoch\":null},{\"seq\":2,\"at\":\"2026-12-13T04:00:00.000Z\",\"op\":\"lease.claim\",\"registry_epoch\":1,\"role\":\"main\",\"lease_id\":\"lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70\",\"grant_id\":null,\"role_epoch\":1},{\"seq\":3,\"at\":\"2026-12-13T04:00:10.000Z\",\"op\":\"lease.renew\",\"registry_epoch\":2,\"role\":\"main\",\"lease_id\":\"lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70\",\"grant_id\":null,\"role_epoch\":1},{\"seq\":4,\"at\":\"2026-12-13T04:00:20.000Z\",\"op\":\"grant.create\",\"registry_epoch\":3,\"role\":\"main\",\"lease_id\":null,\"grant_id\":\"grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70\",\"role_epoch\":null}],\"total\":4}\n",
+      "snapshot": "step-13.json"
+    },
+    {
+      "args": [
+        "lease-revoke",
+        "--role",
+        "main",
+        "--lease-id",
+        "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "--role-epoch",
+        "1",
+        "--now",
+        "2026-12-13T04:00:30.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"dry_run\":false,\"applied\":true,\"op\":\"lease.revoke\",\"idempotent\":false,\"role\":{\"role\":\"main\",\"holder\":null,\"lease_id\":null,\"role_epoch\":2,\"fence\":2,\"topics\":[\"task\",\"info\"],\"lease_ttl_ms\":120000,\"expires_at\":null,\"handover\":\"pending\",\"revoked\":true,\"state\":\"unowned\",\"updated_at\":\"2026-12-13T04:00:30.000Z\"},\"tombstone\":{\"kind\":\"lease\",\"lease_id\":\"lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70\",\"role\":\"main\",\"role_epoch\":1,\"reason\":\"revoked\",\"at\":\"2026-12-13T04:00:30.000Z\",\"retain_until\":\"2027-06-11T04:00:30.000Z\"},\"registry_epoch\":4}\n",
+      "snapshot": "step-14.json"
+    },
+    {
+      "args": [
+        "grant-revoke",
+        "--grant-id",
+        "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "--now",
+        "2026-12-13T04:00:30.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"dry_run\":false,\"applied\":true,\"op\":\"grant.revoke\",\"idempotent\":false,\"grant\":{\"grant_id\":\"grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70\",\"from_realm\":\"win-a\",\"to_realm\":\"wsl-b\",\"from_role\":\"main\",\"to_role\":\"ops\",\"topics\":[\"task\"],\"valid_from\":\"2026-12-13T04:00:00.000Z\",\"valid_until\":\"2026-12-20T04:00:00.000Z\",\"revoked\":true,\"revoked_at\":\"2026-12-13T04:00:30.000Z\",\"created_at\":\"2026-12-13T04:00:20.000Z\",\"updated_at\":\"2026-12-13T04:00:30.000Z\"},\"tombstone\":{\"kind\":\"grant\",\"grant_id\":\"grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70\",\"reason\":\"revoked\",\"at\":\"2026-12-13T04:00:30.000Z\",\"retain_until\":\"2027-06-11T04:00:30.000Z\"},\"registry_epoch\":5}\n",
+      "snapshot": "step-15.json"
+    },
+    {
+      "args": [
+        "grant-list",
+        "--all",
+        "--now",
+        "2026-12-13T04:00:30.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"dry_run\":false,\"applied\":false,\"op\":\"grant.list\",\"grants\":[{\"grant_id\":\"grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70\",\"from_realm\":\"win-a\",\"to_realm\":\"wsl-b\",\"from_role\":\"main\",\"to_role\":\"ops\",\"topics\":[\"task\"],\"valid_from\":\"2026-12-13T04:00:00.000Z\",\"valid_until\":\"2026-12-20T04:00:00.000Z\",\"revoked\":true,\"revoked_at\":\"2026-12-13T04:00:30.000Z\",\"created_at\":\"2026-12-13T04:00:20.000Z\",\"updated_at\":\"2026-12-13T04:00:30.000Z\",\"state\":\"revoked\"}]}\n",
+      "snapshot": "step-16.json"
+    },
+    {
+      "args": [
+        "lease-claim",
+        "--role",
+        "main",
+        "--holder",
+        "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "--expected-epoch",
+        "2",
+        "--lease-id",
+        "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72",
+        "--topics",
+        "task",
+        "--now",
+        "2026-12-13T04:00:30.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"dry_run\":false,\"applied\":true,\"op\":\"lease.claim\",\"role\":{\"role\":\"main\",\"holder\":\"session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70\",\"lease_id\":\"lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72\",\"role_epoch\":3,\"fence\":3,\"topics\":[\"task\"],\"lease_ttl_ms\":60000,\"expires_at\":\"2026-12-13T04:01:30.000Z\",\"handover\":\"pending\",\"revoked\":false,\"state\":\"active\",\"updated_at\":\"2026-12-13T04:00:30.000Z\"},\"tombstone\":null,\"registry_epoch\":6}\n",
+      "snapshot": "step-17.json"
+    },
+    {
+      "args": [
+        "lease-release",
+        "--role",
+        "main",
+        "--lease-id",
+        "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72",
+        "--role-epoch",
+        "3",
+        "--now",
+        "2026-12-13T04:00:30.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"dry_run\":false,\"applied\":true,\"op\":\"lease.release\",\"role\":{\"role\":\"main\",\"holder\":null,\"lease_id\":null,\"role_epoch\":4,\"fence\":4,\"topics\":[\"task\"],\"lease_ttl_ms\":60000,\"expires_at\":null,\"handover\":\"pending\",\"revoked\":false,\"state\":\"unowned\",\"updated_at\":\"2026-12-13T04:00:30.000Z\"},\"tombstone\":{\"kind\":\"lease\",\"lease_id\":\"lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72\",\"role\":\"main\",\"role_epoch\":3,\"reason\":\"released\",\"at\":\"2026-12-13T04:00:30.000Z\",\"retain_until\":\"2027-06-11T04:00:30.000Z\"},\"registry_epoch\":7}\n",
+      "snapshot": "step-18.json"
+    },
+    {
+      "args": [
+        "grant-check",
+        "--grant-id",
+        "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+        "--to-realm",
+        "wsl-b",
+        "--to-role",
+        "ops",
+        "--topic",
+        "task",
+        "--now",
+        "2026-12-13T04:00:30.000Z"
+      ],
+      "status": 2,
+      "stdout": "{\"ok\":false,\"error\":{\"code\":\"E_REALM_DENIED\",\"message\":\"no usable cross-realm grant\",\"retryable\":false,\"reason\":\"grant_revoked\"}}\n",
+      "snapshot": "step-19.json"
+    },
+    {
+      "args": [
+        "verify",
+        "--now",
+        "2026-12-13T04:00:30.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"dry_run\":false,\"applied\":false,\"op\":\"registry.verify\",\"realm\":\"win-a\",\"registry_epoch\":7,\"checks\":{\"strict_json\":\"ok\",\"schema\":\"ok\",\"epochs_monotonic\":\"ok\",\"fence_matches_epoch\":\"ok\",\"tombstone_retention\":\"ok\",\"grant_scope_subset\":\"ok\"}}\n",
+      "snapshot": "step-20.json"
+    },
+    {
+      "args": [
+        "maintain",
+        "--now",
+        "2026-12-13T04:00:30.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"dry_run\":true,\"applied\":false,\"op\":\"registry.maintain\",\"changed\":false,\"would_remove_tombstones\":[],\"removed_tombstones\":[],\"would_remove_audit\":0,\"removed_audit\":0,\"retained_tombstones\":3,\"retained_audit\":8,\"registry_epoch\":7}\n",
+      "snapshot": "step-21.json"
+    },
+    {
+      "args": [
+        "audit",
+        "--limit",
+        "5",
+        "--now",
+        "2026-12-13T04:00:30.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"dry_run\":false,\"applied\":false,\"op\":\"registry.audit\",\"entries\":[{\"seq\":4,\"at\":\"2026-12-13T04:00:20.000Z\",\"op\":\"grant.create\",\"registry_epoch\":3,\"role\":\"main\",\"lease_id\":null,\"grant_id\":\"grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70\",\"role_epoch\":null},{\"seq\":5,\"at\":\"2026-12-13T04:00:30.000Z\",\"op\":\"lease.revoke\",\"registry_epoch\":4,\"role\":\"main\",\"lease_id\":\"lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70\",\"grant_id\":null,\"role_epoch\":2},{\"seq\":6,\"at\":\"2026-12-13T04:00:30.000Z\",\"op\":\"grant.revoke\",\"registry_epoch\":5,\"role\":null,\"lease_id\":null,\"grant_id\":\"grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70\",\"role_epoch\":null},{\"seq\":7,\"at\":\"2026-12-13T04:00:30.000Z\",\"op\":\"lease.claim\",\"registry_epoch\":6,\"role\":\"main\",\"lease_id\":\"lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72\",\"grant_id\":null,\"role_epoch\":3},{\"seq\":8,\"at\":\"2026-12-13T04:00:30.000Z\",\"op\":\"lease.release\",\"registry_epoch\":7,\"role\":\"main\",\"lease_id\":\"lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72\",\"grant_id\":null,\"role_epoch\":4}],\"total\":8}\n",
+      "snapshot": "step-22.json"
+    },
+    {
+      "args": [
+        "report",
+        "--now",
+        "2026-12-13T04:00:30.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"dry_run\":false,\"applied\":false,\"op\":\"registry.report\",\"realm\":\"win-a\",\"registry_epoch\":7,\"updated_at\":\"2026-12-13T04:00:30.000Z\",\"roles\":{\"total\":1,\"active\":0,\"expired\":0,\"unowned\":1,\"revoked\":0},\"grants\":{\"total\":1,\"active\":0,\"revoked\":1},\"tombstones\":{\"total\":3,\"live\":3,\"retention_floor_days\":180},\"audit_count\":8,\"problems\":[]}\n",
+      "snapshot": "step-23.json"
+    },
+    {
+      "args": [
+        "maintain",
+        "--now",
+        "2027-06-15T04:00:00.000Z",
+        "--apply"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"dry_run\":false,\"applied\":true,\"op\":\"registry.maintain\",\"changed\":true,\"would_remove_tombstones\":[\"grant:grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70\",\"lease:lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70\",\"lease:lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72\"],\"removed_tombstones\":[\"grant:grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70\",\"lease:lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70\",\"lease:lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72\"],\"would_remove_audit\":8,\"removed_audit\":8,\"retained_tombstones\":0,\"retained_audit\":1,\"registry_epoch\":8}\n",
+      "snapshot": "step-24.json"
+    },
+    {
+      "args": [
+        "verify",
+        "--now",
+        "2027-06-15T04:00:00.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"dry_run\":false,\"applied\":false,\"op\":\"registry.verify\",\"realm\":\"win-a\",\"registry_epoch\":8,\"checks\":{\"strict_json\":\"ok\",\"schema\":\"ok\",\"epochs_monotonic\":\"ok\",\"fence_matches_epoch\":\"ok\",\"tombstone_retention\":\"ok\",\"grant_scope_subset\":\"ok\"}}\n",
+      "snapshot": "step-25.json"
+    },
+    {
+      "args": [
+        "report",
+        "--now",
+        "2027-06-15T04:00:00.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"dry_run\":false,\"applied\":false,\"op\":\"registry.report\",\"realm\":\"win-a\",\"registry_epoch\":8,\"updated_at\":\"2027-06-15T04:00:00.000Z\",\"roles\":{\"total\":1,\"active\":0,\"expired\":0,\"unowned\":1,\"revoked\":0},\"grants\":{\"total\":1,\"active\":0,\"revoked\":1},\"tombstones\":{\"total\":0,\"live\":0,\"retention_floor_days\":180},\"audit_count\":1,\"problems\":[]}\n",
+      "snapshot": "step-26.json"
+    }
+  ]
+}
