@@ -781,7 +781,7 @@ func TestStatusIsExplicit(t *testing.T) {
 	if pipe["status"] != wantPipe {
 		t.Fatalf("named-pipe status: %v, want %s", pipe["status"], wantPipe)
 	}
-	for _, name := range []string{"loopback-tls", "ws", "wss"} {
+	for _, name := range []string{"loopback-tls", "ws", "wss", "quic"} {
 		binding := bindings[name].(map[string]any)
 		if binding["status"] != "IMPLEMENTED" {
 			t.Fatalf("%s status: %v", name, binding["status"])
@@ -790,21 +790,21 @@ func TestStatusIsExplicit(t *testing.T) {
 			t.Fatalf("%s must not be marked as a skeleton", name)
 		}
 	}
-	quic := bindings["quic"].(map[string]any)
-	if quic["status"] != "NOT_IMPLEMENTED" || quic["skeleton"] != true {
-		t.Fatalf("quic status: %v", quic)
-	}
 	if status["tls"].(map[string]any)["status"] != "IMPLEMENTED" {
 		t.Fatalf("tls status: %v", status["tls"])
 	}
 }
 
 func TestFactoryRejectsUnimplementedBindings(t *testing.T) {
-	for _, binding := range []string{"quic", "unknown"} {
+	for _, binding := range []string{"unknown"} {
 		_, _, err := NewServer(binding, ServerOptions{})
 		if !errors.Is(err, ErrNotImplemented) {
 			t.Fatalf("%s: expected ErrNotImplemented, got %v", binding, err)
 		}
+	}
+	// quic:// is implemented but still requires a listener endpoint.
+	if _, _, err := NewServer("quic", ServerOptions{}); err == nil || errors.Is(err, ErrNotImplemented) {
+		t.Fatalf("quic without --listen: expected a listen-required error, got %v", err)
 	}
 	rik := newTestRik(t, "win-a", "rik-win-a-factory")
 	_, _, err := StartServer(ServerOptions{

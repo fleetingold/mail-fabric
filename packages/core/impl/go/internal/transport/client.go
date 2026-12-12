@@ -56,7 +56,22 @@ func ConnectClientOpts(opts ClientOptions) (*Client, error) {
 	if opts.Timeout <= 0 {
 		opts.Timeout = 10 * time.Second
 	}
-	conn, info, err := dialEndpoint(opts.Endpoint, opts.Timeout)
+	parsed, err := parseEndpoint(opts.Endpoint)
+	if err != nil {
+		return nil, err
+	}
+	var conn net.Conn
+	var info endpointInfo
+	var tlsInfo map[string]any
+	if parsed.QUIC {
+		// The QUIC handshake is the TLS handshake; it must not be wrapped in
+		// tls.Client a second time. connectQUIC returns the live TLS facts.
+		conn, tlsInfo, err = connectQUIC(opts, parsed)
+		info = parsed
+	} else {
+		conn, info, err = dialEndpoint(opts.Endpoint, opts.Timeout)
+		tlsInfo = map[string]any{"active": false}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -64,8 +79,8 @@ func ConnectClientOpts(opts ClientOptions) (*Client, error) {
 		_ = conn.Close()
 		return nil, err
 	}
-	tlsInfo := map[string]any{"active": false}
-	if info.Secure {
+	tlsOverlay := info.Secure && !info.QUIC
+	if tlsOverlay {
 		config, clientInfo, err := clientTLSConfig(opts.CAFile, opts.ServerName, opts.TLSCertFile, opts.TLSKeyFile)
 		if err != nil {
 			return closeOnError(err)
@@ -111,14 +126,14 @@ func ConnectClientOpts(opts ClientOptions) (*Client, error) {
 		"capabilities": capabilities,
 		"transport":    map[string]any{"binding": info.Binding, "tls": tlsInfo},
 	}); err != nil {
-		if info.Secure {
+		if tlsOverlay {
 			return closeOnError(&Error{Code: "E_TLS", Message: "TLS channel failed before hello: " + err.Error()})
 		}
 		return closeOnError(err)
 	}
 	raw, err := ReadFrame(conn)
 	if err != nil {
-		if info.Secure {
+		if tlsOverlay {
 			return closeOnError(&Error{Code: "E_TLS", Message: "TLS channel failed before hello: " + err.Error()})
 		}
 		return closeOnError(err)

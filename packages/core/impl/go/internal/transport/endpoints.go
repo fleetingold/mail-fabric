@@ -23,7 +23,7 @@ import (
 //   wss://127.0.0.1:<port>/mf    WebSocket over TLS
 //   pipe://<name>                Windows named pipe (TLS not layered)
 //   unix://<absolute-path>       Unix socket (TLS not layered)
-//   quic://…                     NOT_IMPLEMENTED fail-closed skeleton
+//   quic://127.0.0.1:<port>      QUIC v1 over UDP, TLS 1.3 ALPN mf/0 (always TLS)
 
 const defaultWSPath = "/mf"
 
@@ -38,6 +38,10 @@ type endpointInfo struct {
 	Endpoint string
 	Secure   bool
 	WS       bool
+	// QUIC marks a quic:// endpoint. It is always Secure (TLS 1.3 is part of
+	// the QUIC handshake), so the TLS layer must not be applied a second time by
+	// the generic serveConn/ConnectClientOpts paths.
+	QUIC bool
 }
 
 func notImplemented(binding, detail string) error {
@@ -66,10 +70,10 @@ func parseEndpoint(endpoint string) (endpointInfo, error) {
 	case strings.HasPrefix(endpoint, "unix://"):
 		return parseUnixEndpoint(endpoint)
 	case strings.HasPrefix(endpoint, "quic://"):
-		return endpointInfo{}, notImplemented("quic", "has no QUIC stack in this slice")
+		return parseQUICEndpoint(endpoint)
 	default:
 		return endpointInfo{}, fmt.Errorf(
-			"unsupported endpoint scheme in %s; expected tcp://, tls://, ws://, wss://, pipe:// or unix://",
+			"unsupported endpoint scheme in %s; expected tcp://, tls://, ws://, wss://, quic://, pipe:// or unix://",
 			endpoint,
 		)
 	}
@@ -110,6 +114,37 @@ func parseHostPort(endpoint, kind string) (endpointInfo, error) {
 
 func parseTCPEndpoint(endpoint, kind string) (endpointInfo, error) {
 	return parseHostPort(endpoint, kind)
+}
+
+// parseQUICEndpoint enforces the same loopback-only grammar as the TCP
+// bindings: quic://127.0.0.1:<port>, no userinfo, query, fragment or path.
+func parseQUICEndpoint(endpoint string) (endpointInfo, error) {
+	parsed, err := url.Parse(endpoint)
+	if err != nil {
+		return endpointInfo{}, fmt.Errorf("invalid endpoint: %s", endpoint)
+	}
+	if parsed.Hostname() != "127.0.0.1" {
+		return endpointInfo{}, errors.New("QUIC binding must be 127.0.0.1 (refusing wildcard/public bind)")
+	}
+	if parsed.Port() == "" {
+		return endpointInfo{}, errors.New("QUIC endpoint must carry a port")
+	}
+	if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Path != "" && parsed.Path != "/") {
+		return endpointInfo{}, errors.New("invalid quic endpoint; expected quic://127.0.0.1:<port>")
+	}
+	port, err := strconv.Atoi(parsed.Port())
+	if err != nil || port < 0 || port > 65535 {
+		return endpointInfo{}, errors.New("invalid QUIC port")
+	}
+	return endpointInfo{
+		Binding:  "quic",
+		Kind:     "quic",
+		Host:     "127.0.0.1",
+		Port:     port,
+		Endpoint: fmt.Sprintf("quic://127.0.0.1:%d", port),
+		Secure:   true,
+		QUIC:     true,
+	}, nil
 }
 
 func parseWSEndpoint(endpoint, kind string) (endpointInfo, error) {
@@ -219,7 +254,8 @@ func canonicalEndpoint(info endpointInfo, port int) string {
 
 // openListener resolves a TCP/pipe/unix endpoint into a real listener and its
 // canonical endpoint. TLS and WebSocket are layered on the TCP connection by the
-// server accept loop; quic:// fails closed.
+// server accept loop. QUIC is opened by listenQUIC in StartServer because the
+// UDP listener and the TLS 1.3 config are part of the same QUIC stack.
 func openListener(endpoint string) (net.Listener, string, endpointInfo, error) {
 	info, err := parseEndpoint(endpoint)
 	if err != nil {
@@ -283,20 +319,21 @@ func dialEndpoint(endpoint string, timeout time.Duration) (net.Conn, endpointInf
 	}
 }
 
-// UpgradeTLSEndpoint is the CLI-facing form of --tls: tcp:// becomes tls:// and
-// ws:// becomes wss://; other schemes are refused.
+// UpgradeTLSEndpoint is the CLI-facing form of --tls: tcp:// becomes tls://,
+// ws:// becomes wss://, and quic:// stays quic:// (TLS 1.3 is intrinsic).
 func UpgradeTLSEndpoint(endpoint string) (string, error) {
 	return applyTLSFlag(endpoint, true)
 }
 
-// applyTLSFlag upgrades tcp:// to tls:// and ws:// to wss://. TLS over a named
-// pipe or Unix socket is not defined; refuse instead of pretending.
+// applyTLSFlag upgrades tcp:// to tls:// and ws:// to wss://. quic:// is always
+// TLS 1.3, so --tls is a no-op there. TLS over a named pipe or Unix socket is
+// not defined; refuse instead of pretending.
 func applyTLSFlag(endpoint string, enabled bool) (string, error) {
 	if !enabled {
 		return endpoint, nil
 	}
 	switch {
-	case strings.HasPrefix(endpoint, "tls://"), strings.HasPrefix(endpoint, "wss://"):
+	case strings.HasPrefix(endpoint, "tls://"), strings.HasPrefix(endpoint, "wss://"), strings.HasPrefix(endpoint, "quic://"):
 		return endpoint, nil
 	case strings.HasPrefix(endpoint, "tcp://"):
 		return "tls://" + strings.TrimPrefix(endpoint, "tcp://"), nil

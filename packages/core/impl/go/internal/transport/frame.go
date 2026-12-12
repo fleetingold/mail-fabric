@@ -1,8 +1,9 @@
-// Package transport is the P2 loopback-IPC transport slice: frame codec,
-// hello/version handshake, envelope admission, ack/error frames and a durable
-// dedup+spool journal. It is not a frozen-spec change and not a production
-// transport; QUIC, WSS, TLS, Unix sockets and named pipes are explicitly
-// NOT_IMPLEMENTED in status.go.
+// Package transport is the P2 transport slice: frame codec, hello/version
+// handshake, envelope admission, ack/error frames and a durable dedup+spool
+// journal. It is not a frozen-spec change and not a production transport. The
+// bindings this build can open (loopback TCP, raw TLS, WebSocket ws/wss, QUIC,
+// Windows named pipe, Unix socket) and the platform-aware NOT_IMPLEMENTED rows
+// are reported by status.go; no binding is claimed without a working path.
 package transport
 
 import (

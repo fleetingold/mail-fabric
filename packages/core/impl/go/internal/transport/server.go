@@ -15,10 +15,12 @@ import (
 )
 
 // ServerOptions configures the local transport server. Listen accepts tcp://,
-// tls://, ws://, wss://, pipe:// (Windows) and unix:// endpoints; QUIC is a
-// fail-closed skeleton. TLS material is required only for tls:// and wss://.
-// TLSClientCAFile opts into mTLS: a currently valid client certificate chained
-// to that CA becomes mandatory during the TLS handshake.
+// tls://, ws://, wss://, quic://, pipe:// (Windows) and unix:// endpoints. TLS
+// material is required for tls://, wss:// and quic:// (QUIC has no plaintext
+// mode). TLSClientCAFile opts into mTLS: a currently valid client certificate
+// chained to that CA becomes mandatory during the TLS handshake; on quic:// this
+// is wired through the QUIC TLS config but is not part of the Rust interop
+// target.
 type ServerOptions struct {
 	Listen            string
 	TrustFile         string
@@ -198,7 +200,15 @@ func StartServer(opts ServerOptions) (*Server, string, error) {
 			return nil, "", journalError("journal maintenance failed: %s", strings.Join(details, "; "))
 		}
 	}
-	listener, actualEndpoint, info, err := openListener(endpoint)
+	var listener net.Listener
+	var actualEndpoint string
+	if info.QUIC {
+		// QUIC owns its UDP socket and its mandatory TLS 1.3 config, so it does
+		// not go through openListener (which only knows stream listeners).
+		listener, actualEndpoint, err = listenQUIC(info, material.quicServerConfig(clientCAPool))
+	} else {
+		listener, actualEndpoint, info, err = openListener(endpoint)
+	}
 	if err != nil {
 		return nil, "", err
 	}
@@ -216,7 +226,9 @@ func StartServer(opts ServerOptions) (*Server, string, error) {
 		clientCACount: clientCACount,
 		gate:          gate,
 	}
-	if material != nil {
+	if material != nil && !info.QUIC {
+		// QUIC already completed TLS inside the QUIC handshake (see serveConn);
+		// applying tls.Server here would double-wrap the stream.
 		server.tlsConf = material.serverConfig(clientCAPool)
 	}
 	go server.acceptLoop()
@@ -245,7 +257,14 @@ func (s *Server) acceptLoop() {
 func (s *Server) serveConn(raw net.Conn) {
 	conn := raw
 	tlsInfo := map[string]any{"active": false}
-	if s.info.Secure {
+	switch {
+	case s.info.QUIC:
+		// The QUIC handshake already performed TLS 1.3 and ALPN mf/0. The
+		// adapter carries the negotiated facts; do not wrap tls.Server again.
+		if provider, ok := raw.(interface{ transportTLSInfo() map[string]any }); ok {
+			tlsInfo = provider.transportTLSInfo()
+		}
+	case s.info.Secure:
 		tlsConn := tls.Server(raw, s.tlsConf)
 		if err := tlsHandshake(tlsConn, 30*time.Second); err != nil {
 			if s.opts.TLSHandshakeError != nil {
@@ -485,7 +504,7 @@ func (s *Server) TrustRealms() []string {
 }
 
 // Binding returns the resolved binding name (loopback-ipc, loopback-tls, ws,
-// wss, named-pipe or unix-socket).
+// wss, quic, named-pipe or unix-socket).
 func (s *Server) Binding() string {
 	return s.binding
 }
@@ -500,6 +519,9 @@ func (s *Server) Endpoint() string {
 func (s *Server) TLSInfo() map[string]any {
 	if s.material == nil {
 		return map[string]any{"active": false}
+	}
+	if s.info.QUIC {
+		return s.material.quicInfo(s.clientCACount)
 	}
 	return s.material.info(s.clientCACount)
 }
@@ -522,6 +544,9 @@ func stringCapabilities(values []any) []string {
 // receiver deliberately ignores it (the silent-downgrade channel R2/R4 close).
 func (s *Server) Capabilities() []string {
 	capabilities := []string{"ack", "dedup", "spool", "cert-chain", "replay-cache", "tls", "wss"}
+	if s.binding == "quic" {
+		capabilities = append(capabilities, "quic")
+	}
 	if s.gate != nil && s.gate.Mode() != "off" {
 		capabilities = append(capabilities, "policy/1")
 	}

@@ -104,8 +104,10 @@ earlier milestone records):
 | L3 transport/security/state-machine matrix | 162/162 |
 
 Conformance is evidence of interop for the covered cases, not a Broker compliance
-certificate. QUIC, the Rust named pipe/Unix socket bindings and the Rust sender
-outbox/receipt state machine remain explicit `NOT_IMPLEMENTED` slices.
+certificate. The Rust named pipe/Unix socket runtime on this host and the Rust
+sender outbox/receipt state machine remain explicit `NOT_IMPLEMENTED` slices;
+QUIC is implemented in Go and behind the Rust `quic` feature, while Node QUIC
+remains `NOT_IMPLEMENTED`.
 
 ## Security
 
@@ -119,10 +121,13 @@ Current guarantees and limits:
   client certificate chained to that CA mandatory; clients present
   `--tls-client-cert`/`--tls-client-key`. Without mTLS, envelope signatures remain the
   client identity proof.
-- QUIC has a Rust-only, opt-in `quic://` spike over quinn/rustls TLS 1.3 (pinned CA, ALPN
-  `mf/0`), compiled only with `--features quic`; the default build reports it
-  `NOT_IMPLEMENTED` and needs no C toolchain. Node and Go QUIC remain `NOT_IMPLEMENTED` and
-  fail closed. See [`docs/quic-spike-20261213.md`](docs/quic-spike-20261213.md).
+- QUIC is implemented in Go over quic-go (`quic://`, TLS 1.3, ALPN `mf/0`, pinned CA)
+  and in Rust behind the opt-in `quic` Cargo feature over quinn/rustls; the Rust default
+  build reports `NOT_IMPLEMENTED` and needs no C toolchain. Go↔Rust QUIC interop
+  (accepted + duplicate + replay) is measured in both directions; Node QUIC remains
+  `NOT_IMPLEMENTED` and fails closed. See
+  [`docs/go-quic-20261213.md`](docs/go-quic-20261213.md) and
+  [`docs/quic-spike-20261213.md`](docs/quic-spike-20261213.md).
 - Test certificates and keys are generated in temporary directories; no production key
   store, DPAPI or `.credentials.yaml` is read, and no private key is committed.
 - No production deployment, Windows service or systemd unit is provided.

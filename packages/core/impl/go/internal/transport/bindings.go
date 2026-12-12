@@ -66,10 +66,13 @@ func bindingMatrix() map[string]BindingInfo {
 			Note:     "RFC 6455 WebSocket over TLS; same CA pin and hostname verification as loopback-tls.",
 		},
 		"quic": {
-			Status:   "NOT_IMPLEMENTED",
-			Skeleton: true,
-			TLS:      "on",
-			Note:     "skeleton only; no QUIC stack is wired",
+			Status:   "IMPLEMENTED",
+			Endpoint: "quic://127.0.0.1:<port>",
+			TLS:      "on (TLSv1.3, ALPN mf/0, pinned CA)",
+			Note: "quic-go (QUIC v1 over loopback UDP); one client-opened bidirectional stream carries " +
+				"the mf/0 frame stream. TLS 1.3 with ALPN mf/0, client pins the server CA. " +
+				"Go↔Rust interop is covered by tests/quic-interop.mjs; no 0-RTT, migration, datagrams " +
+				"or stream multiplexing.",
 		},
 	}
 	if runtime.GOOS == "windows" {

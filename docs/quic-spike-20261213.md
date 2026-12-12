@@ -10,6 +10,12 @@ spike: Node and Go remain `NOT_IMPLEMENTED` for QUIC and no cross-implementation
 QUIC interop is claimed. `spec/` is untouched; the wire protocol remains `mf/0`
 and the release remains `mf/1.0.0`.
 
+> **Update 2026-12-13 (Go slice)**: the Go implementation now has its own
+> `quic://` binding over quic-go, and Go↔Rust QUIC interop is measured in both
+> directions (accepted + duplicate + replay, 11/11). The Rust-only and
+> "Node and Go remain NOT_IMPLEMENTED" statements below describe this earlier
+> spike, not the current tree; see `docs/go-quic-20261213.md`.
+
 ## 1. Scope
 
 The `quic` feature adds a `quic://127.0.0.1:<port>` binding built on quinn 0.11

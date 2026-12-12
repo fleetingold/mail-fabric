@@ -94,7 +94,7 @@ pub fn status() -> Value {
             false,
             Some("quic://127.0.0.1:<port>"),
             "on (TLSv1.3, ALPN mf/0, pinned CA)",
-            "Rust-only spike: quinn 0.11 + rustls; one bidirectional stream carries the mf/0 frame stream. Node/Go remain NOT_IMPLEMENTED; no cross-implementation QUIC interop is claimed.",
+            "quinn 0.11 + rustls; one bidirectional stream carries the mf/0 frame stream. Node remains NOT_IMPLEMENTED; Go implements quic:// with quic-go and Go↔Rust QUIC interop is measured in the Go slice (impl/go/tests/quic-interop.mjs).",
         )
     } else {
         (

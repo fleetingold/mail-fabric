@@ -386,22 +386,22 @@ async function runStatusCases(cases, impls) {
         if (bindings["unix-socket"]?.status !== expectedUnix) {
           throw new Error(`node unix-socket ${bindings["unix-socket"]?.status} != ${expectedUnix}`);
         }
-      } else {
-        if (bindings["unix-socket"]?.status !== "IMPLEMENTED") {
-          throw new Error("go unix-socket must be IMPLEMENTED");
+        if (bindings.quic?.status !== "NOT_IMPLEMENTED" || bindings.quic?.skeleton !== true) {
+          throw new Error("node quic must remain NOT_IMPLEMENTED skeleton");
         }
-        const expectedPipe = win32 ? "IMPLEMENTED" : "NOT_IMPLEMENTED";
-        if (bindings["named-pipe"]?.status !== expectedPipe) {
-          throw new Error(`go named-pipe ${bindings["named-pipe"]?.status} != ${expectedPipe}`);
-        }
+        return `${impl.id}: loopback + TLS + ws/wss + platform-local binding; quic NOT_IMPLEMENTED skeleton`;
       }
-      if (bindings.quic?.status !== "NOT_IMPLEMENTED") {
-        throw new Error("quic must be NOT_IMPLEMENTED");
+      if (bindings["unix-socket"]?.status !== "IMPLEMENTED") {
+        throw new Error("go unix-socket must be IMPLEMENTED");
       }
-      if (bindings.quic?.skeleton !== true) {
-        throw new Error("quic must be marked skeleton");
+      const expectedPipe = win32 ? "IMPLEMENTED" : "NOT_IMPLEMENTED";
+      if (bindings["named-pipe"]?.status !== expectedPipe) {
+        throw new Error(`go named-pipe ${bindings["named-pipe"]?.status} != ${expectedPipe}`);
       }
-      return `${impl.id}: loopback + TLS + ws/wss + platform-local binding; quic skeleton`;
+      if (bindings.quic?.status !== "IMPLEMENTED" || bindings.quic?.skeleton !== false) {
+        throw new Error("go quic must be IMPLEMENTED and not a skeleton");
+      }
+      return `${impl.id}: loopback + TLS + ws/wss + QUIC + platform-local binding`;
     });
   }
 }
@@ -1152,6 +1152,14 @@ function assertFailClosed(result) {
   if (!/NOT_IMPLEMENTED/i.test(text)) throw new Error(`expected NOT_IMPLEMENTED, got: ${text}`);
 }
 
+// Go now implements quic://; a non-loopback host must still be refused by the
+// endpoint grammar (the old NOT_IMPLEMENTED assertion would hide a regression).
+function assertQuicLoopbackRefused(result) {
+  const text = `${result.stdout}\n${result.stderr}\n${JSON.stringify(result.json ?? {})}`;
+  if (result.code === 0) throw new Error(`expected loopback refusal, got exit 0: ${text}`);
+  if (!/127\.0\.0\.1|loopback/i.test(text)) throw new Error(`expected loopback refusal, got: ${text}`);
+}
+
 async function runNamedPipeGroup(cases, impl, world, goImpl) {
   if (process.platform !== "win32") return;
   const name = uniquePipeName(impl.id);
@@ -1277,6 +1285,10 @@ async function runQuicFailClosed(cases, impls, world) {
   const envelopeFile = writeJsonFile(envelopeDir, "envelope.json", makeEnvelope(world.sender));
   try {
     for (const impl of impls) {
+      // Node has no QUIC stack and must fail closed with NOT_IMPLEMENTED. Go
+      // implements QUIC now, so its negative case is the loopback-only endpoint
+      // grammar: a public/wildcard host is refused instead of silently bound.
+      const assertRefused = impl.id === "node" ? assertFailClosed : assertQuicLoopbackRefused;
       await check(cases, `quic.${impl.id}.serve`, async () => {
         const stateDir = tempDir(`quic-${impl.id}-serve`);
         try {
@@ -1284,7 +1296,7 @@ async function runQuicFailClosed(cases, impls, world) {
             "transport-serve", "--listen", "quic://example", "--trust", world.trustFile,
             "--state-dir", stateDir,
           ]);
-          assertFailClosed(result);
+          assertRefused(result);
         } finally {
           cleanup(stateDir);
         }
@@ -1293,7 +1305,7 @@ async function runQuicFailClosed(cases, impls, world) {
         const result = await runCli(impl, [
           "transport-send", "--endpoint", "quic://example", "--envelope-file", envelopeFile,
         ]);
-        assertFailClosed(result);
+        assertRefused(result);
       });
     }
   } finally {
@@ -1766,7 +1778,7 @@ async function main() {
     startedAt,
     finishedAt: new Date().toISOString(),
     notClaimed: [
-      "QUIC: NOT_IMPLEMENTED skeleton",
+      "QUIC: Node remains NOT_IMPLEMENTED skeleton; Go implements quic:// (quic-go) and Rust implements it behind --features quic. Go↔Rust interop is the separate packages/core/impl/go/tests/quic-interop.mjs slice; these Node/Go L3 groups do not claim Node QUIC",
       "Node↔Go Unix-socket interop: Node AF_UNIX is NOT_IMPLEMENTED on win32; Go↔Go only",
       "Rust transport: loopback IPC/TLS/ws/wss plus the platform-local binding and sender outbox/receipts are implemented; its Node↔Rust and Go↔Rust interop is the separate packages/core/impl/rust/tests/interop.mjs slice, not these Node/Go L3 groups. Unix-socket runtime on this Windows host is NOT_RUN (WSL is unavailable to the SYSTEM process)",
       "TLS client-certificate/mTLS authentication: Node and Go implement the first slice (valid/no-cert/unknown-CA/expired/self-signed); Rust is NOT_IMPLEMENTED (server certificate only). L3 asserts admission/rejection; per-case server-side verification reasons are covered by the Go TestMTLS unit test",
