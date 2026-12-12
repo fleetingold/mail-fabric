@@ -46,6 +46,7 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [l3-close-20261211.md](./l3-close-20261211.md) | L3 security/state-machine close-out |
 | [wss-tls-round3-20261211.md](./wss-tls-round3-20261211.md) | WSS/TLS slice |
 | [mtls-first-slice-20261213.md](./mtls-first-slice-20261213.md) | Node/Go mTLS first slice (client certificates, 5-case matrix) |
+| [pipe-acl-20261213.md](./pipe-acl-20261213.md) | Windows named-pipe DACL hardening (Node/Go, live-DACL enforcement tests) |
 | [wsl-unix-interop-20261211.md](./wsl-unix-interop-20261211.md) | WSL unix interop |
 | [wsl-unix-bench-20261211.md](./wsl-unix-bench-20261211.md) | WSL unix bench |
 | [rust-transport-20261211.md](./rust-transport-20261211.md) | Rust transport slice |
