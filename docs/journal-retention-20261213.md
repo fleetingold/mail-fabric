@@ -157,13 +157,13 @@ production path is read. Evidence root: `$HOME/obs/evidence/journal-retention-20
 | L3 Node/Go/Rust | `node packages/core/conformance/l3/run-l3.mjs --json <evidence>/l3.json --junit <evidence>/l3.xml --evidence <evidence>` | 228/228 pass, 0 fail (2026-12-13) |
 | Cross-read Node→Go | Node journal (1 sealed + active, 4 records) read by Go `transport-spool` | same spool order (`<evidence>/xread-compare.txt`) |
 | Go maintain CLI | Node-written 2-record journal, Go `transport-journal-maintain` dry-run then `--apply` | dry-run byte-identical, `apply.ok` + reloaded, active file kept (`<evidence>/go-maintain-compare.txt`) |
-| Rust unit tests | `cargo test` (in `packages/core/impl/rust`) | 56 pass, 0 fail (2026-12-13) |
+| Rust unit tests | `cargo test` (in `packages/core/impl/rust`) | 57 pass, 0 fail (2026-12-13) |
 | Rust retention interop | `node packages/core/impl/rust/tests/interop.mjs --out <evidence>/rust-interop.json` | 34/34 pass (2026-12-13); `rust-journal.retention.cross-read` and `rust-server.journal.apply-on-open` pass |
 | Cross-read Rust→Node/Go | Rust journal (2 sealed + active, 3 records) read by Node and Go `transport-spool` | same 3 `msg_id`s and order (inside the interop case) |
 
 Takeover verification (2026-12-13 03:03–03:06 +08): the Node/Go slice was independently rerun
 after taking over its worktree. That branch changes no `spec/` or `conformance/` file. The
-Rust completion was verified on 2026-12-13: `cargo test` 56/56, the Rust
+Rust completion was verified on 2026-12-13: `cargo test` 57/57, the Rust
 interop suite 34/34 (including rotation, Node/Go cross-read, dry-run no-write, apply, and
 server `apply_on_open`), and the master L3 suite 228/228 against the Rust release binary.
 The Rust completion updates one `notClaimed` string in `packages/core/conformance/l3/run-l3.mjs`
@@ -187,9 +187,11 @@ Focused coverage:
 - `apply_on_open` true applies and reloads; false reports the same plan but leaves every file
   byte-identical and records no applied maintenance;
 - maintenance CLI dry-run/apply;
-- Rust: legacy single-file journal opens and rotates later; a sealed-only directory
-  recovers an empty active file; retention plans/reports are byte-compatible with Node/Go
-  (same field names and segment naming);
+- Rust: legacy single-file journal opens and rotates later; the documented downgrade merge
+  (sealed ascending + active concatenated into the active path) reopens as a single-file
+  journal with the same order and dedup; a sealed-only directory recovers an empty active
+  file; retention plans/reports are byte-compatible with Node/Go (same field names and
+  segment naming);
 - Rust server: `apply_on_open: false` reports the plan and leaves the journal byte-identical;
   `apply_on_open: true` applies, reloads, and the ready line exposes `last_maintenance`
   (interop case `rust-server.journal.apply-on-open`).
