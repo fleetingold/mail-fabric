@@ -6,9 +6,9 @@
 //
 // Fail-closed rules (docs/policy-design-20261213.md §2.4, O7):
 //   - a missing or unreadable registry view is available=false, never "allow";
-//   - an inbound cross-realm grant needs an RIK signature from the sending realm,
-//     which this slice does not verify, so inbound cross-realm stays denied with
-//     an explicit reason instead of a fake grant check;
+//   - an inbound cross-realm grant is verified against the peer RIK by the
+//     caller-supplied InboundGrant verifier (transport/peer_grants.go); without
+//     one, or when verification fails, the envelope stays denied;
 //   - an outbound cross-realm grant is our own local record and is resolved with
 //     registry.CheckGrant (no RIK needed: we are the issuer).
 package policy
@@ -22,7 +22,10 @@ import (
 	"mailfabric.local/impl-go/internal/registry"
 )
 
-const rikGrantReason = "grant_rik_verification_not_implemented"
+// InboundGrantVerifier verifies an inbound cross-realm grant against the peer
+// RIK and returns {allowed, code?, reason?}. A nil result means "no grant
+// reference"; a nil verifier is fail-closed.
+type InboundGrantVerifier func(envelope map[string]any, now string) (map[string]any, error)
 
 // GateOptions configures a Gate.
 type GateOptions struct {
@@ -31,15 +34,17 @@ type GateOptions struct {
 	StateDir             string
 	RequiredCapabilities []string
 	Now                  func() time.Time
+	InboundGrant         InboundGrantVerifier
 }
 
 // Gate evaluates envelopes for one realm at one mode.
 type Gate struct {
-	mode   string
-	realm  string
-	dir    string
-	pinned []string
-	now    func() time.Time
+	mode         string
+	realm        string
+	dir          string
+	pinned       []string
+	now          func() time.Time
+	inboundGrant InboundGrantVerifier
 }
 
 // NewGate validates the options and builds a gate.
@@ -58,11 +63,12 @@ func NewGate(opts GateOptions) (*Gate, error) {
 		now = time.Now
 	}
 	return &Gate{
-		mode:   opts.Mode,
-		realm:  opts.Realm,
-		dir:    opts.StateDir,
-		pinned: append([]string{}, opts.RequiredCapabilities...),
-		now:    now,
+		mode:         opts.Mode,
+		realm:        opts.Realm,
+		dir:          opts.StateDir,
+		pinned:       append([]string{}, opts.RequiredCapabilities...),
+		now:          now,
+		inboundGrant: opts.InboundGrant,
 	}, nil
 }
 
@@ -139,13 +145,23 @@ func (g *Gate) Evaluate(envelope map[string]any, direction string, peerCapabilit
 				}
 			}
 		}
-	case crossRealm:
-		// Inbound: the grant belongs to the sending realm and must be RIK-signed.
-		grant = map[string]any{
-			"allowed": false,
-			"code":    "E_REALM_DENIED",
-			"reason":  rikGrantReason,
+	case crossRealm && direction == "receive":
+		// Inbound: the grant belongs to the sending realm and is verified
+		// against its pinned RIK. A nil verifier or a verifier error is
+		// fail-closed; it never degrades into an allow.
+		if g.inboundGrant == nil {
+			grant = map[string]any{
+				"allowed": false,
+				"code":    "E_REALM_DENIED",
+				"reason":  "grant_rik_verifier_missing",
+			}
+			break
 		}
+		verified, err := g.inboundGrant(envelope, at)
+		if err != nil {
+			return nil, err
+		}
+		grant = verified
 	}
 
 	context := map[string]any{

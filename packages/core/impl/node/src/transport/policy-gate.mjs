@@ -7,19 +7,15 @@
 //
 // Fail-closed rules (docs/policy-design-20261213.md §2.4, O7):
 //   - a missing or unreadable registry view is `available: false`, never "allow";
-//   - an inbound cross-realm grant needs an RIK signature from the sending realm,
-//     which this slice does not verify, so inbound cross-realm stays denied and
-//     the reason says so instead of pretending the grant was checked;
+//   - an inbound cross-realm grant is verified against the peer RIK through the
+//     confirmed peer-grant store (peer-grants.mjs); without a verifier or a
+//     usable grant the envelope stays denied;
 //   - an outbound cross-realm grant is our own local record and is resolved with
 //     registry.checkGrant (no RIK needed: we are the issuer).
 
 import { checkGrant, loadRegistry, policyView } from "../registry.mjs";
 import { evaluatePolicy } from "../policy.mjs";
 import { recordDecision } from "../policy-state.mjs";
-
-// TODO(policy/1, P4): verify the receiving realm's grant against an RIK-signed
-// record from the issuing realm. Until then inbound cross-realm is fail-closed.
-const RIK_GRANT_REASON = "grant_rik_verification_not_implemented";
 
 function registryView(stateDir, nowIso) {
   try {
@@ -38,6 +34,8 @@ function registryView(stateDir, nowIso) {
  * @param {string} opts.realm                   local realm
  * @param {string} opts.stateDir                registry + audit directory
  * @param {string[]} [opts.requiredCapabilities] pinned capabilities (R3)
+ * @param {(envelope: object) => object|null} [opts.inboundGrantVerifier]
+ *        verifies an inbound cross-realm grant against the pinned peer RIK
  * @param {() => Date} [opts.now]
  */
 export function createPolicyGate({
@@ -45,6 +43,7 @@ export function createPolicyGate({
   realm,
   stateDir,
   requiredCapabilities = [],
+  inboundGrantVerifier = null,
   now = () => new Date(),
 } = {}) {
   if (typeof stateDir !== "string" || stateDir.length === 0) {
@@ -77,12 +76,25 @@ export function createPolicyGate({
           reason: decision.reason,
         };
       }
-    } else if (crossRealm) {
-      // Inbound: the grant belongs to the sending realm and must be RIK-signed.
+    } else if (crossRealm && direction === "receive" && typeof inboundGrantVerifier === "function") {
+      // Inbound: the grant belongs to the sending realm and is verified against
+      // its pinned RIK. A verifier that returns null means "no grant reference";
+      // the evaluator keeps its historical cross-realm default-deny reason.
+      const verified = inboundGrantVerifier(envelope);
+      if (verified !== null && verified !== undefined) {
+        grant = {
+          allowed: verified.allowed === true,
+          code: verified.code,
+          reason: verified.reason,
+        };
+      }
+    } else if (crossRealm && direction === "receive") {
+      // No verifier wired: fail closed with an explicit, auditable reason
+      // instead of pretending the grant was checked.
       grant = {
         allowed: false,
         code: "E_REALM_DENIED",
-        reason: RIK_GRANT_REASON,
+        reason: "grant_rik_verifier_missing",
       };
     }
 

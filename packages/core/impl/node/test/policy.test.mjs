@@ -110,8 +110,8 @@ test("policy info reports the three-state policy/1 layer", () => {
   assert.equal(info.capability, "policy/1");
   assert.deepEqual(info.modes, ["off", "observe", "enforce"]);
   assert.equal(info.enforce, "IMPLEMENTED");
-  assert.equal(info.grant, "LOCAL_STORE_ONLY");
-  assert.equal(info.grant_rik_signature, "NOT_IMPLEMENTED");
+  assert.equal(info.grant, "INBOUND_RIK_VERIFIED_LOCAL_OUTBOUND");
+  assert.equal(info.grant_rik_signature, "IMPLEMENTED");
   assert.equal(info.default_mode, "observe");
 });
 
@@ -313,7 +313,7 @@ test("cross-realm role delivery is denied: grant missing and grant unchecked", (
     to: { realm: "win-b", kind: "role", id: "main" },
     policy: policy(),
   });
-  const missing = evaluatePolicy(cross, context());
+  const missing = evaluatePolicy(cross, context({ direction: "send" }));
   assert.equal(missing.allowed, true);
   assert.equal(missing.code, "E_REALM_DENIED");
   assert.equal(missing.detail.reason, "grant_missing");
@@ -322,7 +322,7 @@ test("cross-realm role delivery is denied: grant missing and grant unchecked", (
   // must resolve it and pass a decision. Unresolved stays denied.
   const unchecked = evaluatePolicy(
     envelope({ to: { realm: "win-b", kind: "role", id: "main" }, policy: policy({ grant_id: GRANT }) }),
-    context()
+    context({ direction: "send" })
   );
   assert.equal(unchecked.code, "E_REALM_DENIED");
   assert.equal(unchecked.detail.reason, "grant_unchecked");
@@ -333,7 +333,7 @@ test("cross-realm follows the caller-supplied grant decision", () => {
   const cross = envelope({ to: { realm: "win-b", kind: "role", id: "main" }, policy: policy({ grant_id: GRANT }) });
   const allowed = evaluatePolicy(
     cross,
-    context({ mode: "enforce", grant: { allowed: true, code: null, reason: null } })
+    context({ mode: "enforce", direction: "send", grant: { allowed: true, code: null, reason: null } })
   );
   assert.equal(allowed.allowed, true);
   assert.equal(allowed.decision, "allow");
@@ -341,7 +341,7 @@ test("cross-realm follows the caller-supplied grant decision", () => {
 
   const denied = evaluatePolicy(
     cross,
-    context({ mode: "enforce", grant: { allowed: false, code: "E_REALM_DENIED", reason: "grant_expired" } })
+    context({ mode: "enforce", direction: "send", grant: { allowed: false, code: "E_REALM_DENIED", reason: "grant_expired" } })
   );
   assert.equal(denied.allowed, false);
   assert.equal(denied.code, "E_REALM_DENIED");
@@ -350,7 +350,7 @@ test("cross-realm follows the caller-supplied grant decision", () => {
   // Observe still only records the grant denial.
   const observed = evaluatePolicy(
     cross,
-    context({ grant: { allowed: false, code: "E_REALM_DENIED", reason: "grant_expired" } })
+    context({ direction: "send", grant: { allowed: false, code: "E_REALM_DENIED", reason: "grant_expired" } })
   );
   assert.equal(observed.allowed, true);
   assert.equal(observed.decision, "would-deny");

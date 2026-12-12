@@ -43,6 +43,7 @@ import { loadCaFile, loadServerMaterial, serverTlsOptions, serverTlsInfo, tlsInf
 import { hardenNamedPipeAcl } from "./pipe-acl.mjs";
 import { acceptWebSocket } from "./websocket.mjs";
 import { createPolicyGate } from "./policy-gate.mjs";
+import { createInboundGrantVerifier } from "./peer-grants.mjs";
 import { POLICY_MODES } from "../policy.mjs";
 
 const HANDSHAKE_VERSION = { min: 0, max: 0 };
@@ -148,11 +149,13 @@ export async function startServer({
   // The gate reads the realm registry from the same state directory and writes
   // the enforcement audit there. In `off` it is inert (the evaluator returns
   // before any registry read), so existing v0 deployments are unaffected.
+  const gateDir = policyStateDir === null ? stateDir : policyStateDir;
   const policyGate = createPolicyGate({
     mode: policyMode,
     realm,
-    stateDir: policyStateDir === null ? stateDir : policyStateDir,
+    stateDir: gateDir,
     requiredCapabilities,
+    inboundGrantVerifier: createInboundGrantVerifier({ stateDir: gateDir, realm, trust, now }),
     now,
   });
   // Only a policy-enabled listener may claim policy/1. Advertising it in `off`

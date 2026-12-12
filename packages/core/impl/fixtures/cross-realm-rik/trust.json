@@ -1,0 +1,15 @@
+{
+  "v": 0,
+  "realms": {
+    "win-a": {
+      "rik_key_id": "rik-win-a-1",
+      "rik_pub": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+      "rik_fingerprint": "SHA256:10ba682c8ad13513971e8b56881aab8bd702bb807796eca81932c735a94d6e6d"
+    },
+    "win-b": {
+      "rik_key_id": "rik-win-b-1",
+      "rik_pub": "oJql9HpnWYAv-VX43C0qFKXJnSO-l_hkEn_5ODRVpPA",
+      "rik_fingerprint": "SHA256:1325b850c2871916eae203f0efc3c8987f64e5e3cdb27679e6d1fa97808357e6"
+    }
+  }
+}

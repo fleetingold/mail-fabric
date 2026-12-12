@@ -1,0 +1,32 @@
+{
+  "format": "mf-peer-grants/1",
+  "realm": "win-b",
+  "updated_at": "2026-12-13T04:00:00.000Z",
+  "grants": {
+    "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80": {
+      "type": "role-grant",
+      "v": 0,
+      "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80",
+      "from_realm": "win-a",
+      "to_realm": "win-b",
+      "from_role": "main",
+      "to_role": "main",
+      "topics": [
+        "task",
+        "info"
+      ],
+      "role_epoch": 7,
+      "registry_epoch": 12,
+      "from_principal": null,
+      "valid_from": "2026-12-13T03:00:00.000Z",
+      "valid_until": "2026-12-13T05:00:00.000Z",
+      "issued_at": "2026-12-13T03:00:00.000Z",
+      "sig": {
+        "alg": "Ed25519",
+        "key_id": "rik-win-a-1",
+        "value": "QvXjRgvb43Wvxwxr3Bcb_Iwd0-Y8h6H1uusnmssJFXUY6EvAKB6QGQaT1SW1cdpyD1l_bcRcUX68LaHQbv0nDA"
+      }
+    }
+  },
+  "revokes": {}
+}

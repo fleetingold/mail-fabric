@@ -433,10 +433,11 @@ func TestGateTopicEnumerationResistance(t *testing.T) {
 	}
 }
 
-func TestGateInboundCrossRealmIsExplicitRIKGap(t *testing.T) {
+func TestGateInboundCrossRealmWithoutVerifierIsFailClosed(t *testing.T) {
 	dir := seededRegistry(t)
 	cross := gateEnvelope(map[string]any{
-		"to":     map[string]any{"realm": "win-b", "kind": "role", "id": "main"},
+		"from":   map[string]any{"realm": "win-b", "kind": "session", "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71", "key_id": "key-b"},
+		"to":     map[string]any{"realm": gateRealm, "kind": "role", "id": "main"},
 		"policy": gatePolicy(map[string]any{"grant_id": gateGrant}),
 	})
 	decision, err := fixedGate(t, dir, "enforce").Evaluate(cross, "receive", []string{"policy/1"})
@@ -446,8 +447,8 @@ func TestGateInboundCrossRealmIsExplicitRIKGap(t *testing.T) {
 	if decision["allowed"] != false || decisionField(t, decision, "code") != "E_REALM_DENIED" {
 		t.Fatalf("inbound cross-realm must deny: %#v", decision)
 	}
-	if decisionReason(t, decision) != rikGrantReason {
-		t.Fatalf("reason = %v, want the explicit RIK gap", decisionReason(t, decision))
+	if decisionReason(t, decision) != "grant_rik_verifier_missing" {
+		t.Fatalf("reason = %v, want grant_rik_verifier_missing", decisionReason(t, decision))
 	}
 }
 

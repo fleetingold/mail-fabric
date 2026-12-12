@@ -77,11 +77,11 @@ export function policyInfo() {
     modes: POLICY_MODES,
     default_mode: DEFAULT_POLICY_MODE,
     enforce: "IMPLEMENTED",
-    grant: "LOCAL_STORE_ONLY",
-    grant_rik_signature: "NOT_IMPLEMENTED",
+    grant: "INBOUND_RIK_VERIFIED_LOCAL_OUTBOUND",
+    grant_rik_signature: "IMPLEMENTED",
     lease: "CALLER_PROVIDED_VIEW",
     registry: "CALLER_PROVIDED_VIEW",
-    note: "policy/1 off/observe/enforce; R1-R4 always reject; cross-realm grants are local-store records, RIK signature verification is not implemented",
+    note: "policy/1 off/observe/enforce; R1-R4 always reject; inbound cross-realm grants require a confirmed peer-RIK-signed record; outbound grants are local authority records",
   };
 }
 
@@ -348,22 +348,48 @@ export function evaluatePolicy(envelope, context = {}) {
     return decide(mode, null, null, checks, audit);
   }
 
-  // A role claim can only be proven against the realm that issued it.
+  // A role claim can only be proven against the realm that issued it. Inbound
+  // cross-realm authorization is proven by a grant that the caller verified
+  // against the peer's pinned RIK; outbound grants are this realm's own records.
   const localRealm = context.local_realm;
   if (typeof localRealm !== "string" || !REALM.test(localRealm)) {
     checks.realm = "local_realm_missing";
     return decide(mode, "E_POLICY", "local_realm_missing", checks, audit, { hard: true });
   }
-  if (from.realm !== localRealm) {
-    checks.realm = "foreign_realm";
-    return decide(mode, "E_REALM_DENIED", "sender_realm_not_local", checks, audit);
-  }
   if (crossRealm) {
-    // Cross-realm role delivery requires a grant. The grant is resolved by the
-    // caller from the local grant store (registry.checkGrant) and passed as a
-    // decision; the evaluator never trusts `grant_id` on its own. RIK signature
-    // verification of the grant record is NOT implemented in this slice, so a
-    // grant is only as trustworthy as the local store.
+    if (direction === "receive") {
+      if (from.realm === localRealm) {
+        checks.realm = "foreign_realm";
+        return decide(mode, "E_REALM_DENIED", "sender_realm_not_local", checks, audit);
+      }
+      const grant = isObject(context.grant) ? context.grant : null;
+      if (grant === null) {
+        // Historical default-deny shape for inbound traffic that carries no
+        // grant reference; a referenced but unchecked grant says so explicitly.
+        if (policy.grant_id === null) {
+          checks.realm = "foreign_realm";
+          return decide(mode, "E_REALM_DENIED", "sender_realm_not_local", checks, audit);
+        }
+        checks.realm = "cross_realm_grant_required";
+        return decide(mode, "E_REALM_DENIED", "grant_unchecked", checks, audit);
+      }
+      if (grant.allowed !== true) {
+        checks.realm = "cross_realm_grant_denied";
+        const code = typeof grant.code === "string" ? grant.code : "E_REALM_DENIED";
+        const reason = typeof grant.reason === "string" ? grant.reason : "grant_denied";
+        return decide(mode, code, reason, checks, audit);
+      }
+      checks.realm = "cross_realm_granted";
+      return decide(mode, null, null, checks, audit);
+    }
+    // Outbound (send): only this realm may sign messages it sends.
+    if (from.realm !== localRealm) {
+      checks.realm = "foreign_realm";
+      return decide(mode, "E_REALM_DENIED", "sender_realm_not_local", checks, audit);
+    }
+    // The grant is resolved by the caller from the local grant store
+    // (registry.checkGrant) and passed as a decision; the evaluator never trusts
+    // `grant_id` on its own.
     const grant = isObject(context.grant) ? context.grant : null;
     if (grant === null) {
       checks.realm = "cross_realm_grant_required";
@@ -383,6 +409,10 @@ export function evaluatePolicy(envelope, context = {}) {
     }
     checks.realm = "cross_realm_granted";
     return decide(mode, null, null, checks, audit);
+  }
+  if (from.realm !== localRealm) {
+    checks.realm = "foreign_realm";
+    return decide(mode, "E_REALM_DENIED", "sender_realm_not_local", checks, audit);
   }
   checks.realm = "same_realm";
 

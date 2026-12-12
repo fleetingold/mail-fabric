@@ -21,8 +21,8 @@ func TestInfo(t *testing.T) {
 	if info["v"] != Version || info["capability"] != Capability {
 		t.Fatalf("unexpected info: %#v", info)
 	}
-	if info["enforce"] != "IMPLEMENTED" || info["grant"] != "LOCAL_STORE_ONLY" ||
-		info["grant_rik_signature"] != "NOT_IMPLEMENTED" {
+	if info["enforce"] != "IMPLEMENTED" || info["grant"] != "INBOUND_RIK_VERIFIED_LOCAL_OUTBOUND" ||
+		info["grant_rik_signature"] != "IMPLEMENTED" {
 		t.Fatalf("feature status not reported honestly: %#v", info)
 	}
 	modes, ok := info["modes"].([]string)
@@ -321,7 +321,9 @@ func TestEpochAndLeaseFailures(t *testing.T) {
 func TestCrossRealmGrantUnchecked(t *testing.T) {
 	cross := withPolicy(baseEnvelope(), nil)
 	cross["to"] = map[string]any{"realm": "win-b", "kind": "role", "id": "main"}
-	missing := evaluateJSON(t, cross, baseContext())
+	sendContext := baseContext()
+	sendContext["direction"] = "send"
+	missing := evaluateJSON(t, cross, sendContext)
 	if missing["allowed"] != true || code(missing) != "E_REALM_DENIED" || reason(missing) != "grant_missing" {
 		t.Fatalf("missing grant: %#v", missing)
 	}
@@ -329,7 +331,7 @@ func TestCrossRealmGrantUnchecked(t *testing.T) {
 	// it stays denied.
 	withGrant := withPolicy(baseEnvelope(), map[string]any{"grant_id": testGrant})
 	withGrant["to"] = map[string]any{"realm": "win-b", "kind": "role", "id": "main"}
-	unchecked := evaluateJSON(t, withGrant, baseContext())
+	unchecked := evaluateJSON(t, withGrant, sendContext)
 	if unchecked["allowed"] != true || code(unchecked) != "E_REALM_DENIED" || reason(unchecked) != "grant_unchecked" {
 		t.Fatalf("unchecked grant: %#v", unchecked)
 	}
@@ -341,6 +343,7 @@ func TestCrossRealmFollowsGrantDecision(t *testing.T) {
 
 	allowedContext := baseContext()
 	allowedContext["mode"] = "enforce"
+	allowedContext["direction"] = "send"
 	allowedContext["grant"] = map[string]any{"allowed": true}
 	allowed := evaluateJSON(t, cross, allowedContext)
 	if allowed["allowed"] != true || allowed["decision"] != "allow" {
@@ -349,6 +352,7 @@ func TestCrossRealmFollowsGrantDecision(t *testing.T) {
 
 	deniedContext := baseContext()
 	deniedContext["mode"] = "enforce"
+	deniedContext["direction"] = "send"
 	deniedContext["grant"] = map[string]any{
 		"allowed": false, "code": "E_REALM_DENIED", "reason": "grant_expired",
 	}

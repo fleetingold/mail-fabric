@@ -51,11 +51,11 @@ func Info() map[string]any {
 		"modes":               []string{"off", "observe", "enforce"},
 		"default_mode":        DefaultMode,
 		"enforce":             "IMPLEMENTED",
-		"grant":               "LOCAL_STORE_ONLY",
-		"grant_rik_signature": "NOT_IMPLEMENTED",
+		"grant":               "INBOUND_RIK_VERIFIED_LOCAL_OUTBOUND",
+		"grant_rik_signature": "IMPLEMENTED",
 		"lease":               "CALLER_PROVIDED_VIEW",
 		"registry":            "CALLER_PROVIDED_VIEW",
-		"note":                "policy/1 off/observe/enforce; R1-R4 always reject; cross-realm grants are local-store records, RIK signature verification is not implemented",
+		"note":                "policy/1 off/observe/enforce; R1-R4 always reject; inbound cross-realm grants require a confirmed peer-RIK-signed record; outbound grants are local authority records",
 	}
 }
 
@@ -249,15 +249,46 @@ func evaluate(envelope, context map[string]any) (any, error) {
 		checks["realm"] = "local_realm_missing"
 		return decide(mode, "E_POLICY", "local_realm_missing", checks, audit, true, false), nil
 	}
-	if fromRealm != localRealm {
-		checks["realm"] = "foreign_realm"
-		return decide(mode, "E_REALM_DENIED", "sender_realm_not_local", checks, audit, false, false), nil
-	}
 	if crossRealm {
-		// Cross-realm role delivery requires a grant. The grant is resolved by the
-		// caller from the local grant store and passed as a decision; a grant_id
-		// alone proves nothing. RIK signature verification is NOT implemented in
-		// this slice, so a grant is only as trustworthy as the local store.
+		if direction == "receive" {
+			if fromRealm == localRealm {
+				checks["realm"] = "foreign_realm"
+				return decide(mode, "E_REALM_DENIED", "sender_realm_not_local", checks, audit, false, false), nil
+			}
+			grant, hasGrant := objectField(context, "grant")
+			if !hasGrant {
+				// Historical default-deny shape for inbound traffic that carries
+				// no grant reference; a referenced but unchecked grant says so.
+				if parsed.grantID == "" {
+					checks["realm"] = "foreign_realm"
+					return decide(mode, "E_REALM_DENIED", "sender_realm_not_local", checks, audit, false, false), nil
+				}
+				checks["realm"] = "cross_realm_grant_required"
+				return decide(mode, "E_REALM_DENIED", "grant_unchecked", checks, audit, false, false), nil
+			}
+			if boolValue(grant["allowed"]) != true {
+				checks["realm"] = "cross_realm_grant_denied"
+				code := "E_REALM_DENIED"
+				if text, ok := grant["code"].(string); ok && text != "" {
+					code = text
+				}
+				reason := "grant_denied"
+				if text, ok := grant["reason"].(string); ok && text != "" {
+					reason = text
+				}
+				return decide(mode, code, reason, checks, audit, false, false), nil
+			}
+			checks["realm"] = "cross_realm_granted"
+			return decide(mode, "", "", checks, audit, false, false), nil
+		}
+		// Outbound (send): only this realm may sign messages it sends.
+		if fromRealm != localRealm {
+			checks["realm"] = "foreign_realm"
+			return decide(mode, "E_REALM_DENIED", "sender_realm_not_local", checks, audit, false, false), nil
+		}
+		// The grant is resolved by the caller from the local grant store
+		// (registry.CheckGrant) and passed as a decision; a grant_id alone
+		// proves nothing.
 		grant, hasGrant := objectField(context, "grant")
 		if !hasGrant {
 			checks["realm"] = "cross_realm_grant_required"
@@ -281,6 +312,10 @@ func evaluate(envelope, context map[string]any) (any, error) {
 		}
 		checks["realm"] = "cross_realm_granted"
 		return decide(mode, "", "", checks, audit, false, false), nil
+	}
+	if fromRealm != localRealm {
+		checks["realm"] = "foreign_realm"
+		return decide(mode, "E_REALM_DENIED", "sender_realm_not_local", checks, audit, false, false), nil
 	}
 	checks["realm"] = "same_realm"
 

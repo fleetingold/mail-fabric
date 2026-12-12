@@ -1,0 +1,806 @@
+{
+  "format": "mf-cross-realm-rik-cases/1",
+  "realm": "win-b",
+  "now": "2026-12-13T04:00:00.000Z",
+  "trust": "trust.json",
+  "cases": [
+    {
+      "name": "valid",
+      "store": "store-valid.json",
+      "envelope": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72",
+        "issued_at": "2026-12-13T04:00:00.000Z",
+        "expires_at": "2026-12-20T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "key-a"
+        },
+        "to": {
+          "realm": "win-b",
+          "kind": "role",
+          "id": "main"
+        },
+        "topic": "task",
+        "body": "anchor",
+        "body_type": "text/plain",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "policy": {
+          "v": 1,
+          "role": "main",
+          "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "role_epoch": 7,
+          "registry_epoch": 12,
+          "topic_scope": [
+            "task"
+          ],
+          "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80"
+        }
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "unknown-grant",
+      "store": "store-valid.json",
+      "envelope": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72",
+        "issued_at": "2026-12-13T04:00:00.000Z",
+        "expires_at": "2026-12-20T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "key-a"
+        },
+        "to": {
+          "realm": "win-b",
+          "kind": "role",
+          "id": "main"
+        },
+        "topic": "task",
+        "body": "anchor",
+        "body_type": "text/plain",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "policy": {
+          "v": 1,
+          "role": "main",
+          "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "role_epoch": 7,
+          "registry_epoch": 12,
+          "topic_scope": [
+            "task"
+          ],
+          "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f90"
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "code": "E_REALM_DENIED",
+        "reason": "grant_unknown"
+      }
+    },
+    {
+      "name": "expired-window",
+      "store": "store-valid.json",
+      "now": "2026-12-13T05:30:00.000Z",
+      "envelope": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72",
+        "issued_at": "2026-12-13T04:00:00.000Z",
+        "expires_at": "2026-12-20T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "key-a"
+        },
+        "to": {
+          "realm": "win-b",
+          "kind": "role",
+          "id": "main"
+        },
+        "topic": "task",
+        "body": "anchor",
+        "body_type": "text/plain",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "policy": {
+          "v": 1,
+          "role": "main",
+          "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "role_epoch": 7,
+          "registry_epoch": 12,
+          "topic_scope": [
+            "task"
+          ],
+          "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80"
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "code": "E_REALM_DENIED",
+        "reason": "grant_expired"
+      }
+    },
+    {
+      "name": "not-yet-valid",
+      "store": "store-valid.json",
+      "now": "2026-12-13T02:00:00.000Z",
+      "envelope": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72",
+        "issued_at": "2026-12-13T04:00:00.000Z",
+        "expires_at": "2026-12-20T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "key-a"
+        },
+        "to": {
+          "realm": "win-b",
+          "kind": "role",
+          "id": "main"
+        },
+        "topic": "task",
+        "body": "anchor",
+        "body_type": "text/plain",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "policy": {
+          "v": 1,
+          "role": "main",
+          "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "role_epoch": 7,
+          "registry_epoch": 12,
+          "topic_scope": [
+            "task"
+          ],
+          "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80"
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "code": "E_REALM_DENIED",
+        "reason": "grant_not_yet_valid"
+      }
+    },
+    {
+      "name": "forged-rik",
+      "store": "store-forged.json",
+      "envelope": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72",
+        "issued_at": "2026-12-13T04:00:00.000Z",
+        "expires_at": "2026-12-20T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "key-a"
+        },
+        "to": {
+          "realm": "win-b",
+          "kind": "role",
+          "id": "main"
+        },
+        "topic": "task",
+        "body": "anchor",
+        "body_type": "text/plain",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "policy": {
+          "v": 1,
+          "role": "main",
+          "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "role_epoch": 7,
+          "registry_epoch": 12,
+          "topic_scope": [
+            "task"
+          ],
+          "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80"
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "code": "E_REALM_DENIED",
+        "reason": "grant_signature_invalid"
+      }
+    },
+    {
+      "name": "tampered-body",
+      "store": "store-tampered.json",
+      "envelope": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72",
+        "issued_at": "2026-12-13T04:00:00.000Z",
+        "expires_at": "2026-12-20T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "key-a"
+        },
+        "to": {
+          "realm": "win-b",
+          "kind": "role",
+          "id": "main"
+        },
+        "topic": "task",
+        "body": "anchor",
+        "body_type": "text/plain",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "policy": {
+          "v": 1,
+          "role": "main",
+          "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "role_epoch": 7,
+          "registry_epoch": 12,
+          "topic_scope": [
+            "task"
+          ],
+          "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80"
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "code": "E_REALM_DENIED",
+        "reason": "grant_signature_invalid"
+      }
+    },
+    {
+      "name": "role-forgery",
+      "store": "store-valid.json",
+      "envelope": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72",
+        "issued_at": "2026-12-13T04:00:00.000Z",
+        "expires_at": "2026-12-20T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "key-a"
+        },
+        "to": {
+          "realm": "win-b",
+          "kind": "role",
+          "id": "main"
+        },
+        "topic": "task",
+        "body": "anchor",
+        "body_type": "text/plain",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "policy": {
+          "v": 1,
+          "role": "ops",
+          "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "role_epoch": 7,
+          "registry_epoch": 12,
+          "topic_scope": [
+            "task"
+          ],
+          "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80"
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "code": "E_REALM_DENIED",
+        "reason": "grant_role_mismatch"
+      }
+    },
+    {
+      "name": "target-role-mismatch",
+      "store": "store-valid.json",
+      "envelope": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72",
+        "issued_at": "2026-12-13T04:00:00.000Z",
+        "expires_at": "2026-12-20T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "key-a"
+        },
+        "to": {
+          "realm": "win-b",
+          "kind": "role",
+          "id": "ops"
+        },
+        "topic": "task",
+        "body": "anchor",
+        "body_type": "text/plain",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "policy": {
+          "v": 1,
+          "role": "main",
+          "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "role_epoch": 7,
+          "registry_epoch": 12,
+          "topic_scope": [
+            "task"
+          ],
+          "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80"
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "code": "E_REALM_DENIED",
+        "reason": "grant_target_mismatch"
+      }
+    },
+    {
+      "name": "principal-mismatch",
+      "store": "store-valid.json",
+      "envelope": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72",
+        "issued_at": "2026-12-13T04:00:00.000Z",
+        "expires_at": "2026-12-20T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71",
+          "key_id": "key-a"
+        },
+        "to": {
+          "realm": "win-b",
+          "kind": "role",
+          "id": "main"
+        },
+        "topic": "task",
+        "body": "anchor",
+        "body_type": "text/plain",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "policy": {
+          "v": 1,
+          "role": "main",
+          "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "role_epoch": 7,
+          "registry_epoch": 12,
+          "topic_scope": [
+            "task"
+          ],
+          "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f81"
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "code": "E_REALM_DENIED",
+        "reason": "grant_principal_mismatch"
+      }
+    },
+    {
+      "name": "principal-bound-valid",
+      "store": "store-valid.json",
+      "envelope": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72",
+        "issued_at": "2026-12-13T04:00:00.000Z",
+        "expires_at": "2026-12-20T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "key-a"
+        },
+        "to": {
+          "realm": "win-b",
+          "kind": "role",
+          "id": "main"
+        },
+        "topic": "task",
+        "body": "anchor",
+        "body_type": "text/plain",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "policy": {
+          "v": 1,
+          "role": "main",
+          "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "role_epoch": 7,
+          "registry_epoch": 12,
+          "topic_scope": [
+            "task"
+          ],
+          "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f81"
+        }
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "epoch-stale",
+      "store": "store-valid.json",
+      "envelope": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72",
+        "issued_at": "2026-12-13T04:00:00.000Z",
+        "expires_at": "2026-12-20T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "key-a"
+        },
+        "to": {
+          "realm": "win-b",
+          "kind": "role",
+          "id": "main"
+        },
+        "topic": "task",
+        "body": "anchor",
+        "body_type": "text/plain",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "policy": {
+          "v": 1,
+          "role": "main",
+          "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "role_epoch": 8,
+          "registry_epoch": 12,
+          "topic_scope": [
+            "task"
+          ],
+          "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80"
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "code": "E_FENCE_STALE",
+        "reason": "grant_role_epoch_stale"
+      }
+    },
+    {
+      "name": "registry-rollback",
+      "store": "store-valid.json",
+      "envelope": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72",
+        "issued_at": "2026-12-13T04:00:00.000Z",
+        "expires_at": "2026-12-20T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "key-a"
+        },
+        "to": {
+          "realm": "win-b",
+          "kind": "role",
+          "id": "main"
+        },
+        "topic": "task",
+        "body": "anchor",
+        "body_type": "text/plain",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "policy": {
+          "v": 1,
+          "role": "main",
+          "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "role_epoch": 7,
+          "registry_epoch": 11,
+          "topic_scope": [
+            "task"
+          ],
+          "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80"
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "code": "E_FENCE_STALE",
+        "reason": "grant_registry_epoch_stale"
+      }
+    },
+    {
+      "name": "topic-denied",
+      "store": "store-valid.json",
+      "envelope": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72",
+        "issued_at": "2026-12-13T04:00:00.000Z",
+        "expires_at": "2026-12-20T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "key-a"
+        },
+        "to": {
+          "realm": "win-b",
+          "kind": "role",
+          "id": "main"
+        },
+        "topic": "blocker",
+        "body": "anchor",
+        "body_type": "text/plain",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "policy": {
+          "v": 1,
+          "role": "main",
+          "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "role_epoch": 7,
+          "registry_epoch": 12,
+          "topic_scope": [
+            "task"
+          ],
+          "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80"
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "code": "E_REALM_DENIED",
+        "reason": "grant_topic_denied"
+      }
+    },
+    {
+      "name": "topic-scope-escapes-grant",
+      "store": "store-valid.json",
+      "envelope": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72",
+        "issued_at": "2026-12-13T04:00:00.000Z",
+        "expires_at": "2026-12-20T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "key-a"
+        },
+        "to": {
+          "realm": "win-b",
+          "kind": "role",
+          "id": "main"
+        },
+        "topic": "task",
+        "body": "anchor",
+        "body_type": "text/plain",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "policy": {
+          "v": 1,
+          "role": "main",
+          "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "role_epoch": 7,
+          "registry_epoch": 12,
+          "topic_scope": [
+            "task",
+            "audit"
+          ],
+          "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80"
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "code": "E_REALM_DENIED",
+        "reason": "grant_topic_scope_denied"
+      }
+    },
+    {
+      "name": "revoked",
+      "store": "store-revoked.json",
+      "envelope": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72",
+        "issued_at": "2026-12-13T04:00:00.000Z",
+        "expires_at": "2026-12-20T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "key-a"
+        },
+        "to": {
+          "realm": "win-b",
+          "kind": "role",
+          "id": "main"
+        },
+        "topic": "task",
+        "body": "anchor",
+        "body_type": "text/plain",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "policy": {
+          "v": 1,
+          "role": "main",
+          "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "role_epoch": 7,
+          "registry_epoch": 12,
+          "topic_scope": [
+            "task"
+          ],
+          "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80"
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "code": "E_REALM_DENIED",
+        "reason": "grant_revoked"
+      }
+    },
+    {
+      "name": "revoked-replay",
+      "store": "store-revoked.json",
+      "envelope": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72",
+        "issued_at": "2026-12-13T04:00:00.000Z",
+        "expires_at": "2026-12-20T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "key-a"
+        },
+        "to": {
+          "realm": "win-b",
+          "kind": "role",
+          "id": "main"
+        },
+        "topic": "task",
+        "body": "anchor",
+        "body_type": "text/plain",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "policy": {
+          "v": 1,
+          "role": "main",
+          "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "role_epoch": 7,
+          "registry_epoch": 12,
+          "topic_scope": [
+            "task"
+          ],
+          "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80"
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "code": "E_REALM_DENIED",
+        "reason": "grant_revoked"
+      }
+    },
+    {
+      "name": "forged-revoke",
+      "store": "store-forged-revoke.json",
+      "envelope": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72",
+        "issued_at": "2026-12-13T04:00:00.000Z",
+        "expires_at": "2026-12-20T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "key-a"
+        },
+        "to": {
+          "realm": "win-b",
+          "kind": "role",
+          "id": "main"
+        },
+        "topic": "task",
+        "body": "anchor",
+        "body_type": "text/plain",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "policy": {
+          "v": 1,
+          "role": "main",
+          "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "role_epoch": 7,
+          "registry_epoch": 12,
+          "topic_scope": [
+            "task"
+          ],
+          "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80"
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "code": "E_REALM_DENIED",
+        "reason": "grant_revoke_invalid"
+      }
+    },
+    {
+      "name": "corrupt-store",
+      "store": "store-corrupt.json",
+      "envelope": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72",
+        "issued_at": "2026-12-13T04:00:00.000Z",
+        "expires_at": "2026-12-20T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "key-a"
+        },
+        "to": {
+          "realm": "win-b",
+          "kind": "role",
+          "id": "main"
+        },
+        "topic": "task",
+        "body": "anchor",
+        "body_type": "text/plain",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "policy": {
+          "v": 1,
+          "role": "main",
+          "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "role_epoch": 7,
+          "registry_epoch": 12,
+          "topic_scope": [
+            "task"
+          ],
+          "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80"
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "code": "E_REALM_DENIED",
+        "reason": "grant_store_invalid"
+      }
+    },
+    {
+      "name": "unpinned-issuer",
+      "store": "store-valid.json",
+      "trust": "trust-b-only.json",
+      "envelope": {
+        "v": 0,
+        "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72",
+        "issued_at": "2026-12-13T04:00:00.000Z",
+        "expires_at": "2026-12-20T04:00:00.000Z",
+        "from": {
+          "realm": "win-a",
+          "kind": "session",
+          "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "key_id": "key-a"
+        },
+        "to": {
+          "realm": "win-b",
+          "kind": "role",
+          "id": "main"
+        },
+        "topic": "task",
+        "body": "anchor",
+        "body_type": "text/plain",
+        "seq": 1,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+        "policy": {
+          "v": 1,
+          "role": "main",
+          "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+          "role_epoch": 7,
+          "registry_epoch": 12,
+          "topic_scope": [
+            "task"
+          ],
+          "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80"
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "code": "E_REALM_DENIED",
+        "reason": "grant_issuer_unpinned"
+      }
+    }
+  ]
+}

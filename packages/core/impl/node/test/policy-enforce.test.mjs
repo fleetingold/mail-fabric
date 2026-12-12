@@ -235,11 +235,12 @@ test("a corrupt mode file is an error, not a silent fall back to the default", (
   expectPolicyState(() => loadPolicyMode(dir), "E_POLICY", "policy_mode_corrupt");
 });
 
-test("policy info advertises three modes and the honest RIK status", () => {
+test("policy info advertises three modes and the implemented RIK verification", () => {
   const info = policyInfo();
   assert.deepEqual(info.modes, ["off", "observe", "enforce"]);
   assert.equal(info.enforce, "IMPLEMENTED");
-  assert.equal(info.grant_rik_signature, "NOT_IMPLEMENTED");
+  assert.equal(info.grant_rik_signature, "IMPLEMENTED");
+  assert.equal(info.grant, "INBOUND_RIK_VERIFIED_LOCAL_OUTBOUND");
 });
 
 // ---------------------------------------------------------------------------
@@ -373,10 +374,11 @@ test("topic enumeration: out-of-scope and unknown topics are indistinguishable",
   assert.equal(JSON.stringify(unauthorized.detail).includes("audit"), false);
 });
 
-test("inbound cross-realm stays denied with an explicit RIK gap, not a fake grant check", (t) => {
+test("inbound cross-realm without a RIK verifier fails closed, not open", (t) => {
   const dir = seededRegistry(tempDir(t));
   const cross = envelope({
-    to: { realm: "win-b", kind: "role", id: "main" },
+    from: { realm: "win-b", kind: "session", id: OTHER_HOLDER, key_id: "key-b" },
+    to: { realm: REALM, kind: "role", id: "main" },
     policy: policy({ grant_id: GRANT }),
   });
   const decision = gateFrom(dir, "enforce").evaluate({
@@ -386,7 +388,7 @@ test("inbound cross-realm stays denied with an explicit RIK gap, not a fake gran
   });
   assert.equal(decision.allowed, false);
   assert.equal(decision.code, "E_REALM_DENIED");
-  assert.equal(decision.detail.reason, "grant_rik_verification_not_implemented");
+  assert.equal(decision.detail.reason, "grant_rik_verifier_missing");
 });
 
 test("an outbound cross-realm grant is resolved from the local store", (t) => {

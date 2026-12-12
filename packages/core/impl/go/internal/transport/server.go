@@ -167,6 +167,7 @@ func StartServer(opts ServerOptions) (*Server, string, error) {
 		StateDir:             gateDir,
 		RequiredCapabilities: opts.RequiredCapabilities,
 		Now:                  gateNow,
+		InboundGrant:         newInboundGrantVerifier(gateDir, opts.Realm, opts.Trust),
 	})
 	if err != nil {
 		return nil, "", err
