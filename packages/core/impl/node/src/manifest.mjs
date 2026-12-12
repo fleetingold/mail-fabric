@@ -11,7 +11,7 @@ export function getManifest() {
       status: "skeleton",
       build: "node >= 20; zero runtime dependencies",
     },
-    capabilities: ["boundary-guard"],
+    capabilities: ["boundary-guard", "policy/1"],
     conformance: {
       control: 0,
       tiers: ["L0-static", "L1-control"],

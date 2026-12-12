@@ -11,6 +11,7 @@ import (
 	"mailfabric.local/impl-go/internal/boundary"
 	"mailfabric.local/impl-go/internal/l2"
 	"mailfabric.local/impl-go/internal/manifest"
+	"mailfabric.local/impl-go/internal/policy"
 	"mailfabric.local/impl-go/internal/transport"
 )
 
@@ -163,6 +164,8 @@ func Run() int {
 			writeL2(enc, req.ID, result, err)
 		case "l2.transport.info":
 			write(enc, req.ID, true, transport.L2Info(), "", "")
+		case "l2.policy.info":
+			write(enc, req.ID, true, policy.Info(), "", "")
 		case "l3.transport.status":
 			write(enc, req.ID, true, transport.Status(), "", "")
 		case "shutdown":

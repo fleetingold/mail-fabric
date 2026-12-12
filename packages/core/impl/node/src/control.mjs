@@ -2,6 +2,7 @@ import readline from "node:readline";
 import { getManifest } from "./manifest.mjs";
 import { checkBoundary } from "./boundary.mjs";
 import { verifyEnvelope, dedupCheck, spoolAppend, spoolList, transportInfo } from "./l2.mjs";
+import { policyInfo } from "./policy.mjs";
 import { transportStatus } from "./transport/status.mjs";
 
 const MAX_FRAME = 1024 * 1024;
@@ -128,6 +129,9 @@ export function runControl({ input = process.stdin, output = process.stdout } = 
       }
       case "l2.transport.info":
         sendOk(output, id, transportInfo());
+        return;
+      case "l2.policy.info":
+        sendOk(output, id, policyInfo());
         return;
       case "l3.transport.status":
         sendOk(output, id, transportStatus());

@@ -7,6 +7,6 @@
   "run": ["bin/mf-broker.exe", "conformance"],
   "build": "go build -trimpath -o bin/mf-broker.exe ./cmd/mf-broker",
   "toolchain": { "command": "go", "version_args": ["version"] },
-  "capabilities": ["boundary-guard", "local-ipc", "tls", "wss", "mtls"],
-  "notes": "P2 skeleton: L2 Ed25519/dedup/spool plus local transports (loopback TCP, raw TLS, WebSocket ws/wss, Windows named pipe, unix socket/AF_UNIX) with Go<->Node L3 interop and pinned-CA server verification. Opt-in mTLS (--tls-client-ca; client cert/key) is implemented. QUIC remains NOT_IMPLEMENTED. Build with Go 1.22+; no production key/store, no committed certificate private key, no mailbox or credential access."
+  "capabilities": ["boundary-guard", "local-ipc", "tls", "wss", "mtls", "policy/1"],
+  "notes": "P2 skeleton: L2 Ed25519/dedup/spool plus local transports (loopback TCP, raw TLS, WebSocket ws/wss, Windows named pipe, unix socket/AF_UNIX) with Go<->Node L3 interop and pinned-CA server verification. Opt-in mTLS (--tls-client-ca; client cert/key) is implemented. policy/1 observe/additive layer (R1-R4 rejection, no grant/lease acquisition) is implemented in internal/policy and exposed as the test-only l2.policy.* ops. QUIC remains NOT_IMPLEMENTED. Build with Go 1.22+; no production key/store, no committed certificate private key, no mailbox or credential access."
 }
