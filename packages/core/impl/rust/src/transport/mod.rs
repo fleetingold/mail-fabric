@@ -3,11 +3,13 @@
 // the same hello, Ed25519 certificate/SAK admission, replay cache, one-fsync
 // dedup+spool journal, sender outbox and receipt state machine as Node/Go.
 //
-// QUIC is a first Rust-only spike: quinn + rustls TLS 1.3 carry the unchanged
-// mf/0 frame stream over one bidirectional stream; Node/Go remain
-// NOT_IMPLEMENTED and no cross-implementation QUIC number is claimed. Named
-// pipe and Unix socket are platform-aware: only the binding the runtime can
-// actually open is reported IMPLEMENTED.
+// QUIC is an opt-in Rust-only spike (`--features quic`): quinn + rustls TLS 1.3
+// carry the unchanged mf/0 frame stream over one bidirectional stream. Without
+// the feature the binding is not compiled and reports NOT_IMPLEMENTED; the
+// default build needs no C toolchain. Node/Go remain NOT_IMPLEMENTED and no
+// cross-implementation QUIC number is claimed. Named pipe and Unix socket are
+// platform-aware: only the binding the runtime can actually open is reported
+// IMPLEMENTED.
 
 pub mod client;
 pub mod endpoint;
@@ -17,6 +19,7 @@ pub mod outbox;
 #[cfg(windows)]
 pub mod pipe;
 pub mod protocol;
+#[cfg(feature = "quic")]
 pub mod quic;
 pub mod receipt;
 pub mod server;
@@ -61,7 +64,17 @@ impl std::error::Error for Error {}
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+fn compiled_features() -> Vec<&'static str> {
+    #[allow(unused_mut)]
+    let mut features = Vec::new();
+    #[cfg(feature = "quic")]
+    features.push("quic");
+    features
+}
+
 pub fn status() -> Value {
+    let features = compiled_features();
+    let quic_enabled = features.contains(&"quic");
     let unix_status = if cfg!(unix) { "IMPLEMENTED" } else { "NOT_IMPLEMENTED" };
     let pipe_status = if cfg!(windows) { "IMPLEMENTED" } else { "NOT_IMPLEMENTED" };
     let unix_note = if cfg!(unix) {
@@ -74,15 +87,44 @@ pub fn status() -> Value {
     } else {
         "Windows-only binding; this runtime is not Windows"
     };
+    let (quic_status, quic_skeleton, quic_endpoint, quic_tls, quic_note) = if quic_enabled {
+        (
+            "IMPLEMENTED",
+            false,
+            Some("quic://127.0.0.1:<port>"),
+            "on (TLSv1.3, ALPN mf/0, pinned CA)",
+            "Rust-only spike: quinn 0.11 + rustls; one bidirectional stream carries the mf/0 frame stream. Node/Go remain NOT_IMPLEMENTED; no cross-implementation QUIC interop is claimed.",
+        )
+    } else {
+        (
+            "NOT_IMPLEMENTED",
+            true,
+            None,
+            "off (feature quic not compiled)",
+            "QUIC support is not compiled in; rebuild with `cargo build --features quic` (Windows GNU needs MinGW gcc/dlltool for ring).",
+        )
+    };
+    let tls_provider = if quic_enabled {
+        "rustls 0.23 (RustCrypto provider for TCP; ring provider for QUIC/TLS 1.3)"
+    } else {
+        "rustls 0.23 (RustCrypto provider)"
+    };
+    let quic_min_version = if quic_enabled { Some("TLSv1.3") } else { None };
+    let status_note = if quic_enabled {
+        "P2 transport slice: loopback IPC, raw TLS, ws/wss, platform-local named pipe or Unix socket, sender outbox and receipt state machine; Rust-only QUIC spike (quinn/rustls, --features quic); Node/Go QUIC NOT_IMPLEMENTED"
+    } else {
+        "P2 transport slice: loopback IPC, raw TLS, ws/wss, platform-local named pipe or Unix socket, sender outbox and receipt state machine; QUIC feature not compiled; Node/Go QUIC NOT_IMPLEMENTED"
+    };
     json!({
         "protocol": "mf/0",
         "impl": "rust",
         "platform": std::env::consts::OS,
+        "features": features,
         "tls": {
             "status": "IMPLEMENTED",
-            "provider": "rustls 0.23 (RustCrypto provider for TCP; ring provider for QUIC/TLS 1.3)",
+            "provider": tls_provider,
             "min_version": tls::MIN_TLS_VERSION,
-            "quic_min_version": "TLSv1.3",
+            "quic_min_version": quic_min_version,
             "client_auth": "none (server certificate only)",
             "client_trust": "pinned CA file (--tls-ca); the system trust store is not used",
             "server_auth": "certificate + private key files (--tls-cert/--tls-key)",
@@ -132,11 +174,11 @@ pub fn status() -> Value {
                 "note": pipe_note
             },
             "quic": {
-                "status": "IMPLEMENTED",
-                "skeleton": false,
-                "endpoint": "quic://127.0.0.1:<port>",
-                "tls": "on (TLSv1.3, ALPN mf/0, pinned CA)",
-                "note": "Rust-only spike: quinn 0.11 + rustls; one bidirectional stream carries the mf/0 frame stream. Node/Go remain NOT_IMPLEMENTED; no cross-implementation QUIC interop is claimed."
+                "status": quic_status,
+                "skeleton": quic_skeleton,
+                "endpoint": quic_endpoint,
+                "tls": quic_tls,
+                "note": quic_note
             }
         },
         "outbox": {
@@ -147,21 +189,28 @@ pub fn status() -> Value {
             "status": "IMPLEMENTED",
             "states": receipt::RECEIPT_STATES
         },
-        "note": "P2 transport slice: loopback IPC, raw TLS, ws/wss, platform-local named pipe or Unix socket, sender outbox and receipt state machine; Rust-only QUIC spike (quinn/rustls); Node/Go QUIC NOT_IMPLEMENTED"
+        "note": status_note
     })
 }
 
 pub fn l2_info() -> Value {
+    let features = compiled_features();
+    let quic_enabled = features.contains(&"quic");
     json!({
         "local_ipc": "IMPLEMENTED",
-        "quic": "IMPLEMENTED",
+        "quic": if quic_enabled { "IMPLEMENTED" } else { "NOT_IMPLEMENTED" },
+        "features": features,
         "wss": "IMPLEMENTED",
         "binding": "loopback-ipc",
         "unix_socket": if cfg!(unix) { "IMPLEMENTED" } else { "NOT_IMPLEMENTED" },
         "named_pipe": if cfg!(windows) { "IMPLEMENTED" } else { "NOT_IMPLEMENTED" },
         "ws": "IMPLEMENTED",
         "tls": "IMPLEMENTED",
-        "note": "Rust transport: loopback IPC, raw TLS, WebSocket ws/wss, platform-local named pipe or Unix socket, Rust-only QUIC spike; Node/Go QUIC NOT_IMPLEMENTED"
+        "note": if quic_enabled {
+            "Rust transport: loopback IPC, raw TLS, WebSocket ws/wss, platform-local named pipe or Unix socket, Rust-only QUIC spike (--features quic); Node/Go QUIC NOT_IMPLEMENTED"
+        } else {
+            "Rust transport: loopback IPC, raw TLS, WebSocket ws/wss, platform-local named pipe or Unix socket; QUIC feature not compiled; Node/Go QUIC NOT_IMPLEMENTED"
+        }
     })
 }
 
@@ -588,8 +637,20 @@ mod tests {
             assert_eq!(value["bindings"][binding]["status"], "IMPLEMENTED");
             assert_eq!(value["bindings"][binding]["skeleton"], false);
         }
-        assert_eq!(value["bindings"]["quic"]["status"], "IMPLEMENTED");
-        assert_eq!(value["bindings"]["quic"]["skeleton"], false);
+        #[cfg(feature = "quic")]
+        {
+            assert_eq!(value["bindings"]["quic"]["status"], "IMPLEMENTED");
+            assert_eq!(value["bindings"]["quic"]["skeleton"], false);
+            assert_eq!(value["features"][0], "quic");
+            assert_eq!(value["tls"]["quic_min_version"], "TLSv1.3");
+        }
+        #[cfg(not(feature = "quic"))]
+        {
+            assert_eq!(value["bindings"]["quic"]["status"], "NOT_IMPLEMENTED");
+            assert_eq!(value["bindings"]["quic"]["skeleton"], true);
+            assert_eq!(value["features"].as_array().map(Vec::len), Some(0));
+            assert!(value["tls"]["quic_min_version"].is_null());
+        }
         assert_eq!(value["tls"]["status"], "IMPLEMENTED");
         assert_eq!(value["outbox"]["status"], "IMPLEMENTED");
         assert_eq!(value["receipts"]["status"], "IMPLEMENTED");
@@ -609,7 +670,10 @@ mod tests {
         assert_eq!(value["local_ipc"], "IMPLEMENTED");
         assert_eq!(value["tls"], "IMPLEMENTED");
         assert_eq!(value["wss"], "IMPLEMENTED");
+        #[cfg(feature = "quic")]
         assert_eq!(value["quic"], "IMPLEMENTED");
+        #[cfg(not(feature = "quic"))]
+        assert_eq!(value["quic"], "NOT_IMPLEMENTED");
         assert_eq!(
             value["named_pipe"],
             if cfg!(windows) { "IMPLEMENTED" } else { "NOT_IMPLEMENTED" }

@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use super::endpoint::Endpoint;
 #[cfg(windows)]
 use super::pipe;
+#[cfg(feature = "quic")]
 use super::quic;
 use super::tls;
 #[cfg(unix)]
@@ -135,6 +136,7 @@ impl ReadWrite for TlsConn {
 // quinn, so it must not be wrapped again. Only TCP can be upgraded.
 pub enum RawConn {
     Tcp(TcpStream),
+    #[cfg(feature = "quic")]
     Quic(quic::QuicStream),
     #[cfg(windows)]
     Pipe(pipe::PipeStream),
@@ -146,6 +148,7 @@ impl Read for RawConn {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         match self {
             RawConn::Tcp(stream) => stream.read(out),
+            #[cfg(feature = "quic")]
             RawConn::Quic(stream) => stream.read(out),
             #[cfg(windows)]
             RawConn::Pipe(stream) => stream.read(out),
@@ -159,6 +162,7 @@ impl Write for RawConn {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
         match self {
             RawConn::Tcp(stream) => stream.write(data),
+            #[cfg(feature = "quic")]
             RawConn::Quic(stream) => stream.write(data),
             #[cfg(windows)]
             RawConn::Pipe(stream) => stream.write(data),
@@ -170,6 +174,7 @@ impl Write for RawConn {
     fn flush(&mut self) -> io::Result<()> {
         match self {
             RawConn::Tcp(stream) => stream.flush(),
+            #[cfg(feature = "quic")]
             RawConn::Quic(stream) => stream.flush(),
             #[cfg(windows)]
             RawConn::Pipe(stream) => stream.flush(),
@@ -183,6 +188,7 @@ impl ReadWrite for RawConn {
     fn set_read_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
         match self {
             RawConn::Tcp(stream) => stream.set_read_timeout(timeout),
+            #[cfg(feature = "quic")]
             RawConn::Quic(stream) => stream.set_read_timeout(timeout),
             #[cfg(windows)]
             RawConn::Pipe(stream) => stream.set_read_timeout(timeout),
@@ -194,6 +200,7 @@ impl ReadWrite for RawConn {
     fn set_write_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
         match self {
             RawConn::Tcp(stream) => stream.set_write_timeout(timeout),
+            #[cfg(feature = "quic")]
             RawConn::Quic(stream) => stream.set_write_timeout(timeout),
             #[cfg(windows)]
             RawConn::Pipe(stream) => stream.set_write_timeout(timeout),
@@ -205,6 +212,7 @@ impl ReadWrite for RawConn {
     fn shutdown(&mut self) {
         match self {
             RawConn::Tcp(stream) => stream.shutdown(),
+            #[cfg(feature = "quic")]
             RawConn::Quic(stream) => stream.shutdown(),
             #[cfg(windows)]
             RawConn::Pipe(stream) => stream.shutdown(),
@@ -216,6 +224,7 @@ impl ReadWrite for RawConn {
     fn take_error(&mut self) -> Option<Error> {
         match self {
             RawConn::Tcp(stream) => stream.take_error(),
+            #[cfg(feature = "quic")]
             RawConn::Quic(stream) => stream.take_error(),
             #[cfg(windows)]
             RawConn::Pipe(_) => None,
@@ -314,6 +323,7 @@ pub fn accept_conn(
 ) -> Result<Conn> {
     match raw {
         RawConn::Tcp(tcp) => wrap_tcp(tcp, endpoint, server_material),
+        #[cfg(feature = "quic")]
         RawConn::Quic(stream) => Ok(Conn {
             tls: stream.facts(),
             stream: Box::new(stream),
@@ -425,10 +435,16 @@ pub fn connect_conn(
 ) -> Result<Conn> {
     match endpoint.kind {
         "tcp" | "tls" | "ws" | "wss" => connect_tcp(endpoint, ca_file, server_name, timeout),
+        #[cfg(feature = "quic")]
         "quic" => {
             let material = tls::load_quic_client_material(ca_file, server_name)?;
             quic::connect(endpoint, material, timeout)
         }
+        #[cfg(not(feature = "quic"))]
+        "quic" => Err(Error::new(
+            "E_UNSUPPORTED",
+            "quic NOT_IMPLEMENTED: rebuild with `cargo build --features quic`",
+        )),
         "pipe" => connect_pipe(endpoint, timeout),
         "unix" => connect_unix(endpoint, timeout),
         other => Err(Error::new(

@@ -343,8 +343,16 @@ async function runStatusCases(cases, impls) {
         if (bindings["unix-socket"]?.status !== expectedUnix) {
           throw new Error(`rust unix-socket ${bindings["unix-socket"]?.status} != ${expectedUnix}`);
         }
-        if (bindings.quic?.status !== "IMPLEMENTED") {
-          throw new Error("quic must be IMPLEMENTED for rust");
+        const features = Array.isArray(status.features) ? status.features : [];
+        const expectedQuic = features.includes("quic") ? "IMPLEMENTED" : "NOT_IMPLEMENTED";
+        if (bindings.quic?.status !== expectedQuic) {
+          throw new Error(`rust quic ${bindings.quic?.status} != ${expectedQuic} (features: ${features.join(",")})`);
+        }
+        if (expectedQuic === "IMPLEMENTED" && bindings.quic?.skeleton !== false) {
+          throw new Error("rust quic must not be marked skeleton when compiled");
+        }
+        if (expectedQuic === "NOT_IMPLEMENTED" && bindings.quic?.skeleton !== true) {
+          throw new Error("rust quic must be marked skeleton when not compiled");
         }
         if (status.tls?.status !== "IMPLEMENTED") {
           throw new Error(`rust tls status ${status.tls?.status} != IMPLEMENTED`);
@@ -352,7 +360,7 @@ async function runStatusCases(cases, impls) {
         if (status.outbox?.status !== "IMPLEMENTED" || status.receipts?.status !== "IMPLEMENTED") {
           throw new Error("rust outbox/receipts must be IMPLEMENTED");
         }
-        return `rust: loopback + TLS + ws/wss + quic + ${process.platform === "win32" ? "named-pipe" : "unix-socket"} + outbox/receipts implemented`;
+        return `rust: loopback + TLS + ws/wss + quic ${expectedQuic} + ${process.platform === "win32" ? "named-pipe" : "unix-socket"} + outbox/receipts implemented`;
       }
       const win32 = process.platform === "win32";
       if (bindings["loopback-ipc"]?.status !== "IMPLEMENTED") {

@@ -3,7 +3,9 @@
 // pipe:// (Windows) and unix:// (POSIX) and reuses the same trust chain, replay
 // cache and one-fsync journal as Node/Go.
 
-use std::net::{SocketAddr, TcpListener};
+#[cfg(feature = "quic")]
+use std::net::SocketAddr;
+use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,6 +19,7 @@ use super::pipe;
 use super::protocol::{
     ack_frame, error_frame, frame_envelope, frame_type, new_connection_id,
 };
+#[cfg(feature = "quic")]
 use super::quic;
 use super::stream::{accept_conn, Conn, RawConn};
 use super::tls::{self, ServerMaterial};
@@ -46,8 +49,14 @@ struct State {
     tls_material: Option<ServerMaterial>,
 }
 
+#[cfg(feature = "quic")]
+type QuicMaterial = tls::QuicServerMaterial;
+#[cfg(not(feature = "quic"))]
+type QuicMaterial = ();
+
 enum Listener {
     Tcp(TcpListener),
+    #[cfg(feature = "quic")]
     Quic(quic::QuicListener),
     #[cfg(windows)]
     Pipe(pipe::PipeListener),
@@ -62,6 +71,7 @@ impl Listener {
                 .accept()
                 .map(|(stream, _)| RawConn::Tcp(stream))
                 .map_err(|err| Error::new("E_UNAVAILABLE", format!("accept failed: {err}"))),
+            #[cfg(feature = "quic")]
             Listener::Quic(listener) => listener.accept().map(RawConn::Quic),
             #[cfg(windows)]
             Listener::Pipe(listener) => listener.accept().map(RawConn::Pipe),
@@ -73,7 +83,7 @@ impl Listener {
 
 fn bind_listener(
     endpoint: &Endpoint,
-    quic_material: Option<&tls::QuicServerMaterial>,
+    quic_material: Option<&QuicMaterial>,
 ) -> Result<(Listener, String)> {
     match endpoint.kind {
         "tcp" | "tls" | "ws" | "wss" => {
@@ -92,21 +102,29 @@ fn bind_listener(
             ))
         }
         "quic" => {
-            let material = quic_material.ok_or_else(|| {
-                Error::new(
-                    "E_TLS_CONFIG",
-                    "QUIC server TLS material is not loaded",
-                )
-            })?;
-            let address: SocketAddr = format!("{}:{}", endpoint.host, endpoint.port)
-                .parse()
-                .map_err(|_| Error::proto("invalid QUIC listen address"))?;
-            let listener = quic::QuicListener::bind(address, material.config.clone())?;
-            let local = listener.local_addr()?;
-            Ok((
-                Listener::Quic(listener),
-                canonical_endpoint_with_port(endpoint, local.port()),
-            ))
+            #[cfg(feature = "quic")]
+            {
+                let material = quic_material.ok_or_else(|| {
+                    Error::new("E_TLS_CONFIG", "QUIC server TLS material is not loaded")
+                })?;
+                let address: SocketAddr = format!("{}:{}", endpoint.host, endpoint.port)
+                    .parse()
+                    .map_err(|_| Error::proto("invalid QUIC listen address"))?;
+                let listener = quic::QuicListener::bind(address, material.config.clone())?;
+                let local = listener.local_addr()?;
+                Ok((
+                    Listener::Quic(listener),
+                    canonical_endpoint_with_port(endpoint, local.port()),
+                ))
+            }
+            #[cfg(not(feature = "quic"))]
+            {
+                let _ = quic_material;
+                Err(Error::new(
+                    "E_UNSUPPORTED",
+                    "quic NOT_IMPLEMENTED: rebuild with `cargo build --features quic`",
+                ))
+            }
         }
         "pipe" => {
             #[cfg(windows)]
@@ -181,6 +199,7 @@ pub fn serve(options: &ServerOptions) -> Result<()> {
     } else {
         options.broker.clone()
     };
+    #[cfg(feature = "quic")]
     let quic_material = if endpoint.kind == "quic" {
         Some(tls::load_quic_server_material(
             &options.tls_cert,
@@ -189,6 +208,8 @@ pub fn serve(options: &ServerOptions) -> Result<()> {
     } else {
         None
     };
+    #[cfg(not(feature = "quic"))]
+    let quic_material: Option<QuicMaterial> = None;
     let tls_material = if endpoint.secure && quic_material.is_none() {
         Some(tls::load_server_material(
             &options.tls_cert,
@@ -204,6 +225,7 @@ pub fn serve(options: &ServerOptions) -> Result<()> {
         now_ms(),
     )?;
     let (mut listener, actual_endpoint) = bind_listener(&endpoint, quic_material.as_ref())?;
+    #[cfg(feature = "quic")]
     let tls_info = if let Some(material) = &quic_material {
         material.info.clone()
     } else {
@@ -212,6 +234,11 @@ pub fn serve(options: &ServerOptions) -> Result<()> {
             .map(|material| material.info.clone())
             .unwrap_or_else(|| json!({ "active": false }))
     };
+    #[cfg(not(feature = "quic"))]
+    let tls_info = tls_material
+        .as_ref()
+        .map(|material| material.info.clone())
+        .unwrap_or_else(|| json!({ "active": false }));
     let recovery = journal.recovery();
     let state = Arc::new(State {
         trust,

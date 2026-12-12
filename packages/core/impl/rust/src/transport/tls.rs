@@ -1,18 +1,22 @@
 // TLS material and trust for the Rust transport. rustls is the TLS provider;
 // its cryptography comes from the pure-Rust RustCrypto provider for TCP-based
-// TLS because this host's frozen GNU toolchain has no C compiler. QUIC needs
-// rustls' TLS 1.3 QUIC cipher-suite wiring, so the QUIC binding uses rustls'
-// ring provider (and therefore needs a C toolchain to build). The profile is
-// deliberately server-authenticated only: the client pins one CA file and
-// verifies the server certificate host; there is no mTLS. The envelope Ed25519
-// certificate chain remains the client identity proof.
+// TLS because this host's frozen GNU toolchain has no C compiler. QUIC is an
+// opt-in Cargo feature: it needs rustls' TLS 1.3 QUIC cipher-suite wiring,
+// which the ring provider implements, so only the quic feature pulls ring and
+// the C toolchain. The profile is deliberately server-authenticated only: the
+// client pins one CA file and verifies the server certificate host; there is no
+// mTLS. The envelope Ed25519 certificate chain remains the client identity
+// proof.
 
 use std::fs::File;
 use std::io::BufReader;
 use std::sync::Arc;
+#[cfg(feature = "quic")]
 use std::time::Duration;
 
+#[cfg(feature = "quic")]
 use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
+#[cfg(feature = "quic")]
 use quinn::{
     ClientConfig as QuinnClientConfig, IdleTimeout, ServerConfig as QuinnServerConfig,
     TransportConfig, VarInt,
@@ -27,17 +31,20 @@ use x509_parser::prelude::{FromDer, GeneralName, X509Certificate, X509Name};
 use super::{Error, Result};
 
 pub const MIN_TLS_VERSION: &str = "TLSv1.2";
+#[cfg(feature = "quic")]
 pub const QUIC_ALPN: &[u8] = b"mf/0";
 
 fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls_rustcrypto::provider())
 }
 
+#[cfg(feature = "quic")]
 #[allow(deprecated)] // ring's provider is not post-quantum, but it has the QUIC hooks
 fn quic_provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
+#[cfg(feature = "quic")]
 fn quic_transport_config() -> Arc<TransportConfig> {
     let mut transport = TransportConfig::default();
     transport.max_idle_timeout(Some(
@@ -249,11 +256,13 @@ pub fn load_client_material(ca_file: &str, server_name: &str) -> Result<ClientMa
 /// QUIC server TLS material. QUIC mandates TLS 1.3 and ALPN, and uses a
 /// different rustls provider (ring) than the TCP TLS path (RustCrypto) because
 /// rustls' QUIC cipher-suite hooks are implemented by the ring provider.
+#[cfg(feature = "quic")]
 pub struct QuicServerMaterial {
     pub config: QuinnServerConfig,
     pub info: Value,
 }
 
+#[cfg(feature = "quic")]
 pub fn load_quic_server_material(cert_file: &str, key_file: &str) -> Result<QuicServerMaterial> {
     if cert_file.is_empty() || key_file.is_empty() {
         return Err(tls_config_error(
@@ -289,12 +298,14 @@ pub fn load_quic_server_material(cert_file: &str, key_file: &str) -> Result<Quic
     })
 }
 
+#[cfg(feature = "quic")]
 pub struct QuicClientMaterial {
     pub config: QuinnClientConfig,
     pub server_name: String,
     pub info: Value,
 }
 
+#[cfg(feature = "quic")]
 pub fn load_quic_client_material(ca_file: &str, server_name: &str) -> Result<QuicClientMaterial> {
     if ca_file.is_empty() {
         return Err(tls_config_error(

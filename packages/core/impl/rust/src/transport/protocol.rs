@@ -221,7 +221,20 @@ pub fn parse_endpoint(endpoint: &str) -> Result<Endpoint> {
         .split_once("://")
         .ok_or_else(|| Error::proto(format!("unsupported endpoint {endpoint}")))?;
     match scheme {
-        "tcp" | "tls" | "quic" => parse_tcp(rest, scheme),
+        "tcp" | "tls" => parse_tcp(rest, scheme),
+        "quic" => {
+            #[cfg(feature = "quic")]
+            {
+                parse_tcp(rest, scheme)
+            }
+            #[cfg(not(feature = "quic"))]
+            {
+                Err(not_implemented(
+                    "quic",
+                    "QUIC support is not compiled in; rebuild with `cargo build --features quic`",
+                ))
+            }
+        }
         "ws" | "wss" => parse_ws(rest, scheme),
         "pipe" => parse_pipe(rest),
         "unix" => parse_unix(rest),
@@ -372,7 +385,11 @@ fn parse_unix(rest: &str) -> Result<Endpoint> {
 }
 
 pub fn upgrade_tls_endpoint(endpoint: &str) -> Result<String> {
-    if endpoint.starts_with("tls://") || endpoint.starts_with("wss://") || endpoint.starts_with("quic://") {
+    if endpoint.starts_with("tls://") || endpoint.starts_with("wss://") {
+        return Ok(endpoint.to_string());
+    }
+    #[cfg(feature = "quic")]
+    if endpoint.starts_with("quic://") {
         return Ok(endpoint.to_string());
     }
     if let Some(rest) = endpoint.strip_prefix("tcp://") {
@@ -419,21 +436,32 @@ mod tests {
         );
         assert!(parse_endpoint("tcp://0.0.0.0:1").is_err());
         assert!(parse_endpoint("ws://127.0.0.1:1/x").is_err());
-        let quic = parse_endpoint("quic://127.0.0.1:1").unwrap();
-        assert_eq!(quic.binding, "quic");
-        assert_eq!(quic.kind, "quic");
-        assert!(quic.secure);
-        assert_eq!(quic.canonical(), "quic://127.0.0.1:1");
-        assert!(parse_endpoint("quic://0.0.0.0:1").is_err());
+        #[cfg(feature = "quic")]
+        {
+            let quic = parse_endpoint("quic://127.0.0.1:1").unwrap();
+            assert_eq!(quic.binding, "quic");
+            assert_eq!(quic.kind, "quic");
+            assert!(quic.secure);
+            assert_eq!(quic.canonical(), "quic://127.0.0.1:1");
+            assert!(parse_endpoint("quic://0.0.0.0:1").is_err());
+            assert_eq!(
+                upgrade_tls_endpoint("quic://127.0.0.1:1").unwrap(),
+                "quic://127.0.0.1:1"
+            );
+        }
+        #[cfg(not(feature = "quic"))]
+        {
+            let error = parse_endpoint("quic://127.0.0.1:1").unwrap_err();
+            assert_eq!(error.code, "E_UNSUPPORTED");
+            assert!(error.message.contains("NOT_IMPLEMENTED"));
+            assert!(error.message.contains("--features quic"));
+            assert!(upgrade_tls_endpoint("quic://127.0.0.1:1").is_err());
+        }
         assert!(parse_endpoint("unix://relative.sock").is_err());
         assert!(parse_endpoint("pipe://bad/name").is_err());
         assert_eq!(
             upgrade_tls_endpoint("tcp://127.0.0.1:1").unwrap(),
             "tls://127.0.0.1:1"
-        );
-        assert_eq!(
-            upgrade_tls_endpoint("quic://127.0.0.1:1").unwrap(),
-            "quic://127.0.0.1:1"
         );
         assert!(upgrade_tls_endpoint("pipe://x").is_err());
         #[cfg(windows)]

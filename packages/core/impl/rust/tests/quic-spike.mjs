@@ -11,9 +11,13 @@
 //   - journal survives a restart and still dedups;
 //   - Node/Go status remains NOT_IMPLEMENTED.
 //
-// Usage:
-//   cargo build --release
+// QUIC is an opt-in Cargo feature. Usage:
+//   cargo build --release --features quic
 //   node packages/core/impl/rust/tests/quic-spike.mjs [--out <json>]
+//
+// Set MF_BROKER_BIN to test a feature build in a separate target directory
+// (for example target/quic-cc/release/mf-broker.exe). The default build reports
+// quic NOT_IMPLEMENTED and this harness fails with a clear build instruction.
 //
 // This is an implementation-slice test, not a conformance harness change.
 
@@ -32,7 +36,9 @@ import { findRepoRoot } from "../../../lib/layout.mjs";
 const rustDir = path.resolve(import.meta.dirname, "..");
 const repoRoot = findRepoRoot(rustDir);
 const coreRoot = path.resolve(rustDir, "..", "..");
-const bin = path.join(rustDir, "target", "release", process.platform === "win32" ? "mf-broker.exe" : "mf-broker");
+const bin = process.env.MF_BROKER_BIN
+  ? path.resolve(process.env.MF_BROKER_BIN)
+  : path.join(rustDir, "target", "release", process.platform === "win32" ? "mf-broker.exe" : "mf-broker");
 const nodeMain = path.join(coreRoot, "impl", "node", "src", "main.mjs");
 const goBin = path.join(coreRoot, "impl", "go", "bin", process.platform === "win32" ? "mf-broker.exe" : "mf-broker");
 const argv = process.argv.slice(2);
@@ -243,7 +249,14 @@ function plaintextHelloFrame() {
 
 async function main() {
   if (!fs.existsSync(bin)) {
-    throw new Error(`Rust binary not built: ${bin}\nBuild with: cargo build --release (MinGW gcc/dlltool on PATH on Windows GNU)`);
+    throw new Error(`Rust binary not built: ${bin}\nBuild with: cargo build --release --features quic (MinGW gcc/dlltool on PATH on Windows GNU)`);
+  }
+  const preflight = await runRust(["transport-status"]);
+  if (!preflight.json?.features?.includes("quic") || preflight.json?.bindings?.quic?.status !== "IMPLEMENTED") {
+    throw new Error(
+      `QUIC is not compiled into ${bin}; build with: cargo build --release --features quic ` +
+        `(or set MF_BROKER_BIN to a feature-built binary)`
+    );
   }
   const worldDir = tempDir("world");
   const rik = makeRik("win-a", "rik-win-a-quic-spike");
@@ -259,6 +272,7 @@ async function main() {
     await check("status.rust.quic", async () => {
       const result = await runRust(["transport-status"]);
       assert.equal(result.code, 0);
+      assert.ok(result.json.features.includes("quic"), "status must report the quic feature");
       assert.equal(result.json.bindings.quic.status, "IMPLEMENTED");
       assert.equal(result.json.bindings.quic.skeleton, false);
       assert.match(result.json.bindings.quic.tls, /TLSv1\.3/);

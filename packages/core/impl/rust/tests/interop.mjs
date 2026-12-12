@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Rust transport interop (L3 subset): Node↔Rust and Go↔Rust over loopback IPC,
-// raw TLS, ws and wss. Rust-only QUIC acceptance lives in tests/quic-spike.mjs;
-// Node/Go QUIC remains NOT_IMPLEMENTED. This is an implementation-slice test,
-// not a conformance harness change. Test keys/envelopes are ephemeral fixtures
-// from packages/core/conformance/l3.
+// raw TLS, ws and wss. Rust-only, opt-in QUIC acceptance lives in
+// tests/quic-spike.mjs (requires --features quic); Node/Go QUIC remains
+// NOT_IMPLEMENTED. This is an implementation-slice test, not a conformance
+// harness change. Test keys/envelopes are ephemeral fixtures from
+// packages/core/conformance/l3.
 //
 // Usage: node packages/core/impl/rust/tests/interop.mjs [--out <json>] [--suite all|core|tls]
 
@@ -1004,9 +1005,12 @@ async function main() {
       const result = await runRust(["transport-status"]);
       assert.equal(result.code, 0);
       assert.equal(result.json.impl, "rust");
-      for (const binding of ["loopback-ipc", "loopback-tls", "ws", "wss", "quic"]) {
+      for (const binding of ["loopback-ipc", "loopback-tls", "ws", "wss"]) {
         assert.equal(result.json.bindings[binding].status, "IMPLEMENTED");
       }
+      const features = result.json.features ?? [];
+      const expectedQuic = features.includes("quic") ? "IMPLEMENTED" : "NOT_IMPLEMENTED";
+      assert.equal(result.json.bindings.quic.status, expectedQuic);
       assert.equal(
         result.json.bindings["unix-socket"].status,
         process.platform === "win32" ? "NOT_IMPLEMENTED" : "IMPLEMENTED"
@@ -1017,7 +1021,7 @@ async function main() {
       );
       assert.equal(result.json.outbox.status, "IMPLEMENTED");
       assert.equal(result.json.receipts.status, "IMPLEMENTED");
-      return "loopback+TLS+ws/wss+quic+platform-local binding+outbox/receipts implemented";
+      return `loopback+TLS+ws/wss+platform-local binding+outbox/receipts implemented; quic ${expectedQuic}`;
     });
   } finally {
     cleanup(worldDir);
