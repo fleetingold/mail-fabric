@@ -122,6 +122,11 @@ excludes `impl/rust/target/` and `impl/go/bin/`; the guard enforces <= 5 MiB com
 No signing, SLSA provenance or GitHub artifact attestation is configured yet; that is an
 owner decision before a public release.
 
+> Follow-up 2026-12-14: [`docs/m4.1-release-security-20261214.md`](./m4.1-release-security-20261214.md)
+> adds a local in-toto/SLSA v1 statement and DSSE Ed25519 policy. Production
+> signing remains unconfigured (no key was created); GitHub artifact attestation
+> is still not used.
+
 ## 6. Release workflow
 
 [`.github/workflows/release.yml`](../.github/workflows/release.yml) triggers on annotated
@@ -136,8 +141,10 @@ owner decision before a public release.
    report), `govulncheck` (blocking on called vulnerabilities), uploads the reports.
 3. `release-gate`: fails the workflow unless both jobs passed.
 
-The workflow has `permissions: contents: read`, uses no repository secrets and has **no**
-step that pushes, tags, publishes, creates a GitHub release or changes visibility. A
+The workflow has `permissions: contents: read`, uses no write-capable or publish
+secret and has **no** step that pushes, tags, publishes, creates a GitHub release or
+changes visibility. (The 2026-12-14 follow-up adds an optional read-only provenance
+signing secret; it is unconfigured by default.) A
 lightweight or mismatched tag fails before any artifact is produced. `environment: release`
 lets the owner require a reviewer; the environment is not a deployment target. The negative
 path was exercised locally: `verify-version.mjs --tag v0.1.0-alpha.1 --require-head` exits 1
