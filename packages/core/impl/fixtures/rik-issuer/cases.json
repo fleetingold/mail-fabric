@@ -1,0 +1,20 @@
+{
+  "format": "mf-rik-issuer-cases/1",
+  "realm": "win-a",
+  "target_realm": "win-b",
+  "trust": "../cross-realm-rik/trust.json",
+  "now": "2026-12-13T04:00:00.000Z",
+  "expires_at": "2026-12-14T04:00:00.000Z",
+  "grant_sign": {
+    "registry": "registry.json",
+    "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80",
+    "bundle_id": "bundle-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f90",
+    "out": "bundle-grant-signed.json"
+  },
+  "revoke_sign": {
+    "registry": "registry-revoked.json",
+    "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80",
+    "bundle_id": "bundle-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f91",
+    "out": "bundle-revoke-signed.json"
+  }
+}

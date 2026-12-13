@@ -1,23 +1,27 @@
-// Rust RIK offline grant/revoke bundle CLI (import/export).
+// Rust RIK offline grant/revoke bundle CLI (import/export/sign).
 //
 // The CLI is a local management surface: it reads and writes only a
-// `--state-dir` peer-grant store, a trust file, an explicitly supplied RIK seed
-// file and a bundle file. It never touches the mf/0 wire, the mailbox, DSH
-// state, credentials or a production path, and it never changes `policy/1`.
+// `--state-dir` (peer-grant store for import/export, registry for signing), a
+// trust file, an explicitly supplied RIK seed file and a bundle file. It never
+// touches the mf/0 wire, the mailbox, DSH state, credentials or a production
+// path, and it never changes `policy/1`.
 //
 // Commands:
 //   grant-export | grant-import | revoke-export | revoke-import
+//   grant-sign   | revoke-sign
 //
-// Bundles are strict JSON, JCS-signed by the exporting realm RIK; the records
-// they carry keep their own issuer RIK signatures.
+// Bundles are strict JSON, JCS-signed by the exporting/signing realm RIK; the
+// records they carry keep their own issuer RIK signatures.
 
 mod bundle;
+mod issuer;
 mod key;
 
 pub use bundle::{
     export_bundle, import_bundle, normalize_time, now_timestamp, parse_bundle, ExportOptions,
     ImportOptions, ParsedBundle, BUNDLE_FORMAT, MAX_BUNDLE_BYTES, PEER_GRANTS_AUDIT_FILE,
 };
+pub use issuer::{sign_bundle, SignOptions};
 pub use key::{load_rik_key, verify_detached, RikKey};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -92,6 +96,25 @@ const EXPORT_VALUES: [&str; 10] = [
     "bundle-id",
 ];
 const IMPORT_VALUES: [&str; 5] = ["state-dir", "realm", "trust", "now", "bundle"];
+const SIGN_VALUES: [&str; 17] = [
+    "state-dir",
+    "realm",
+    "trust",
+    "now",
+    "out",
+    "rik-key",
+    "rik-key-id",
+    "grant-id",
+    "expires-at",
+    "bundle-id",
+    "from-principal",
+    "from-role",
+    "to-realm",
+    "to-role",
+    "topics",
+    "valid-from",
+    "valid-until",
+];
 
 fn parse_flags(
     args: &[String],
@@ -247,6 +270,84 @@ fn run_import(args: &[String], kind: RecordKind) -> Result<Value, Failure> {
     .map_err(Failure::Domain)
 }
 
+const SELECTOR_FLAGS: [&str; 6] = [
+    "from-role",
+    "to-realm",
+    "to-role",
+    "topics",
+    "valid-from",
+    "valid-until",
+];
+
+fn run_sign(args: &[String], kind: RecordKind) -> Result<Value, Failure> {
+    let flags = parse_flags(args, &SIGN_VALUES, &["dry-run"]).map_err(Failure::Usage)?;
+    let state_dir = required(&flags, "state-dir")?;
+    let realm = required(&flags, "realm")?;
+    let trust = trust_from(&flags)?;
+    let now = now_from(&flags)?;
+    let out = required(&flags, "out")?;
+    let rik_key = required(&flags, "rik-key")?;
+    let rik_key_id = required(&flags, "rik-key-id")?;
+    let grant_id = optional(&flags, "grant-id");
+    let selector_present = SELECTOR_FLAGS
+        .iter()
+        .any(|name| flags.values.contains_key(*name));
+    if kind == RecordKind::Revoke && grant_id.is_none() {
+        return Err(Failure::Usage("--grant-id is required".to_string()));
+    }
+    if kind == RecordKind::Grant && grant_id.is_none() && !selector_present {
+        return Err(Failure::Usage(
+            "grant-sign requires --grant-id or the full grant selector".to_string(),
+        ));
+    }
+    if grant_id.is_some() && selector_present {
+        return Err(Failure::Usage(
+            "--grant-id and the grant selector are mutually exclusive".to_string(),
+        ));
+    }
+    if selector_present {
+        for name in SELECTOR_FLAGS {
+            if !flags.values.contains_key(name) {
+                return Err(Failure::Usage(format!(
+                    "the grant selector requires --{name}"
+                )));
+            }
+        }
+    }
+    let key = load_rik_key(&rik_key, &rik_key_id).map_err(Failure::Domain)?;
+    let expires_at = optional(&flags, "expires-at");
+    let bundle_id = optional(&flags, "bundle-id");
+    let from_principal = optional(&flags, "from-principal");
+    let from_role = optional(&flags, "from-role");
+    let to_realm = optional(&flags, "to-realm");
+    let to_role = optional(&flags, "to-role");
+    let topics = optional(&flags, "topics");
+    let valid_from = optional(&flags, "valid-from");
+    let valid_until = optional(&flags, "valid-until");
+    let dry_run = flags.bools.contains("dry-run");
+    sign_bundle(&SignOptions {
+        state_dir: &state_dir,
+        realm: &realm,
+        trust: &trust,
+        kind,
+        key: &key,
+        grant_id: grant_id.as_deref(),
+        from_role: from_role.as_deref(),
+        to_realm: to_realm.as_deref(),
+        to_role: to_role.as_deref(),
+        topics: topics.as_deref(),
+        valid_from: valid_from.as_deref(),
+        valid_until: valid_until.as_deref(),
+        from_principal: from_principal.as_deref(),
+        now: &now,
+        expires_at: expires_at.as_deref(),
+        bundle_id: bundle_id.as_deref(),
+        out: &out,
+        dry_run,
+    })
+    .map_err(Failure::Domain)
+}
+
 fn print_json(value: &Value) {
     match serde_json::to_string(value) {
         Ok(text) => println!("{text}"),
@@ -276,6 +377,15 @@ fn usage() {
         "               --bundle <file> [--now <RFC3339>] [--dry-run]",
         "  revoke-export ... (same as grant-export; revoke records)",
         "  revoke-import ... (same as grant-import; revoke records)",
+        "  grant-sign --state-dir <registry-dir> --realm <issuer> --trust <file>",
+        "             --rik-key <seed-file> --rik-key-id <id> --out <bundle>",
+        "             (--grant-id <id> | --from-role <role> --to-realm <realm>",
+        "              --to-role <role> --topics a,b --valid-from <ts> --valid-until <ts>)",
+        "             [--from-principal <p>] [--now <RFC3339>] [--expires-at <RFC3339>]",
+        "             [--bundle-id bundle-<uuidv7>] [--dry-run]",
+        "  revoke-sign --state-dir <registry-dir> --realm <issuer> --trust <file>",
+        "              --rik-key <seed-file> --rik-key-id <id> --grant-id <id> --out <bundle>",
+        "              [--now <RFC3339>] [--expires-at <RFC3339>] [--bundle-id bundle-<uuidv7>] [--dry-run]",
         "  --version",
     ];
     let mut stderr = std::io::stderr();
@@ -304,6 +414,8 @@ pub fn run_cli(args: &[String]) -> i32 {
         "grant-import" => run_import(rest, RecordKind::Grant),
         "revoke-export" => run_export(rest, RecordKind::Revoke),
         "revoke-import" => run_import(rest, RecordKind::Revoke),
+        "grant-sign" => run_sign(rest, RecordKind::Grant),
+        "revoke-sign" => run_sign(rest, RecordKind::Revoke),
         _ => {
             eprintln!("unknown command: {command}");
             usage();

@@ -54,7 +54,7 @@ const BUNDLE_BODY_KEYS: [&str; 8] = [
 const SIG_KEYS: [&str; 3] = ["alg", "key_id", "value"];
 pub const MAX_BUNDLE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_BUNDLE_RECORDS: usize = 1024;
-const DEFAULT_BUNDLE_TTL_MS: i64 = 24 * 60 * 60 * 1000;
+pub(crate) const DEFAULT_BUNDLE_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 
 #[derive(Debug)]
 pub struct ParsedBundle {
@@ -1005,7 +1005,7 @@ fn atomic_temp_path(file: &Path) -> Result<PathBuf, CliError> {
     )))
 }
 
-fn write_atomic(file: &Path, bytes: &[u8]) -> Result<(), CliError> {
+pub(crate) fn write_atomic(file: &Path, bytes: &[u8]) -> Result<(), CliError> {
     if let Some(parent) = file.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent).map_err(|err| {
