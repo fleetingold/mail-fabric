@@ -5,13 +5,24 @@ name: release
 # Boundaries (enforced by the steps below, not only by convention):
 #   * no `git push`, no tag creation, no GitHub release, no npm publish;
 #   * no repository visibility change;
-#   * only `contents: read` permission and no repository secrets;
+#   * only `contents: read` permission; the only secret read is the optional
+#     provenance signing key (never printed, never uploaded);
 #   * artifacts are uploaded to the workflow run and expire after 30 days.
 #
 # The `dependency-gate` job is intentionally release-blocking: artifacts can
 # still be inspected, but the workflow stays red while a high/critical OSV
-# advisory is unresolved. Unknown-severity advisories are reported for triage
-# and do not block unless the policy is changed to `--strict-unknown`.
+# advisory is unresolved, an allowlist entry is expired/stale, or an npm
+# finding exists. Unknown-severity advisories block unless the policy has an
+# unexpired exact-version allowlist entry.
+#
+# Provenance/signing:
+#   * every run produces dist/provenance.intoto.json (in-toto/SLSA v1);
+#   * if RELEASE_PROVENANCE_KEY is configured, the statement is signed as a
+#     DSSE Ed25519 envelope and verified before checksums;
+#   * without that secret the artifact set is marked UNSIGNED (internal
+#     candidate). Set the repository variable MF_REQUIRE_SIGNED_RELEASE=true to
+#     fail closed instead;
+#   * no private key is stored in the repository or written to an artifact.
 
 on:
   push:
@@ -171,6 +182,68 @@ jobs:
           --version "${{ steps.release.outputs.version }}"
           --commit "${{ steps.release.outputs.commit }}"
 
+      - name: Generate artifact provenance
+        shell: bash
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          TAG: ${{ steps.release.outputs.tag }}
+          COMMIT: ${{ steps.release.outputs.commit }}
+        run: |
+          set -euo pipefail
+          STARTED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          node scripts/release/provenance.mjs create \
+            --dir dist \
+            --version "${VERSION}" \
+            --tag "${TAG}" \
+            --commit "${COMMIT}" \
+            --workflow "${{ github.workflow }}" \
+            --run-id "${{ github.run_id }}" \
+            --builder "github-actions://${{ github.repository }}/${{ github.workflow }}" \
+            --started-on "${STARTED}" \
+            --out dist/provenance.intoto.json
+          node scripts/release/provenance.mjs verify \
+            --statement dist/provenance.intoto.json \
+            --dir dist
+
+      - name: Sign and verify artifact provenance
+        shell: bash
+        env:
+          RELEASE_PROVENANCE_KEY: ${{ secrets.RELEASE_PROVENANCE_KEY }}
+          REQUIRE_SIGNED_RELEASE: ${{ vars.MF_REQUIRE_SIGNED_RELEASE }}
+        run: |
+          set -euo pipefail
+          STATUS="dist/provenance.verify.json"
+          KEY=""
+          cleanup() { [ -z "${KEY}" ] || rm -f "${KEY}"; }
+          trap cleanup EXIT
+          if [ -n "${RELEASE_PROVENANCE_KEY}" ]; then
+            KEY="${RUNNER_TEMP}/mail-fabric-provenance-key.pem"
+            umask 077
+            printf '%s' "${RELEASE_PROVENANCE_KEY}" > "${KEY}"
+            node scripts/release/provenance.mjs sign \
+              --statement dist/provenance.intoto.json \
+              --key "${KEY}" \
+              --out dist/provenance.dsse.json
+            node scripts/release/provenance.mjs verify \
+              --statement dist/provenance.intoto.json \
+              --signature dist/provenance.dsse.json \
+              --key "${KEY}" \
+              --dir dist \
+              --require-signature \
+              --out "${STATUS}"
+            echo "SIGNED: provenance signature verified" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${REQUIRE_SIGNED_RELEASE}" = "true" ]; then
+            echo "RELEASE_PROVENANCE_KEY is not configured but MF_REQUIRE_SIGNED_RELEASE=true" >&2
+            exit 1
+          else
+            rm -f dist/provenance.dsse.json
+            node scripts/release/provenance.mjs verify \
+              --statement dist/provenance.intoto.json \
+              --dir dist \
+              --out "${STATUS}"
+            echo "UNSIGNED: internal candidate only; configure RELEASE_PROVENANCE_KEY before a public release" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Generate and verify checksums
         run: |
           node scripts/release/checksums.mjs --dir dist
@@ -184,6 +257,11 @@ jobs:
             echo ""
             echo "Tag: \`${{ steps.release.outputs.tag }}\`"
             echo "Commit: \`${{ steps.release.outputs.commit }}\`"
+            echo ""
+            echo "### Provenance"
+            echo '```json'
+            cat dist/provenance.verify.json
+            echo '```'
             echo ""
             echo "### SHA256SUMS"
             echo '```'
@@ -221,13 +299,20 @@ jobs:
       - name: npm audit
         run: npm audit --audit-level=high
 
+      - name: Validate the dependency audit policy
+        run: >
+          node scripts/release/audit-policy.mjs
+          --check
+          --out dist/dependency-audit-policy.json
+
       # npm and Rust are gated at lockfile level: no high/critical advisory is
-      # accepted without an explicit triage change.
+      # accepted without an expiry-bound allowlist entry in the policy.
       - name: OSV scan (npm and Rust, blocking)
         run: >
           node scripts/release/osv-scan.mjs
           --ecosystems npm,crates.io
           --fail-on high
+          --policy scripts/release/policies/dependency-audit.json
           --out dist/osv-node-rust.json
 
       # Go advisories are gated by reachability, not by lockfile presence:
@@ -238,18 +323,39 @@ jobs:
           node scripts/release/osv-scan.mjs
           --ecosystems Go
           --fail-on none
+          --policy scripts/release/policies/dependency-audit.json
           --out dist/osv-go.json
 
       - name: govulncheck
         working-directory: packages/core/impl/go
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
+      - name: Dependency audit decision
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f dist/osv-node-rust.json ]; then
+            echo "npm/Rust OSV report is missing; no dependency decision can be produced" >&2
+            exit 1
+          fi
+          node scripts/release/audit-policy.mjs \
+            --report dist/osv-node-rust.json \
+            --out dist/dependency-audit-decision.json
+          if [ -f dist/osv-go.json ]; then
+            node scripts/release/audit-policy.mjs \
+              --report dist/osv-go.json \
+              --out dist/dependency-audit-decision-go.json
+          fi
+
       - name: Upload dependency reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: dependency-reports-${{ github.run_id }}
-          path: dist/osv-*.json
+          path: |
+            dist/osv-*.json
+            dist/dependency-audit-*.json
           retention-days: 30
           if-no-files-found: warn
 

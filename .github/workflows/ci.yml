@@ -175,12 +175,46 @@ jobs:
       - name: Generate an SBOM
         run: node scripts/release/sbom.mjs --out "$RUNNER_TEMP/sbom.spdx.json"
 
-      - name: Generate and verify artifact checksums
+      - name: Validate the dependency audit policy
+        run: >
+          node scripts/release/audit-policy.mjs
+          --check
+          --out "$RUNNER_TEMP/dependency-audit-policy.json"
+
+      - name: Generate, sign and verify artifact provenance with a test key
+        shell: bash
         run: |
+          set -euo pipefail
           mkdir -p "$RUNNER_TEMP/release-smoke"
           cp "$RUNNER_TEMP/sbom.spdx.json" "$RUNNER_TEMP/release-smoke/"
+          node scripts/release/provenance.mjs create \
+            --dir "$RUNNER_TEMP/release-smoke" \
+            --version "$(node -p "require('./package.json').version")" \
+            --commit "${{ github.sha }}" \
+            --workflow "${{ github.workflow }}" \
+            --run-id "${{ github.run_id }}" \
+            --builder "github-actions://${{ github.repository }}/${{ github.workflow }}" \
+            --out "$RUNNER_TEMP/release-smoke/provenance.intoto.json"
+          node scripts/release/provenance.mjs generate-key \
+            --out "$RUNNER_TEMP/provenance-test-key"
+          node scripts/release/provenance.mjs sign \
+            --statement "$RUNNER_TEMP/release-smoke/provenance.intoto.json" \
+            --key "$RUNNER_TEMP/provenance-test-key/provenance-test-key.pem" \
+            --out "$RUNNER_TEMP/release-smoke/provenance.dsse.json"
+          node scripts/release/provenance.mjs verify \
+            --statement "$RUNNER_TEMP/release-smoke/provenance.intoto.json" \
+            --signature "$RUNNER_TEMP/release-smoke/provenance.dsse.json" \
+            --public-key "$RUNNER_TEMP/provenance-test-key/provenance-test-key.pub.pem" \
+            --dir "$RUNNER_TEMP/release-smoke" \
+            --require-signature
           node scripts/release/checksums.mjs --dir "$RUNNER_TEMP/release-smoke"
           node scripts/release/checksums.mjs --dir "$RUNNER_TEMP/release-smoke" --verify
+          node scripts/release/provenance.mjs verify \
+            --statement "$RUNNER_TEMP/release-smoke/provenance.intoto.json" \
+            --signature "$RUNNER_TEMP/release-smoke/provenance.dsse.json" \
+            --public-key "$RUNNER_TEMP/provenance-test-key/provenance-test-key.pub.pem" \
+            --dir "$RUNNER_TEMP/release-smoke" \
+            --require-signature
 
       - name: Unit-test the release scripts
         run: node --test scripts/release/test/*.test.mjs

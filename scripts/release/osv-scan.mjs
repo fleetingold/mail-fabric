@@ -19,6 +19,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { evaluateReport, loadPolicy } from "./audit-policy.mjs";
 import {
   REPO_ROOT,
   parseArgs,
@@ -207,6 +208,27 @@ function advisoryUrl(vulnerability) {
   return `https://osv.dev/vulnerability/${vulnerability.id}`;
 }
 
+// Fixed versions for the exact component that matched the advisory. OSV
+// returns ranges per affected package; only the fixed events of the queried
+// package are relevant to the audit policy.
+function fixedVersionsOf(vulnerability, component) {
+  const fixed = new Set();
+  for (const affected of vulnerability.affected ?? []) {
+    if (
+      affected?.package?.name !== component.name ||
+      affected?.package?.ecosystem !== component.ecosystem
+    ) {
+      continue;
+    }
+    for (const range of affected.ranges ?? []) {
+      for (const event of range.events ?? []) {
+        if (typeof event.fixed === "string") fixed.add(event.fixed);
+      }
+    }
+  }
+  return [...fixed].sort();
+}
+
 async function main(argv) {
   const opts = parseArgs(argv, {
     defaults: {
@@ -215,6 +237,8 @@ async function main(argv) {
       strictUnknown: false,
       ecosystems: null,
       timeoutMs: 30000,
+      policy: null,
+      now: null,
       json: false,
       help: false,
     },
@@ -224,11 +248,13 @@ async function main(argv) {
       "--fail-on": "failOn",
       "--ecosystems": "ecosystems",
       "--timeout-ms": "timeoutMs",
+      "--policy": "policy",
+      "--now": "now",
     },
   });
   if (opts.help) {
     console.log(
-      "Usage: node scripts/release/osv-scan.mjs [--out <file>] [--fail-on critical|high|moderate|low|none] [--ecosystems npm,crates.io,Go] [--strict-unknown] [--timeout-ms <n>] [--json]"
+      "Usage: node scripts/release/osv-scan.mjs [--out <file>] [--fail-on critical|high|moderate|low|none] [--ecosystems npm,crates.io,Go] [--policy <file>] [--strict-unknown] [--timeout-ms <n>] [--json]"
     );
     return 0;
   }
@@ -307,16 +333,65 @@ async function main(argv) {
         name: finding.component.name,
         version: finding.component.version,
       },
+      fixedVersions: fixedVersionsOf(detail, finding.component),
       url: advisoryUrl(detail),
       modified: detail.modified ?? null,
     };
   });
 
   const threshold = FAIL_ON_RANK[opts.failOn];
-  const blocking = vulnerabilities.filter((vulnerability) => {
+  let policy = null;
+  let policyEvaluation = null;
+  let blocking = vulnerabilities.filter((vulnerability) => {
     if (vulnerability.severity === "unknown") return opts.strictUnknown;
     return (SEVERITY_RANK[vulnerability.severity] ?? SEVERITY_RANK.unknown) >= threshold;
   });
+
+  if (opts.policy !== null) {
+    const loaded = loadPolicy(opts.policy);
+    let now = new Date();
+    if (opts.now !== null) {
+      now = new Date(String(opts.now));
+      if (Number.isNaN(now.getTime())) {
+        throw new Error(`invalid --now: ${opts.now}`);
+      }
+    }
+    policyEvaluation = evaluateReport({ vulnerabilities }, loaded, now);
+    policy = {
+      source: repoRelative(loaded.path),
+      version: loaded.version,
+      nextReviewAt: loaded.policy.nextReviewAt,
+      blockAtOrAbove: loaded.severity.blockAtOrAbove,
+      unknown: loaded.severity.unknown,
+      result: policyEvaluation.result,
+      counts: policyEvaluation.counts,
+    };
+    if (opts.failOn === "none") {
+      blocking = [];
+    } else {
+      const keyOf = (vulnerability) =>
+        [
+          vulnerability.id,
+          vulnerability.package.ecosystem,
+          vulnerability.package.name,
+          vulnerability.package.version,
+        ].join("\0");
+      const byKey = new Map(vulnerabilities.map((entry) => [keyOf(entry), entry]));
+      blocking = policyEvaluation.findings
+        .filter((finding) => finding.status === "blocked" && finding.gate === "block")
+        .map((finding) =>
+          byKey.get(
+            [finding.id, finding.ecosystem, finding.package, finding.version].join("\0")
+          )
+        )
+        .filter(Boolean);
+    }
+  }
+
+  const policyFailed =
+    policyEvaluation !== null &&
+    (policyEvaluation.violations.length > 0 ||
+      (opts.failOn !== "none" && policyEvaluation.result === "fail"));
 
   vulnerabilities.sort(
     (a, b) =>
@@ -334,6 +409,16 @@ async function main(argv) {
     blockingCount: blocking.length,
     failOn: opts.failOn,
     strictUnknown: opts.strictUnknown,
+    policy,
+    policyEvaluation:
+      policyEvaluation === null
+        ? null
+        : {
+            result: policyEvaluation.result,
+            counts: policyEvaluation.counts,
+            violations: policyEvaluation.violations,
+            allowlist: policyEvaluation.allowlist,
+          },
     vulnerabilities,
   };
 
@@ -351,6 +436,20 @@ async function main(argv) {
         (opts.strictUnknown ? " (strict: blocks)" : " (reported; triage required)")
     );
     console.log(`blocking (${opts.failOn}+): ${blocking.length}`);
+    if (policy !== null) {
+      console.log(
+        `policy: ${policy.source} v${policy.version} ` +
+          `(block ${policy.blockAtOrAbove}+, unknown ${policy.unknown})`
+      );
+      console.log(
+        `policy allowlisted: ${policyEvaluation.counts.allowed}, ` +
+          `expired: ${policyEvaluation.counts.expired}, ` +
+          `stale: ${policyEvaluation.counts.stale}`
+      );
+      for (const violation of policyEvaluation.violations.slice(0, 20)) {
+        console.log(`POLICY ${violation.kind}: ${violation.message}`);
+      }
+    }
     for (const vulnerability of blocking.slice(0, 20)) {
       console.log(
         `BLOCK ${vulnerability.severity.toUpperCase()} ${vulnerability.id} ` +
@@ -359,10 +458,12 @@ async function main(argv) {
       console.log(`      ${vulnerability.url}`);
     }
     console.log(`report: ${repoRelative(out)}`);
-    console.log(`result: ${blocking.length === 0 ? "PASS" : "FAIL"}`);
+    console.log(
+      `result: ${blocking.length === 0 && !policyFailed ? "PASS" : "FAIL"}`
+    );
   }
 
-  return blocking.length === 0 ? 0 : 1;
+  return blocking.length === 0 && !policyFailed ? 0 : 1;
 }
 
 try {
