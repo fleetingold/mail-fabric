@@ -60,8 +60,6 @@ jobs:
           set -euo pipefail
           if [ -n "${INPUT_TAG}" ]; then
             TAG="${INPUT_TAG}"
-            git fetch --force --tags origin
-            git checkout --detach "refs/tags/${TAG}"
           else
             TAG="${GITHUB_REF_NAME}"
           fi
@@ -69,6 +67,13 @@ jobs:
             v[0-9]*) ;;
             *) echo "release tag must start with v<digit>: ${TAG}" >&2; exit 1 ;;
           esac
+          # A tag-push checkout can leave refs/tags/<tag> as a lightweight ref
+          # created from the commit. `verify-version --tag` requires the
+          # annotated tag object, so rebuild the local ref from origin on both
+          # trigger paths instead of trusting whatever checkout left behind.
+          git update-ref -d "refs/tags/${TAG}"
+          git fetch --force origin "refs/tags/${TAG}:refs/tags/${TAG}"
+          git checkout --detach "refs/tags/${TAG}"
           VERSION="${TAG#v}"
           COMMIT="$(git rev-parse HEAD)"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
