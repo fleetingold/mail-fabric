@@ -120,7 +120,7 @@ entirely.
 
 Environment: Node 24.14.0 / npm 11.9.0, Go 1.27.5, Rust/cargo 1.99.1, govulncheck 1.11.0,
 Windows x64. Evidence root:
-`C:\Users\USER\obs\evidence\dep-triage-20261213\` (outside the repository).
+`$HOME/obs/evidence/dep-triage-20261213/` (outside the repository).
 
 | Check | Command | Result | Evidence |
 |---|---|---|---|
