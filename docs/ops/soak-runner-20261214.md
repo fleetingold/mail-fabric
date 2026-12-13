@@ -107,9 +107,9 @@ Everything is outside the repository.
 
 | Path | Content |
 |---|---|
-| `%USERPROFILE%\AppData\Local\mf-soak\runs\<run-id>\` | synthetic keys, TLS material, broker state/journal, logs, `run.json`, `apply-copy-policy.json` |
-| `%USERPROFILE%\obs\evidence\m52-soak-20261214\<run-id>\` | `report.json`, `report.md`, `MANIFEST.md`, `setup.json`, `profile.json`, `health.json`, `ready-*.json`, `samples.jsonl`, `acks.bin`, `acks.json`, `retention-pre.json`, `retention-post.json`, `apply-copy.json`, `final-reopen.json` |
-| `%USERPROFILE%\AppData\Local\mf-soak\current.json` | last run: run id, pids, state (used by `status`/`stop`) |
+| `<user-profile>\AppData\Local\mf-soak\runs\<run-id>\` | synthetic keys, TLS material, broker state/journal, logs, `run.json`, `apply-copy-policy.json` |
+| `<user-profile>\obs\evidence\m52-soak-20261214\<run-id>\` | `report.json`, `report.md`, `MANIFEST.md`, `setup.json`, `profile.json`, `health.json`, `ready-*.json`, `samples.jsonl`, `acks.bin`, `acks.json`, `retention-pre.json`, `retention-post.json`, `apply-copy.json`, `final-reopen.json` |
+| `<user-profile>\AppData\Local\mf-soak\current.json` | last run: run id, pids, state (used by `status`/`stop`) |
 
 `acks.bin` is the raw per-ticket record — `f64 latency_ms`, `u8 state`
 (0 accepted / 1 duplicate / 2 rejected / 3 skipped / 4 transport error), `f64 send offset` —
