@@ -86,6 +86,10 @@ const COMMANDS = {
   "grant-report": { required: ["grant-state-dir"], allowed: ["grant-state-dir", "now"] },
   "grant-show": { required: ["grant-state-dir"], allowed: ["grant-state-dir", "now"] },
   "grant-verify": { required: ["grant-state-dir"], allowed: ["grant-state-dir"] },
+  "grant-probe": {
+    required: ["grant-state-dir"],
+    allowed: ["grant-state-dir", "scope", "peer", "now"],
+  },
 };
 
 const BOOL_FLAGS = new Set(["dry-run"]);
@@ -105,6 +109,7 @@ function usage() {
     "              [--now] [--dry-run]",
     "  grant-report|grant-show --grant-state-dir <dir> [--now <RFC3339>]",
     "  grant-verify --grant-state-dir <dir>",
+    "  grant-probe --grant-state-dir <dir> [--scope same-host|multi-host] [--peer <host>] [--now]",
     "  --version",
     "",
     `  dimensions: ${DIMENSIONS.join(", ")}`,
@@ -375,6 +380,12 @@ function main(argv) {
       });
     } else if (command === "grant-check") {
       result = runGrantCheck(flags, nowIso);
+    } else if (command === "grant-probe") {
+      result = runGrantQuotaOp(flags["grant-state-dir"], "probe", {
+        scope: flags.scope ?? "same-host",
+        peer: flags.peer ?? null,
+        now: nowIso,
+      });
     } else if (command.startsWith("grant-")) {
       result = runGrantQuotaOp(flags["grant-state-dir"], command.slice("grant-".length), {
         now: nowIso,
@@ -383,6 +394,7 @@ function main(argv) {
       result = runQuotaOp(flags["state-dir"], command, { now: nowIso });
     }
     console.log(JSON.stringify(result));
+    if (command === "grant-probe" && result.ok !== true) return 2;
     return 0;
   } catch (err) {
     if (err instanceof QuotaError || err instanceof GrantQuotaError) {

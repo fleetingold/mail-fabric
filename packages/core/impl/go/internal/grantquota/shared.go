@@ -179,74 +179,6 @@ func parseStrict(raw []byte, target any, label string, corrupt bool) *Error {
 	return nil
 }
 
-func probeSharedStore(dir string) *Error {
-	probe := filepath.Join(dir, fmt.Sprintf(".probe.%d.%s.tmp", os.Getpid(), randomToken()))
-	renamed := probe + ".done"
-	cleanup := func() {
-		_ = os.Remove(probe)
-		_ = os.Remove(renamed)
-		_ = os.Remove(filepath.Join(dir, ".probe.lock"))
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		cleanup()
-		return newError("E_POLICY", "quota_store_unsupported",
-			"shared grant quota store cannot create its directory: "+err.Error(), false, nil)
-	}
-	handle, err := os.OpenFile(probe, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		cleanup()
-		return newError("E_POLICY", "quota_store_unsupported",
-			"shared grant quota store does not support exclusive create: "+err.Error(), false, nil)
-	}
-	if _, err := handle.WriteString("mf-grant-quota-probe\n"); err != nil {
-		_ = handle.Close()
-		cleanup()
-		return newError("E_POLICY", "quota_store_unsupported",
-			"shared grant quota store cannot write its probe: "+err.Error(), false, nil)
-	}
-	if err := handle.Sync(); err != nil {
-		_ = handle.Close()
-		cleanup()
-		return newError("E_POLICY", "quota_store_unsupported",
-			"shared grant quota store cannot fsync its probe: "+err.Error(), false, nil)
-	}
-	_ = handle.Close()
-	if err := os.Rename(probe, renamed); err != nil {
-		cleanup()
-		return newError("E_POLICY", "quota_store_unsupported",
-			"shared grant quota store does not support atomic rename: "+err.Error(), false, nil)
-	}
-	raw, err := os.ReadFile(renamed)
-	if err != nil || string(raw) != "mf-grant-quota-probe\n" {
-		cleanup()
-		return newError("E_POLICY", "quota_store_unsupported",
-			"shared grant quota store did not preserve the probe after rename", false, nil)
-	}
-	cleanup()
-
-	probeLock := filepath.Join(dir, ".probe.lock")
-	first, err := os.OpenFile(probeLock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return newError("E_POLICY", "quota_store_unsupported",
-			"shared grant quota store does not support exclusive create: "+err.Error(), false, nil)
-	}
-	_ = first.Close()
-	second, secondErr := os.OpenFile(probeLock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if secondErr == nil {
-		_ = second.Close()
-		cleanup()
-		return newError("E_POLICY", "quota_store_unsupported",
-			"shared grant quota store exclusive create is not exclusive", false, nil)
-	}
-	if !errors.Is(secondErr, fs.ErrExist) {
-		cleanup()
-		return newError("E_POLICY", "quota_store_unsupported",
-			"shared grant quota store exclusive create failed unexpectedly: "+secondErr.Error(), false, nil)
-	}
-	cleanup()
-	return nil
-}
-
 func validateManifest(manifest *Manifest, config *Config) *Error {
 	if manifest == nil {
 		return sharedCorrupt("manifest must be an object")
@@ -275,6 +207,9 @@ func validateManifest(manifest *Manifest, config *Config) *Error {
 }
 
 func loadManifest(stateDir string, config *Config) (*Manifest, *Error) {
+	if gateErr := CheckProbeGate(stateDir, "same-host"); gateErr != nil {
+		return nil, gateErr
+	}
 	file := sharedManifestPath(stateDir)
 	raw, err := os.ReadFile(file)
 	if err != nil {
@@ -302,8 +237,17 @@ func initSharedStore(stateDir string, config *Config, realm *string, now string)
 	if _, err := os.Stat(sharedManifestPath(stateDir)); err == nil {
 		return nil, newError("E_POLICY", "grant_quota_exists", "shared grant quota store is already initialized", false, nil)
 	}
-	if probeErr := probeSharedStore(sharedDir(stateDir)); probeErr != nil {
-		return nil, probeErr
+	probe := RunVolumeProbe(sharedDir(stateDir), "same-host")
+	if probe.Status != "PASS" || !probe.Persisted {
+		failed := make([]map[string]any, 0)
+		for _, check := range probe.Checks {
+			if check.Status == "FAIL" || check.Status == "NOT_RUN" {
+				failed = append(failed, map[string]any{"id": check.ID, "status": check.Status})
+			}
+		}
+		return nil, newError("E_POLICY", "quota_store_unsupported",
+			"shared grant quota store probe did not pass", false,
+			map[string]any{"probe_status": probe.Status, "persisted": probe.Persisted, "checks": failed})
 	}
 	manifest := &Manifest{
 		Format:     SharedFormat,

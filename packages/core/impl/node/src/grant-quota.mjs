@@ -37,16 +37,19 @@ import {
   showSharedGrantQuota,
   verifySharedGrantQuota,
 } from "./grant-quota-shared.mjs";
+import { runVolumeProbe } from "./grant-quota-probe.mjs";
 
 export const GRANT_QUOTA_FORMAT = "mf-grant-quota/1";
 export const GRANT_CONFIG_FORMAT = "mf-grant-quota-config/1";
 export const GRANT_SHARED_FORMAT = "mf-grant-quota-shared/1";
 export const GRANT_SHARD_FORMAT = "mf-grant-quota-shard/1";
 export const GRANT_LEASE_FORMAT = "mf-grant-quota-lease/1";
+export const GRANT_PARTITION_FORMAT = "mf-grant-quota-partition/1";
 export const GRANT_STATE_FILE = "grant-quota.json";
 export const GRANT_CONFIG_FILE = "grant-quota-config.json";
 export const GRANT_LOCK_FILE = "grant-quota.lock";
 export const GRANT_SHARED_DIR = "shared";
+export const GRANT_PARTITION_DIR = "partitioned";
 
 export const GRANT_WINDOW_MS = 60_000;
 export const GRANT_MIN_LIMIT = 1;
@@ -66,6 +69,7 @@ export const GRANT_LIMITS = Object.freeze({
   shared_reservation_ring: 64,
   shared_max_shards: 256,
   shared_max_reserve_block: 256,
+  partition_max_brokers: 256,
 });
 
 const MODE_SET = new Set(GRANT_MODES);
@@ -79,9 +83,10 @@ const TIMESTAMP_IN_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?:Z|[+
 const TIMESTAMP_CANONICAL_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 const CONFIG_KEYS = ["format", "mode", "window_ms", "absent", "default_limit", "store", "metrics"];
-const CONFIG_OPTIONAL_KEYS = ["shared"];
+const CONFIG_OPTIONAL_KEYS = ["shared", "partition"];
 const STORE_KEYS = ["kind"];
 const SHARED_KEYS = ["shard_count", "lease_ttl_ms", "renew_ms", "reserve_block", "lock_timeout_ms"];
+const PARTITION_KEYS = ["broker_count", "broker_index"];
 const METRICS_KEYS = ["enabled"];
 const STATE_KEYS = ["format", "realm", "updated_at", "buckets", "counters", "audit"];
 const BUCKET_KEYS = [
@@ -146,6 +151,14 @@ const LEASE_KEYS = [
   "renewed_at",
   "expires_at",
   "ttl_ms",
+];
+const PARTITION_MANIFEST_KEYS = [
+  "format",
+  "broker_count",
+  "broker_index",
+  "realm",
+  "created_at",
+  "updated_at",
 ];
 
 const sleepBuffer = new Int32Array(new SharedArrayBuffer(4));
@@ -310,18 +323,36 @@ export function normalizeConfig(raw) {
   if (!isObject(raw.store)) invalidConfig("config.store must be an object");
   assertConfigExactKeys(raw.store, STORE_KEYS, "config.store");
   let store;
+  let shared = null;
+  let partition = null;
   if (raw.store.kind === "local") {
     if (raw.shared !== undefined && raw.shared !== null) {
       invalidConfig("config.shared must be absent/null when store.kind=local");
+    }
+    if (raw.partition !== undefined && raw.partition !== null) {
+      invalidConfig("config.partition must be absent/null when store.kind=local");
     }
     store = { kind: "local" };
   } else if (raw.store.kind === "shared") {
     if (!isObject(raw.shared)) {
       invalidConfig("config.shared is required when store.kind=shared");
     }
+    if (raw.partition !== undefined && raw.partition !== null) {
+      invalidConfig("config.partition must be absent/null when store.kind=shared");
+    }
     store = { kind: "shared" };
+    shared = normalizeSharedConfig(raw.shared);
+  } else if (raw.store.kind === "partitioned") {
+    if (!isObject(raw.partition)) {
+      invalidConfig("config.partition is required when store.kind=partitioned");
+    }
+    if (raw.shared !== undefined && raw.shared !== null) {
+      invalidConfig("config.shared must be absent/null when store.kind=partitioned");
+    }
+    store = { kind: "partitioned" };
+    partition = normalizePartitionConfig(raw.partition);
   } else {
-    invalidConfig("config.store.kind must be local or shared");
+    invalidConfig("config.store.kind must be local, shared or partitioned");
   }
   if (!isObject(raw.metrics)) invalidConfig("config.metrics must be an object");
   assertConfigExactKeys(raw.metrics, METRICS_KEYS, "config.metrics");
@@ -333,9 +364,26 @@ export function normalizeConfig(raw) {
     absent: raw.absent,
     default_limit: defaultLimit,
     store,
-    shared: store.kind === "shared" ? normalizeSharedConfig(raw.shared) : null,
+    shared,
+    partition,
     metrics: { enabled: raw.metrics.enabled },
   };
+}
+
+function normalizePartitionConfig(raw) {
+  if (!isObject(raw)) invalidConfig("config.partition must be an object");
+  assertConfigExactKeys(raw, PARTITION_KEYS, "config.partition");
+  const brokerCount = raw.broker_count;
+  if (!isSafeInteger(brokerCount) || brokerCount < 1 || brokerCount > GRANT_LIMITS.partition_max_brokers) {
+    invalidConfig(
+      `config.partition.broker_count must be an integer in [1, ${GRANT_LIMITS.partition_max_brokers}]`
+    );
+  }
+  const brokerIndex = raw.broker_index;
+  if (!isSafeInteger(brokerIndex) || brokerIndex < 0 || brokerIndex >= brokerCount) {
+    invalidConfig("config.partition.broker_index must be an integer in [0, broker_count)");
+  }
+  return { broker_count: brokerCount, broker_index: brokerIndex };
 }
 
 function normalizeSharedConfig(raw) {
@@ -407,6 +455,19 @@ export function defaultSharedConfig({ mode = "off", shardCount = 16 } = {}) {
   });
 }
 
+export function defaultPartitionConfig({ mode = "off", brokerCount = 2, brokerIndex = 0 } = {}) {
+  return normalizeConfig({
+    format: GRANT_CONFIG_FORMAT,
+    mode,
+    window_ms: GRANT_WINDOW_MS,
+    absent: "unlimited",
+    default_limit: null,
+    store: { kind: "partitioned" },
+    partition: { broker_count: brokerCount, broker_index: brokerIndex },
+    metrics: { enabled: true },
+  });
+}
+
 export function serializeConfig(config) {
   const out = {
     format: GRANT_CONFIG_FORMAT,
@@ -423,6 +484,12 @@ export function serializeConfig(config) {
       renew_ms: config.shared.renew_ms,
       reserve_block: config.shared.reserve_block,
       lock_timeout_ms: config.shared.lock_timeout_ms,
+    };
+  }
+  if (config.store.kind === "partitioned") {
+    out.partition = {
+      broker_count: config.partition.broker_count,
+      broker_index: config.partition.broker_index,
     };
   }
   out.metrics = { enabled: config.metrics.enabled };
@@ -459,6 +526,44 @@ export function shardLockPath(stateDir, shard) {
 
 export function shardLeasePath(stateDir, shard) {
   return path.join(sharedDirPath(stateDir), `shard-${String(shard).padStart(2, "0")}.lease`);
+}
+
+export function partitionDirPath(stateDir) {
+  return path.join(stateDir, GRANT_PARTITION_DIR);
+}
+
+export function partitionManifestPath(stateDir) {
+  return path.join(partitionDirPath(stateDir), "partition.json");
+}
+
+export function partitionQuotaPath(stateDir) {
+  return path.join(partitionDirPath(stateDir), GRANT_STATE_FILE);
+}
+
+export function partitionLockPath(stateDir) {
+  return path.join(partitionDirPath(stateDir), GRANT_LOCK_FILE);
+}
+
+/**
+ * Static partition share (Shape D): floor(limit/N) plus one for the first
+ * `limit % N` brokers. Every share is <= ceil(limit/N) and the shares sum to
+ * exactly `limit`, so N brokers cannot admit more than the global limit.
+ * A share can be 0 when limit < broker_count; that broker admits nothing.
+ */
+export function partitionShare(limit, brokerCount, brokerIndex) {
+  if (limit === null) return null;
+  if (!isSafeInteger(limit) || limit < GRANT_MIN_LIMIT || limit > GRANT_MAX_LIMIT) {
+    fail("E_PROTO", "invalid_partition_limit", `partition limit must be an integer in [${GRANT_MIN_LIMIT}, ${GRANT_MAX_LIMIT}]`);
+  }
+  if (!isSafeInteger(brokerCount) || brokerCount < 1 || brokerCount > GRANT_LIMITS.partition_max_brokers) {
+    fail("E_PROTO", "invalid_partition", "partition broker_count is invalid");
+  }
+  if (!isSafeInteger(brokerIndex) || brokerIndex < 0 || brokerIndex >= brokerCount) {
+    fail("E_PROTO", "invalid_partition", "partition broker_index is invalid");
+  }
+  const base = Math.floor(limit / brokerCount);
+  const remainder = limit % brokerCount;
+  return base + (brokerIndex < remainder ? 1 : 0);
 }
 
 /** FNV-1a-64 over the UTF-8 bytes of `text`. */
@@ -700,6 +805,79 @@ export function loadGrantQuota(stateDir) {
 
 export function saveGrantQuota(stateDir, store) {
   atomicWriteJson(grantQuotaPath(stateDir), validateState(store));
+}
+
+function validatePartitionManifest(raw, config = null) {
+  assertObject(raw, "grant quota partition manifest");
+  assertExactKeys(raw, PARTITION_MANIFEST_KEYS, "grant quota partition manifest");
+  if (raw.format !== GRANT_PARTITION_FORMAT) corruptState("unsupported partition manifest format");
+  if (
+    !isSafeInteger(raw.broker_count) ||
+    raw.broker_count < 1 ||
+    raw.broker_count > GRANT_LIMITS.partition_max_brokers
+  ) {
+    corruptState("partition manifest broker_count is invalid");
+  }
+  if (!isSafeInteger(raw.broker_index) || raw.broker_index < 0 || raw.broker_index >= raw.broker_count) {
+    corruptState("partition manifest broker_index is invalid");
+  }
+  if (raw.realm !== null && (typeof raw.realm !== "string" || raw.realm.length === 0 || raw.realm.length > 64)) {
+    corruptState("partition manifest realm is invalid");
+  }
+  stateTimestamp(raw.created_at, "partition manifest created_at");
+  stateTimestamp(raw.updated_at, "partition manifest updated_at");
+  if (config !== null) {
+    if (
+      raw.broker_count !== config.partition.broker_count ||
+      raw.broker_index !== config.partition.broker_index
+    ) {
+      fail(
+        "E_POLICY",
+        "quota_partition_mismatch",
+        `partitioned store is broker ${raw.broker_index}/${raw.broker_count}, config is ${config.partition.broker_index}/${config.partition.broker_count}; rebasing requires a new directory`
+      );
+    }
+  }
+  return raw;
+}
+
+export function loadPartitionManifest(stateDir, config = null) {
+  const file = partitionManifestPath(stateDir);
+  if (!fs.existsSync(file)) {
+    unavailable("grant_quota_not_initialized", "partitioned grant quota store is not initialized", {
+      path: file,
+    });
+  }
+  let raw;
+  try {
+    raw = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (err) {
+    if (err.code === "ENOENT") {
+      unavailable("grant_quota_not_initialized", "partitioned grant quota store is not initialized", {
+        path: file,
+      });
+    }
+    corruptState(`cannot parse partition manifest: ${err.message}`);
+  }
+  return validatePartitionManifest(raw, config);
+}
+
+export function initPartitionStore(stateDir, config, { realm = null, now }) {
+  const at = normalizeNow(now);
+  if (fs.existsSync(partitionManifestPath(stateDir))) {
+    fail("E_POLICY", "grant_quota_exists", "partitioned grant quota store is already initialized");
+  }
+  const manifest = {
+    format: GRANT_PARTITION_FORMAT,
+    broker_count: config.partition.broker_count,
+    broker_index: config.partition.broker_index,
+    realm,
+    created_at: at.iso,
+    updated_at: at.iso,
+  };
+  saveGrantQuota(partitionDirPath(stateDir), newState({ realm, now: at.iso }));
+  atomicWriteJson(partitionManifestPath(stateDir), validatePartitionManifest(manifest));
+  return manifest;
 }
 
 export function acquireLockFile(
@@ -993,15 +1171,23 @@ export function checkGrantQuota(stateDir, request, options = {}) {
     return checkSharedGrantQuota(stateDir, config, req, limit, now, options);
   }
 
-  if (!fs.existsSync(stateDir)) {
-    unavailable("grant_quota_not_initialized", "grant quota store is not initialized", { path: stateDir });
+  let storeDir = stateDir;
+  let storeLimit = limit;
+  if (config.store.kind === "partitioned") {
+    const manifest = loadPartitionManifest(stateDir, config);
+    storeLimit = partitionShare(limit, manifest.broker_count, manifest.broker_index);
+    storeDir = partitionDirPath(stateDir);
   }
-  const lock = acquireGrantLock(stateDir, {
+
+  if (!fs.existsSync(storeDir)) {
+    unavailable("grant_quota_not_initialized", "grant quota store is not initialized", { path: storeDir });
+  }
+  const lock = acquireGrantLock(storeDir, {
     timeoutMs: options.lockTimeoutMs ?? GRANT_LIMITS.default_lock_timeout_ms,
     staleMs: options.lockStaleMs ?? GRANT_LIMITS.default_lock_stale_ms,
   });
   try {
-    const state = loadGrantQuota(stateDir);
+    const state = loadGrantQuota(storeDir);
     const lease = req.role_lease;
     const key = `grant:${req.grant_id}`;
     const bucket = state.buckets[key] ?? null;
@@ -1040,7 +1226,7 @@ export function checkGrantQuota(stateDir, request, options = {}) {
         incrementByCode(state, "E_UNAVAILABLE");
         auditDenial(state, now.iso, req, lease, "E_UNAVAILABLE", reason, retryAfter, "would_reject");
         state.updated_at = now.iso;
-        persist(state, stateDir, dryRun);
+        persist(state, storeDir, dryRun);
         const summary = grantSummary("observe", req, options);
         if (bucket) applyBucketToSummary(summary, bucket);
         summary.would_deny = true;
@@ -1050,7 +1236,7 @@ export function checkGrantQuota(stateDir, request, options = {}) {
       incrementByCode(state, "E_UNAVAILABLE");
       auditDenial(state, now.iso, req, lease, "E_UNAVAILABLE", reason, retryAfter, "reject");
       state.updated_at = now.iso;
-      persist(state, stateDir, dryRun);
+      persist(state, storeDir, dryRun);
       const summary = grantSummary("denied", req, options);
       if (bucket) applyBucketToSummary(summary, bucket);
       return makeDecision({
@@ -1064,7 +1250,7 @@ export function checkGrantQuota(stateDir, request, options = {}) {
       });
     }
 
-    const effectiveLimit = hasCurrentWindowBucket ? Math.min(bucket.limit, limit) : limit;
+    const effectiveLimit = hasCurrentWindowBucket ? Math.min(bucket.limit, storeLimit) : storeLimit;
     const used = hasCurrentWindowBucket ? bucket.used : 0;
 
     if (config.mode === "observe") {
@@ -1103,7 +1289,7 @@ export function checkGrantQuota(stateDir, request, options = {}) {
         );
       }
       state.updated_at = now.iso;
-      persist(state, stateDir, dryRun);
+      persist(state, storeDir, dryRun);
       const summary = grantSummary("observe", req, options);
       summary.role = lease.role;
       summary.role_epoch = lease.role_epoch;
@@ -1123,7 +1309,7 @@ export function checkGrantQuota(stateDir, request, options = {}) {
       incrementByCode(state, "E_RATE_LIMIT");
       auditDenial(state, now.iso, req, lease, "E_RATE_LIMIT", "grant_rate_limit_exceeded", retryAfter);
       state.updated_at = now.iso;
-      persist(state, stateDir, dryRun);
+      persist(state, storeDir, dryRun);
       const summary = grantSummary("denied", req, options);
       if (bucket) applyBucketToSummary(summary, bucket);
       summary.limit = effectiveLimit;
@@ -1156,7 +1342,7 @@ export function checkGrantQuota(stateDir, request, options = {}) {
     };
     state.counters.accepted += 1;
     state.updated_at = now.iso;
-    persist(state, stateDir, dryRun);
+    persist(state, storeDir, dryRun);
     const summary = grantSummary("allowed", req, options);
     applyBucketToSummary(summary, state.buckets[key]);
     summary.counted = !dryRun;
@@ -1273,6 +1459,23 @@ export function initGrantQuota(
       config_written: wroteConfig,
       store: "shared",
       shard_count: manifest.shard_count,
+      probe_status: "PASS",
+    };
+  }
+  if (normalized.store.kind === "partitioned") {
+    const manifest = initPartitionStore(stateDir, normalized, { realm, now: at.iso });
+    return {
+      ok: true,
+      op: "grant.init",
+      realm,
+      mode: normalized.mode,
+      window_ms: GRANT_WINDOW_MS,
+      absent: normalized.absent,
+      default_limit: normalized.default_limit,
+      config_written: wroteConfig,
+      store: "partitioned",
+      broker_count: manifest.broker_count,
+      broker_index: manifest.broker_index,
     };
   }
   const store = newState({ realm, now: at.iso });
@@ -1332,11 +1535,44 @@ function summarizeState(state) {
   };
 }
 
+function partitionManifestSummary(manifest) {
+  return {
+    format: manifest.format,
+    broker_count: manifest.broker_count,
+    broker_index: manifest.broker_index,
+    realm: manifest.realm,
+    created_at: manifest.created_at,
+    updated_at: manifest.updated_at,
+  };
+}
+
 export function reportGrantQuota(stateDir, { now = new Date().toISOString() } = {}) {
   const at = normalizeNow(now);
   const config = loadConfig(stateDir);
   if (config.store.kind === "shared") {
     return reportSharedGrantQuota(stateDir, config, { now: at.iso });
+  }
+  if (config.store.kind === "partitioned") {
+    const manifest = loadPartitionManifest(stateDir, config);
+    const state = loadGrantQuota(partitionDirPath(stateDir));
+    return {
+      ok: true,
+      ...summarizeState(state),
+      store: "partitioned",
+      partition: partitionManifestSummary(manifest),
+      config: {
+        mode: config.mode,
+        window_ms: GRANT_WINDOW_MS,
+        absent: config.absent,
+        default_limit: config.default_limit,
+        store: { kind: "partitioned" },
+        partition: {
+          broker_count: config.partition.broker_count,
+          broker_index: config.partition.broker_index,
+        },
+      },
+      now: at.iso,
+    };
   }
   const state = loadGrantQuota(stateDir);
   return {
@@ -1359,6 +1595,17 @@ export function showGrantQuota(stateDir, { now = new Date().toISOString() } = {}
   if (config.store.kind === "shared") {
     return showSharedGrantQuota(stateDir, config, { now: at.iso });
   }
+  if (config.store.kind === "partitioned") {
+    const manifest = loadPartitionManifest(stateDir, config);
+    const state = loadGrantQuota(partitionDirPath(stateDir));
+    return {
+      ok: true,
+      config: serializeConfig(config),
+      state: { ...summarizeState(state), store: "partitioned" },
+      partition: partitionManifestSummary(manifest),
+      now: at.iso,
+    };
+  }
   const state = loadGrantQuota(stateDir);
   return {
     ok: true,
@@ -1373,6 +1620,23 @@ export function verifyGrantQuota(stateDir) {
   if (config.store.kind === "shared") {
     return verifySharedGrantQuota(stateDir, config);
   }
+  if (config.store.kind === "partitioned") {
+    const manifest = loadPartitionManifest(stateDir, config);
+    const state = loadGrantQuota(partitionDirPath(stateDir));
+    return {
+      ok: true,
+      valid: true,
+      store: "partitioned",
+      mode: config.mode,
+      window_ms: GRANT_WINDOW_MS,
+      absent: config.absent,
+      realm: manifest.realm,
+      broker_count: manifest.broker_count,
+      broker_index: manifest.broker_index,
+      buckets: Object.keys(state.buckets).length,
+      audit: state.audit.length,
+    };
+  }
   const state = loadGrantQuota(stateDir);
   return {
     ok: true,
@@ -1386,6 +1650,24 @@ export function verifyGrantQuota(stateDir) {
   };
 }
 
+export function probeGrantQuotaStore(
+  stateDir,
+  { scope = "same-host", peer = null, now = new Date().toISOString() } = {}
+) {
+  if (typeof stateDir !== "string" || stateDir.length === 0) {
+    fail("E_PROTO", "invalid_state_dir", "grant quota state directory is required");
+  }
+  if (scope !== "same-host" && scope !== "multi-host") {
+    fail("E_PROTO", "invalid_probe_scope", "probe scope must be same-host or multi-host");
+  }
+  if (peer !== null && (typeof peer !== "string" || peer.length === 0 || peer.length > 255)) {
+    fail("E_PROTO", "invalid_probe_peer", "probe peer must be a non-empty string");
+  }
+  const at = normalizeNow(now);
+  const result = runVolumeProbe(sharedDirPath(stateDir), { scope });
+  return { ok: result.status === "PASS", op: "grant.probe", scope, peer, ...result, now: at.iso };
+}
+
 export function runGrantQuotaOp(stateDir, op, params = {}) {
   switch (op) {
     case "init":
@@ -1394,6 +1676,12 @@ export function runGrantQuotaOp(stateDir, op, params = {}) {
         now: params.now ?? new Date().toISOString(),
         config: params.config ?? null,
         mode: params.mode ?? null,
+      });
+    case "probe":
+      return probeGrantQuotaStore(stateDir, {
+        scope: params.scope ?? "same-host",
+        peer: params.peer ?? null,
+        now: params.now ?? new Date().toISOString(),
       });
     case "report":
       return reportGrantQuota(stateDir, { now: params.now ?? new Date().toISOString() });
