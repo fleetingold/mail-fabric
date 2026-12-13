@@ -452,6 +452,27 @@ fn revoke_binds_grant(grant: &Map<String, Value>, revoke: &Map<String, Value>) -
         .all(|key| grant.get(*key) == revoke.get(*key))
 }
 
+/// Verify one stored grant/revoke record signature against the pinned issuer
+/// RIK. This is the same check the inbound verifier and the confirmation path
+/// use; it is exposed for the offline bundle import/export CLI.
+pub fn verify_peer_record_signature(
+    pinned: &RealmTrust,
+    record: &Map<String, Value>,
+    grant: bool,
+) -> bool {
+    verify_signature(
+        pinned,
+        record,
+        if grant { &GRANT_BODY_KEYS } else { &REVOKE_BODY_KEYS },
+    )
+}
+
+/// True when the revoke record's realm/role tuple matches the grant record.
+/// A revoke that does not bind the grant is never treated as valid.
+pub fn grant_revoke_binds(grant: &Map<String, Value>, revoke: &Map<String, Value>) -> bool {
+    revoke_binds_grant(grant, revoke)
+}
+
 fn record_topics(record: &Map<String, Value>) -> Vec<&str> {
     record
         .get("topics")

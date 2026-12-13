@@ -1,0 +1,40 @@
+{
+  "bundle_id": "bundle-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+  "created_at": "2026-12-13T04:00:00.000Z",
+  "expires_at": "2026-12-14T04:00:00.000Z",
+  "format": "mf-rik-bundle/1",
+  "grants": [
+    {
+      "from_principal": null,
+      "from_realm": "win-a",
+      "from_role": "main",
+      "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f82",
+      "issued_at": "2026-12-13T03:00:00.000Z",
+      "registry_epoch": 12,
+      "role_epoch": 7,
+      "sig": {
+        "alg": "Ed25519",
+        "key_id": "rik-win-a-1",
+        "value": "U4Wheyv0Bikld7Ab9iBobKN4dnAizCF1dY2q3G2i-VwrbUWRWElCI5Zg19tPUvpFbrg52gPQw1Hzn2pW4x8GAg"
+      },
+      "to_realm": "win-b",
+      "to_role": "main",
+      "topics": [
+        "task",
+        "info"
+      ],
+      "type": "role-grant",
+      "v": 0,
+      "valid_from": "2026-12-13T03:00:00.000Z",
+      "valid_until": "2026-12-13T03:30:00.000Z"
+    }
+  ],
+  "realm": "win-b",
+  "revokes": [],
+  "sig": {
+    "alg": "Ed25519",
+    "key_id": "rik-win-b-1",
+    "value": "VYL3d8HraH_lGDl0PZLDEai7hGTiCRtY1XxKou_szwTdqn4Fe_cxkomDZRVh9oPgRFy1PC4CEqXYVblats7xAQ"
+  },
+  "signer_realm": "win-b"
+}

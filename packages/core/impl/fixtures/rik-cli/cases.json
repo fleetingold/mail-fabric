@@ -1,0 +1,390 @@
+{
+  "cases": [
+    {
+      "bundle": "bundle-grant-valid.json",
+      "command": "grant-import",
+      "crypto": {
+        "bundle_sig": true,
+        "records_sig": true
+      },
+      "expected": {
+        "changed": true,
+        "counts": {
+          "grants_added": 1
+        },
+        "ok": true
+      },
+      "name": "grant-valid"
+    },
+    {
+      "bundle": "bundle-grant-valid.json",
+      "command": "grant-import",
+      "dry_run": true,
+      "expected": {
+        "applied": false,
+        "changed": true,
+        "ok": true
+      },
+      "name": "grant-valid-dry-run"
+    },
+    {
+      "bundle": "bundle-grant-principal.json",
+      "command": "grant-import",
+      "crypto": {
+        "bundle_sig": true,
+        "records_sig": true
+      },
+      "expected": {
+        "changed": true,
+        "counts": {
+          "grants_added": 1
+        },
+        "ok": true
+      },
+      "name": "grant-principal"
+    },
+    {
+      "bundle": "bundle-grant-duplicate.json",
+      "command": "grant-import",
+      "crypto": {
+        "bundle_sig": true,
+        "records_sig": true
+      },
+      "expected": {
+        "changed": true,
+        "counts": {
+          "grants_added": 1,
+          "grants_duplicate": 1
+        },
+        "ok": true
+      },
+      "name": "grant-duplicate"
+    },
+    {
+      "bundle": "bundle-grant-duplicate-conflict.json",
+      "command": "grant-import",
+      "expected": {
+        "code": "E_PROTO",
+        "ok": false,
+        "reason": "bundle_duplicate_conflict"
+      },
+      "name": "grant-duplicate-conflict"
+    },
+    {
+      "bundle": "bundle-grant-forged-bundle.json",
+      "command": "grant-import",
+      "crypto": {
+        "bundle_sig": false,
+        "records_sig": true
+      },
+      "expected": {
+        "code": "E_REALM_DENIED",
+        "ok": false,
+        "reason": "bundle_signature_invalid"
+      },
+      "name": "grant-forged-bundle"
+    },
+    {
+      "bundle": "bundle-grant-forged-record.json",
+      "command": "grant-import",
+      "crypto": {
+        "bundle_sig": true,
+        "records_sig": false
+      },
+      "expected": {
+        "code": "E_REALM_DENIED",
+        "ok": false,
+        "reason": "grant_signature_invalid"
+      },
+      "name": "grant-forged-record"
+    },
+    {
+      "bundle": "bundle-grant-tampered-record.json",
+      "command": "grant-import",
+      "crypto": {
+        "bundle_sig": true,
+        "records_sig": false
+      },
+      "expected": {
+        "code": "E_REALM_DENIED",
+        "ok": false,
+        "reason": "grant_signature_invalid"
+      },
+      "name": "grant-tampered-record"
+    },
+    {
+      "bundle": "bundle-grant-expired-window.json",
+      "command": "grant-import",
+      "crypto": {
+        "bundle_sig": true,
+        "records_sig": true
+      },
+      "expected": {
+        "code": "E_POLICY",
+        "ok": false,
+        "reason": "grant_expired"
+      },
+      "name": "grant-expired-window"
+    },
+    {
+      "bundle": "bundle-grant-foreign-target.json",
+      "command": "grant-import",
+      "crypto": {
+        "bundle_sig": true,
+        "records_sig": true
+      },
+      "expected": {
+        "code": "E_REALM_DENIED",
+        "ok": false,
+        "reason": "grant_target_mismatch"
+      },
+      "name": "grant-foreign-target"
+    },
+    {
+      "bundle": "bundle-grant-unpinned-issuer.json",
+      "command": "grant-import",
+      "expected": {
+        "code": "E_REALM_DENIED",
+        "ok": false,
+        "reason": "grant_issuer_unpinned"
+      },
+      "name": "grant-unpinned-issuer"
+    },
+    {
+      "bundle": "bundle-expired.json",
+      "command": "grant-import",
+      "crypto": {
+        "bundle_sig": true,
+        "records_sig": true
+      },
+      "expected": {
+        "code": "E_POLICY",
+        "ok": false,
+        "reason": "bundle_expired"
+      },
+      "name": "bundle-expired"
+    },
+    {
+      "bundle": "bundle-foreign-realm.json",
+      "command": "grant-import",
+      "crypto": {
+        "bundle_sig": true,
+        "records_sig": true
+      },
+      "expected": {
+        "code": "E_POLICY",
+        "ok": false,
+        "reason": "bundle_realm_mismatch"
+      },
+      "name": "bundle-foreign-realm"
+    },
+    {
+      "bundle": "bundle-unpinned-signer.json",
+      "command": "grant-import",
+      "expected": {
+        "code": "E_REALM_DENIED",
+        "ok": false,
+        "reason": "bundle_signer_unpinned"
+      },
+      "name": "bundle-unpinned-signer"
+    },
+    {
+      "bundle": "bundle-corrupt.json",
+      "command": "grant-import",
+      "expected": {
+        "code": "E_PROTO",
+        "ok": false,
+        "reason": "bundle_json"
+      },
+      "name": "bundle-corrupt"
+    },
+    {
+      "bundle": "bundle-duplicate-key.json",
+      "command": "grant-import",
+      "expected": {
+        "code": "E_PROTO",
+        "ok": false,
+        "reason": "bundle_json"
+      },
+      "name": "bundle-duplicate-key"
+    },
+    {
+      "bundle": "bundle-revoke-valid.json",
+      "command": "grant-import",
+      "expected": {
+        "code": "E_PROTO",
+        "ok": false,
+        "reason": "bundle_scope"
+      },
+      "name": "bundle-scope"
+    },
+    {
+      "bundle": "bundle-grant-epoch-7.json",
+      "command": "grant-import",
+      "crypto": {
+        "bundle_sig": true,
+        "records_sig": true
+      },
+      "expected": {
+        "code": "E_FENCE_STALE",
+        "ok": false,
+        "reason": "grant_epoch_rollback"
+      },
+      "name": "grant-epoch-rollback",
+      "setup_store": "store-epoch-8.json"
+    },
+    {
+      "bundle": "bundle-revoke-valid.json",
+      "command": "revoke-import",
+      "crypto": {
+        "bundle_sig": true,
+        "records_sig": true
+      },
+      "expected": {
+        "changed": true,
+        "counts": {
+          "revokes_added": 1
+        },
+        "ok": true
+      },
+      "name": "revoke-valid",
+      "setup_store": "store-grant-only.json",
+      "verify": {
+        "allowed": false,
+        "code": "E_REALM_DENIED",
+        "envelope": {
+          "body": "anchor",
+          "body_type": "text/plain",
+          "expires_at": "2026-12-20T04:00:00.000Z",
+          "from": {
+            "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+            "key_id": "key-a",
+            "kind": "session",
+            "realm": "win-a"
+          },
+          "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72",
+          "issued_at": "2026-12-13T04:00:00.000Z",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+          "policy": {
+            "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80",
+            "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+            "registry_epoch": 12,
+            "role": "main",
+            "role_epoch": 7,
+            "topic_scope": [
+              "task"
+            ],
+            "v": 1
+          },
+          "seq": 1,
+          "to": {
+            "id": "main",
+            "kind": "role",
+            "realm": "win-b"
+          },
+          "topic": "task",
+          "v": 0
+        },
+        "reason": "grant_revoked"
+      }
+    },
+    {
+      "bundle": "bundle-revoke-forged.json",
+      "command": "revoke-import",
+      "crypto": {
+        "bundle_sig": true,
+        "records_sig": false
+      },
+      "expected": {
+        "code": "E_REALM_DENIED",
+        "ok": false,
+        "reason": "revoke_signature_invalid"
+      },
+      "name": "revoke-forged",
+      "setup_store": "store-grant-only.json"
+    },
+    {
+      "bundle": "bundle-grant-valid.json",
+      "command": "revoke-import",
+      "expected": {
+        "code": "E_PROTO",
+        "ok": false,
+        "reason": "bundle_scope"
+      },
+      "name": "revoke-scope"
+    },
+    {
+      "bundle": "bundle-grant-valid.json",
+      "command": "grant-import",
+      "crypto": {
+        "bundle_sig": true,
+        "records_sig": true
+      },
+      "expected": {
+        "changed": true,
+        "counts": {
+          "grants_added": 1
+        },
+        "ok": true
+      },
+      "name": "revoke-replay",
+      "setup_store": "store-revoke-only.json",
+      "verify": {
+        "allowed": false,
+        "code": "E_REALM_DENIED",
+        "envelope": {
+          "body": "anchor",
+          "body_type": "text/plain",
+          "expires_at": "2026-12-20T04:00:00.000Z",
+          "from": {
+            "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+            "key_id": "key-a",
+            "kind": "session",
+            "realm": "win-a"
+          },
+          "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f72",
+          "issued_at": "2026-12-13T04:00:00.000Z",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+          "policy": {
+            "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80",
+            "lease_id": "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+            "registry_epoch": 12,
+            "role": "main",
+            "role_epoch": 7,
+            "topic_scope": [
+              "task"
+            ],
+            "v": 1
+          },
+          "seq": 1,
+          "to": {
+            "id": "main",
+            "kind": "role",
+            "realm": "win-b"
+          },
+          "topic": "task",
+          "v": 0
+        },
+        "reason": "grant_revoked"
+      }
+    }
+  ],
+  "export": {
+    "bundle_id": "bundle-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+    "expires_at": "2026-12-14T04:00:00.000Z",
+    "now": "2026-12-13T04:00:00.000Z",
+    "out": "bundle-export-valid.json",
+    "store": "../cross-realm-rik/store-valid.json"
+  },
+  "export_revoke": {
+    "bundle_id": "bundle-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71",
+    "expires_at": "2026-12-14T04:00:00.000Z",
+    "now": "2026-12-13T04:00:00.000Z",
+    "out": "bundle-export-revoke.json",
+    "store": "../cross-realm-rik/store-revoked.json"
+  },
+  "format": "mf-rik-cli-cases/1",
+  "now": "2026-12-13T04:00:00.000Z",
+  "realm": "win-b",
+  "trust": "../cross-realm-rik/trust.json"
+}
