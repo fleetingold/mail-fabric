@@ -9,6 +9,8 @@ frozen P0/P1 paths and scripts still reference their current locations.
 |---|---|
 | [architecture-boundary-20261211.md](./architecture-boundary-20261211.md) | Core vs DSH adapter boundary and hard rules |
 | [integration-boundary-20261213.md](./integration-boundary-20261213.md) | DSH × Mail-Fabric integration ADR (A/B/C, truth sources, identity, phases, failure modes) |
+| [integration-decisions-20261213.md](./integration-decisions-20261213.md) | Accepted Q1–Q6 addendum: realm/SAK/direction/inbound/role/state decisions and bridge defaults |
+| [max-hardening-roadmap-20261213.md](./max-hardening-roadmap-20261213.md) | M1–M5 maximal hardening roadmap: worktrees, dependencies, risks, acceptance, rollback |
 | [repository-strategy-20261211.md](./repository-strategy-20261211.md) | Independent monorepo target and layout |
 | [open-source-plan-20261211.md](./open-source-plan-20261211.md) | M0–M5 open-source readiness plan |
 | [roadmap-20261212.md](./roadmap-20261212.md) | Current roadmap and next slices |
@@ -52,6 +54,7 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [registry-grant-lease-20261213.md](./registry-grant-lease-20261213.md) | Local grant/lease/registry store + CLI (Node/Go; Rust parity) |
 | [rust-registry-grant-lease-20261213.md](./rust-registry-grant-lease-20261213.md) | Rust registry/grant/lease slice (store, CLI, Node↔Rust fixture parity; no transport enforce/RIK) |
 | [rust-rik-cli-20261213.md](./rust-rik-cli-20261213.md) | Rust offline RIK grant/revoke bundle CLI (JCS+Ed25519 bundle, strict import, dedupe/idempotency/epoch fence/sticky revoke, dry-run, atomic write + audit; no wire/protocol change) |
+| [rik-wire-design-20261213.md](./rik-wire-design-20261213.md) | RIK wire first-slice design: bundle-carried grant/revoke announcements, auto-import, dedup/replay/sync, off→observe→enforce migration (design only) |
 | [toolchain-conformance-20261211.md](./toolchain-conformance-20261211.md) | Post-freeze toolchain conformance |
 | [l2-conformance-20261211.md](./l2-conformance-20261211.md) | L2 behavior slice |
 | [l3-close-20261211.md](./l3-close-20261211.md) | L3 security/state-machine close-out |
