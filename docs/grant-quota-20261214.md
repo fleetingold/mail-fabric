@@ -5,6 +5,14 @@ Status: **implemented locally, not pushed; no wire, no transport wiring, no
 @ `2b5f063`; worktree `..\mail-fabric-m2-grant-quota`; branch
 `feat/m2-grant-quota`. Node + Go; Rust is deliberately deferred.
 
+> **Postscript (M2.3, branch `feat/m23-shared-shard`, commit `5f1bef9`):**
+> Shape B same-host shared shards are now implemented for Node and Go, and Rust
+> has a local Shape A grant layer with Node/Go parity. See
+> `docs/m23-shared-shard-20261214.md`. The M2.2 statements below describe the
+> Shape A slice as it was merged; the "not implemented"/"deferred" limitations
+> are superseded for Node/Go Shape B and Rust local Shape A, while Shape C/D,
+> the signed field and transport wiring remain out of scope.
+
 Scope: M2.2 of `docs/max-hardening-roadmap-20261213.md`, following
 `docs/quota-distributed-design-20261213.md` §3 and deployment Shape A (§4 A):
 

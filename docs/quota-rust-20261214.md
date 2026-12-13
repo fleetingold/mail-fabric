@@ -4,6 +4,12 @@ Status: **implemented locally, not pushed**. Base `9e6df5f` (local master);
 worktree `..\mail-fabric-m2-rust-quota`, branch `feat/m2-rust-quota`. WIP design
 commit `d124f96`; the implementation is the branch head on top of it.
 
+> **Postscript (M2.3, branch `feat/m23-shared-shard`, commit `5f1bef9`):** the
+> separate local per-grant grant-quota layer (`grant-quota.json`,
+> `grant-quota-config.json`, `mf-quota grant-*`) is now implemented in Rust with
+> Node/Go parity; the five-dimension quota described here is unchanged. See
+> `docs/m23-shared-shard-20261214.md`.
+
 Scope matches the M2 Q1 dispatch and `docs/quota-distributed-design-20261213.md`
 §8: the existing local five-dimension quota (`quota.json` / `quota-config.json`)
 plus the `mf-quota` CLI in Rust. **No** wire/transport gate, no protocol/spec
