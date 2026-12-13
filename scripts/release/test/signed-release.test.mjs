@@ -204,6 +204,7 @@ test("a committed public key verifies the signature and the policy key id pins i
     };
     const policyPath = path.join(dir, "committed-key-policy.json");
     fs.writeFileSync(policyPath, `${JSON.stringify(policy, null, 2)}\n`);
+    const reportPath = path.join(dir, "provenance.verify.json");
 
     let result = run("provenance.mjs", [
       "verify",
@@ -216,9 +217,15 @@ test("a committed public key verifies the signature and the policy key id pins i
       "--dir",
       artifactDir,
       "--public-release",
+      "--out",
+      reportPath,
     ]);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.match(result.stdout, /signature: VERIFIED/);
+    const report = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+    assert.equal(report.result, "pass");
+    assert.equal(report.signature.verified, true);
+    assert.equal(report.signature.keyId, keys.keyId);
 
     policy.releaseKey.keyId = `sha256:${"0".repeat(64)}`;
     fs.writeFileSync(policyPath, `${JSON.stringify(policy, null, 2)}\n`);
