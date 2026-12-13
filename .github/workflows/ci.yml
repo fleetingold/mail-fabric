@@ -197,6 +197,14 @@ jobs:
             --out "$RUNNER_TEMP/release-smoke/provenance.intoto.json"
           node scripts/release/provenance.mjs generate-key \
             --out "$RUNNER_TEMP/provenance-test-key"
+          # The unsigned artifact set must fail the public-release gate.
+          if node scripts/release/provenance.mjs verify \
+            --statement "$RUNNER_TEMP/release-smoke/provenance.intoto.json" \
+            --dir "$RUNNER_TEMP/release-smoke" \
+            --public-release; then
+            echo "unsigned provenance unexpectedly passed the public-release gate" >&2
+            exit 1
+          fi
           node scripts/release/provenance.mjs sign \
             --statement "$RUNNER_TEMP/release-smoke/provenance.intoto.json" \
             --key "$RUNNER_TEMP/provenance-test-key/provenance-test-key.pem" \
@@ -206,6 +214,7 @@ jobs:
             --signature "$RUNNER_TEMP/release-smoke/provenance.dsse.json" \
             --public-key "$RUNNER_TEMP/provenance-test-key/provenance-test-key.pub.pem" \
             --dir "$RUNNER_TEMP/release-smoke" \
+            --public-release \
             --require-signature
           node scripts/release/checksums.mjs --dir "$RUNNER_TEMP/release-smoke"
           node scripts/release/checksums.mjs --dir "$RUNNER_TEMP/release-smoke" --verify
@@ -214,6 +223,7 @@ jobs:
             --signature "$RUNNER_TEMP/release-smoke/provenance.dsse.json" \
             --public-key "$RUNNER_TEMP/provenance-test-key/provenance-test-key.pub.pem" \
             --dir "$RUNNER_TEMP/release-smoke" \
+            --public-release \
             --require-signature
 
       - name: Unit-test the release scripts

@@ -5,6 +5,12 @@ executable, the release gate is blocking, and nothing was pushed, published or m
 public. Branch protection, secret scanning and the release environment remain
 owner/desktop actions (see §11).
 
+> **Superseding follow-up 2026-12-14 (M4.4):** signed provenance is now mandatory
+> and fail-closed for every release run. The optional/`UNSIGNED` path described in
+> this document is removed; see
+> [`docs/m4.4-signed-release-20261214.md`](./m4.4-signed-release-20261214.md) for
+> the default value, key configuration, public-key commit and rotation procedure.
+
 | Fact | Value |
 |---|---|
 | Base | `master` `5bf2ef9` (`docs: add public beta gate checklist`) |
@@ -119,36 +125,45 @@ excludes `impl/rust/target/` and `impl/go/bin/`; the guard enforces <= 5 MiB com
 <= 20 MiB unpacked and rejects build-output paths. Current tarball: **610,992 bytes,
 2,783,669 bytes unpacked, 276 files**.
 
-No signing, SLSA provenance or GitHub artifact attestation is configured yet; that is an
-owner decision before a public release.
+No signing, SLSA provenance or GitHub artifact attestation was configured at the
+time of this slice; that was an owner decision before a public release.
 
-> Follow-up 2026-12-14: [`docs/m4.1-release-security-20261214.md`](./m4.1-release-security-20261214.md)
+> Follow-up 2026-12-14 (M4.1): [`docs/m4.1-release-security-20261214.md`](./m4.1-release-security-20261214.md)
 > adds a local in-toto/SLSA v1 statement and DSSE Ed25519 policy. Production
-> signing remains unconfigured (no key was created); GitHub artifact attestation
+> signing was still unconfigured (no key was created); GitHub artifact attestation
 > is still not used.
+>
+> Follow-up 2026-12-14 (M4.4): signing is now **mandatory**, verified against the
+> public key committed at `scripts/release/keys/provenance-release.pub.pem`, and
+> a missing secret/key/signature fails the job. Key provisioning remains an owner
+> action. See [`docs/m4.4-signed-release-20261214.md`](./m4.4-signed-release-20261214.md).
 
 ## 6. Release workflow
 
 [`.github/workflows/release.yml`](../.github/workflows/release.yml) triggers on annotated
 `v<digit>*` tags and on manual dispatch (existing tag input). It has three jobs:
 
-1. `build-artifacts` (environment `release`): resolves/checks out the tag, checks version
+1. `build-artifacts` (environment `release`): resolves/checks out the tag, runs the
+   signed-release preflight (secret + committed public key), checks version
    surfaces and tag, runs the CI-level release gates (Node `npm run check` including Node
    L1, Go vet/test/build, Rust test/release build), builds the tarball and binaries,
-   renders notes, generates SBOM, generates + verifies checksums, writes a job summary and
-   uploads the artifacts (30-day retention).
+   renders notes, generates SBOM, creates and signs provenance, verifies the
+   signature against the committed public key, generates + verifies checksums,
+   asserts the signed report, writes a job summary and uploads the artifacts
+   (30-day retention).
 2. `dependency-gate`: `npm audit` (blocking), OSV npm+Rust (blocking), OSV Go (inventory
    report), `govulncheck` (blocking on called vulnerabilities), uploads the reports.
 3. `release-gate`: fails the workflow unless both jobs passed.
 
 The workflow has `permissions: contents: read`, uses no write-capable or publish
 secret and has **no** step that pushes, tags, publishes, creates a GitHub release or
-changes visibility. (The 2026-12-14 follow-up adds an optional read-only provenance
-signing secret; it is unconfigured by default.) A
+changes visibility. (The 2026-12-14 M4.4 follow-up requires a read-only provenance
+signing secret and a committed public key; there is no unsigned fallback.) A
 lightweight or mismatched tag fails before any artifact is produced. `environment: release`
 lets the owner require a reviewer; the environment is not a deployment target. The negative
 path was exercised locally: `verify-version.mjs --tag v0.1.0-alpha.1 --require-head` exits 1
-because that tag points at `8078329`, not the worktree HEAD.
+because that tag points at `8078329`, not the worktree HEAD; the signed-release
+negative paths are listed in the M4.4 document.
 
 Not executed on GitHub in this worktree (no push). Locally simulated: npm tarball, six Go
 cross-built binaries, Rust release build, notes, SBOM and checksums all produced; checksums
@@ -271,6 +286,10 @@ CI Go build uses `go-version-file` (1.24); the vulnerability job uses Go `stable
   builds the Linux binary on `ubuntu-latest`.
 - `cargo audit` is not installed; OSV/RustSec is the substitute. No history secret scan was
   run. No tag signing or artifact attestation is configured.
+- The M4.4 signed-release path was not executed on GitHub and no production key
+  exists in this branch. The workflow is fail-closed until the owner commits the
+  public key and provisions the `release` environment secret; see
+  [`docs/m4.4-signed-release-20261214.md`](./m4.4-signed-release-20261214.md).
 - SBOM licenses are `NOASSERTION`; npm/Go dependency edges are flat.
 - Branch protection, the `release` environment, secret scanning/push protection and
   Dependabot are settings that only the owner/desktop can apply. Remote verification
@@ -287,18 +306,26 @@ CI Go build uses `go-version-file` (1.24); the vulnerability job uses Go `stable
 2. Create the `release` environment with a required reviewer (tag builds wait for approval).
 3. Enable GitHub secret scanning + push protection, or record the private-repo plan gap;
    enable Dependabot alerts/security updates.
-4. Decide signed tags and artifact attestations; pin Actions to commit SHAs before public
+4. Provision the signed-release key (owner action): generate the Ed25519 key
+   outside the repository, commit only
+   `scripts/release/keys/provenance-release.pub.pem` plus its
+   `releaseKey.keyId`, and set the `release` environment secret
+   `RELEASE_PROVENANCE_KEY`. The workflow fails closed until this is done. See
+   [`docs/m4.4-signed-release-20261214.md`](./m4.4-signed-release-20261214.md).
+5. Decide signed tags and artifact attestations; pin Actions to commit SHAs before public
    beta (current workflows follow the repository's tag-pinned convention).
-5. Triage the 3 Rust advisories and the 55 Go lockfile advisories; update dependencies in
+6. Triage the 3 Rust advisories and the 55 Go lockfile advisories; update dependencies in
    a separate worktree and re-run govulncheck/OSV.
-6. Approve any push, public switch, npm publish or GitHub release separately. None is done
+7. Approve any push, public switch, npm publish or GitHub release separately. None is done
    by this branch or by `release.yml`.
 
 ## 12. Rollback
 
 - Content: revert the release-engineering commit(s); `dist/` is gitignored and can be
   deleted; the worktree can be removed with `git worktree remove <path>` after archiving
-  evidence. No remote state was created.
+  evidence. No remote state was created. For the M4.4 signed-release changes, revert
+  the implementation/doc commit and remove the committed public key; the environment
+  secret is owner-managed and is not changed by a revert.
 - If a release workflow run exists later: cancel the run and delete its artifacts. Nothing
   was published, so there is no registry/release to roll back.
 - GitHub settings: see the rollback section of `docs/branch-protection.md`

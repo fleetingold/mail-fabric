@@ -24,7 +24,14 @@
 //   node scripts/release/provenance.mjs verify --statement dist/provenance.intoto.json \
 //     --signature dist/provenance.dsse.json --public-key <public-key.pem> --dir dist
 //   node scripts/release/provenance.mjs verify --statement dist/provenance.intoto.json \
-//     --dir dist --require-signature
+//     --dir dist --public-release
+//   node scripts/release/provenance.mjs public-key-path
+//   node scripts/release/provenance.mjs export-public --key <private-key.pem> \
+//     --out scripts/release/keys/provenance-release.pub.pem
+//
+// `--public-release` always requires a signature and, unless --public-key names
+// an explicit test key, verifies against the public key committed at the path
+// in the policy's `releaseKey.publicKeyPath`. A missing public key fails closed.
 //
 // Exit codes: 0 = pass, 1 = verification failure, 2 = usage/I/O/policy error.
 
@@ -115,6 +122,14 @@ function loadPolicy(file) {
     signature.requiredForInternalCandidate,
     "signature.requiredForInternalCandidate"
   );
+  if (signature.requiredForPublicRelease !== true) {
+    throw new Error("policy: signature.requiredForPublicRelease must be true");
+  }
+  if (signature.requiredForInternalCandidate !== true) {
+    throw new Error(
+      "policy: signature.requiredForInternalCandidate must be true; unsigned artifacts are not a release output"
+    );
+  }
   const productionStorage = requireArray(
     signature.productionKeyStorage,
     "signature.productionKeyStorage"
@@ -153,6 +168,38 @@ function loadPolicy(file) {
     throw new Error("policy: signature.testKey.explicitFlag must be --test-key");
   }
 
+  // The release trust anchor is the public key committed to the repository.
+  // The signing secret is only accepted when its signature verifies against
+  // this key; a missing or malformed in-repo key is a release blocker.
+  const releaseKey = policy.releaseKey ?? {};
+  const publicKeyPath = toPosix(
+    requireString(releaseKey.publicKeyPath, "releaseKey.publicKeyPath")
+  );
+  if (
+    path.posix.isAbsolute(publicKeyPath) ||
+    publicKeyPath.startsWith("../") ||
+    publicKeyPath.includes("/../")
+  ) {
+    throw new Error(
+      "policy: releaseKey.publicKeyPath must be a repository-relative path"
+    );
+  }
+  if (!publicKeyPath.startsWith("scripts/release/keys/")) {
+    throw new Error(
+      "policy: releaseKey.publicKeyPath must stay under scripts/release/keys/"
+    );
+  }
+  let releaseKeyId = null;
+  if (releaseKey.keyId !== null && releaseKey.keyId !== undefined) {
+    requireString(releaseKey.keyId, "releaseKey.keyId");
+    if (!/^sha256:[0-9a-f]{64}$/.test(releaseKey.keyId)) {
+      throw new Error(
+        "policy: releaseKey.keyId must be null or sha256:<64 lowercase hex>"
+      );
+    }
+    releaseKeyId = releaseKey.keyId;
+  }
+
   const artifacts = policy.artifacts ?? {};
   requireBoolean(
     artifacts.requireAtLeastOneSubject,
@@ -167,6 +214,11 @@ function loadPolicy(file) {
     verification.requireSignatureForPublicRelease,
     "verification.requireSignatureForPublicRelease"
   );
+  if (verification.requireSignatureForPublicRelease !== true) {
+    throw new Error(
+      "policy: verification.requireSignatureForPublicRelease must be true"
+    );
+  }
   requireArray(verification.checks, "verification.checks");
 
   return {
@@ -175,6 +227,7 @@ function loadPolicy(file) {
     statement,
     signature: { ...signature, keyIdPrefix },
     testKey: { ...testKey, filenamePattern: testKeyPattern },
+    releaseKey: { publicKeyPath, keyId: releaseKeyId },
     artifacts: { ...artifacts, auxiliaryFiles: auxiliary },
     verification,
   };
@@ -395,19 +448,7 @@ function statementShapeErrors(statement, loaded) {
   return errors;
 }
 
-function signStatement(options, loaded) {
-  const statementPath = path.resolve(options.statement);
-  if (!fs.existsSync(statementPath)) {
-    throw new Error(`statement not found: ${statementPath}`);
-  }
-  if (!/\.json$/i.test(statementPath)) {
-    throw new Error("statement must be a .json file");
-  }
-  const keyPath = path.resolve(options.key);
-  if (!fs.existsSync(keyPath)) {
-    throw new Error(`signing key not found: ${keyPath}`);
-  }
-
+function assertPrivateKeyAllowed(keyPath, options, loaded) {
   const keyRel = toPosix(path.relative(REPO_ROOT, keyPath));
   const inside = isInside(REPO_ROOT, keyPath);
   let tracked = false;
@@ -421,25 +462,40 @@ function signStatement(options, loaded) {
   }
   if (tracked) {
     throw new Error(
-      "refusing to sign with a private key tracked by git; production keys must come from a secret/KMS"
+      "refusing to use a private key tracked by git; production keys must come from a secret/KMS"
     );
   }
-  const pattern = globToRegExp(loaded.testKey.filenamePattern);
   if (inside && !options.testKey) {
     throw new Error(
-      "refusing to sign with a key inside the repository; use --test-key for a local test key"
+      "refusing to use a key inside the repository; use --test-key for a local test key"
     );
   }
   if (options.testKey) {
     if (!loaded.testKey.allowed) {
       throw new Error("policy forbids test keys");
     }
-    if (!pattern.test(path.basename(keyPath))) {
+    if (!globToRegExp(loaded.testKey.filenamePattern).test(path.basename(keyPath))) {
       throw new Error(
         `test key file name must match policy pattern ${loaded.testKey.filenamePattern}`
       );
     }
   }
+}
+
+function signStatement(options, loaded) {
+  const statementPath = path.resolve(options.statement);
+  if (!fs.existsSync(statementPath)) {
+    throw new Error(`statement not found: ${statementPath}`);
+  }
+  if (!/\.json$/i.test(statementPath)) {
+    throw new Error("statement must be a .json file");
+  }
+  const keyPath = path.resolve(options.key);
+  if (!fs.existsSync(keyPath)) {
+    throw new Error(`signing key not found: ${keyPath}`);
+  }
+
+  assertPrivateKeyAllowed(keyPath, options, loaded);
 
   const privateKey = readPrivateKey(keyPath);
   const publicKey = crypto.createPublicKey(privateKey);
@@ -474,6 +530,45 @@ function signStatement(options, loaded) {
   };
 }
 
+function exportPublicKey(options, loaded) {
+  if (options.key === undefined) {
+    throw new Error("export-public requires --key");
+  }
+  if (options.out === undefined) {
+    throw new Error("export-public requires --out");
+  }
+  const keyPath = path.resolve(options.key);
+  if (!fs.existsSync(keyPath)) {
+    throw new Error(`private key not found: ${keyPath}`);
+  }
+  assertPrivateKeyAllowed(keyPath, options, loaded);
+
+  const privateKey = readPrivateKey(keyPath);
+  const publicKey = crypto.createPublicKey(privateKey);
+  const out = path.resolve(options.out);
+  if (isInside(REPO_ROOT, out)) {
+    const rel = toPosix(path.relative(REPO_ROOT, out));
+    if (rel !== loaded.releaseKey.publicKeyPath) {
+      throw new Error(
+        `refusing to write a public key to ${rel}; policy expects ${loaded.releaseKey.publicKeyPath}`
+      );
+    }
+  }
+  const keyId = publicKeyId(publicKey, loaded.signature.keyIdPrefix);
+  if (loaded.releaseKey.keyId !== null && keyId !== loaded.releaseKey.keyId) {
+    throw new Error(
+      `public key id ${keyId} does not match policy releaseKey.keyId ${loaded.releaseKey.keyId}`
+    );
+  }
+  writeText(out, publicKey.export({ type: "spki", format: "pem" }).toString());
+  return {
+    out,
+    keyId,
+    policy: repoRelative(loaded.path),
+    privateKeyPrinted: false,
+  };
+}
+
 function verifyStatement(options, loaded) {
   const statementPath = path.resolve(options.statement);
   if (!fs.existsSync(statementPath)) {
@@ -491,6 +586,34 @@ function verifyStatement(options, loaded) {
   }
 
   const errors = [];
+  if (options.publicRelease && options.key !== undefined) {
+    throw new Error(
+      "--public-release cannot be used with --key; pass --public-key or use the committed release key"
+    );
+  }
+
+  // Resolve the verification key before the signature check so a missing
+  // release key is a normal fail (exit 1 with a report), not an I/O crash.
+  let publicKeyPath = null;
+  let publicKeyIsPrivate = false;
+  if (options.publicKey !== undefined) {
+    publicKeyPath = path.resolve(options.publicKey);
+  } else if (options.publicRelease) {
+    publicKeyPath = path.join(REPO_ROOT, loaded.releaseKey.publicKeyPath);
+  } else if (options.key !== undefined) {
+    publicKeyPath = path.resolve(options.key);
+    publicKeyIsPrivate = true;
+  }
+  const usingPolicyKey =
+    options.publicRelease && options.publicKey === undefined;
+  if (publicKeyPath !== null && !fs.existsSync(publicKeyPath)) {
+    errors.push(
+      usingPolicyKey
+        ? `release public key not found: ${loaded.releaseKey.publicKeyPath}`
+        : `verification key not found: ${publicKeyPath}`
+    );
+  }
+
   if (statement._type !== loaded.statement.type) {
     errors.push(`statement type ${statement._type} != ${loaded.statement.type}`);
   }
@@ -592,10 +715,10 @@ function verifyStatement(options, loaded) {
           errors.push("signature payload does not match the statement file");
         }
         let publicKey = null;
-        if (options.publicKey) {
-          publicKey = readPublicKey(path.resolve(options.publicKey));
-        } else if (options.key) {
-          publicKey = crypto.createPublicKey(readPrivateKey(path.resolve(options.key)));
+        if (publicKeyPath !== null && fs.existsSync(publicKeyPath)) {
+          publicKey = publicKeyIsPrivate
+            ? crypto.createPublicKey(readPrivateKey(publicKeyPath))
+            : readPublicKey(publicKeyPath);
         }
         if (publicKey === null) {
           errors.push("--public-key or --key is required when a signature is present");
@@ -604,6 +727,15 @@ function verifyStatement(options, loaded) {
             publicKey,
             loaded.signature.keyIdPrefix
           );
+          if (
+            usingPolicyKey &&
+            loaded.releaseKey.keyId !== null &&
+            expectedKeyId !== loaded.releaseKey.keyId
+          ) {
+            errors.push(
+              `release key id ${expectedKeyId} != policy releaseKey.keyId ${loaded.releaseKey.keyId}`
+            );
+          }
           for (const entry of envelope.signatures) {
             if (entry.keyid !== expectedKeyId) {
               errors.push(`signature key id ${entry.keyid} != ${expectedKeyId}`);
@@ -686,7 +818,8 @@ function main(argv) {
   const [command, ...rest] = argv;
   if (!command || command === "--help" || command === "-h") {
     console.log(
-      "Usage: node scripts/release/provenance.mjs <create|sign|verify|generate-key|keyid> [options]"
+      "Usage: node scripts/release/provenance.mjs " +
+        "<create|sign|verify|generate-key|export-public|keyid|public-key-path> [options]"
     );
     return 0;
   }
@@ -763,7 +896,9 @@ function main(argv) {
 
   if (command === "verify") {
     if (opts.statement === undefined) throw new Error("verify requires --statement");
-    if (opts.publicRelease && loaded.verification.requireSignatureForPublicRelease) {
+    if (opts.publicRelease) {
+      // A public release is signed unconditionally; the policy gate below is
+      // validated as true, and no flag combination can turn this back off.
       opts.requireSignature = true;
     }
     const result = verifyStatement(opts, loaded);
@@ -789,7 +924,7 @@ function main(argv) {
               : "INVALID"
             : opts.requireSignature
               ? "MISSING (required)"
-              : "NOT_PRESENT (internal candidate)"
+              : "NOT_PRESENT (not a signed release)"
         }`
       );
       if (!result.ok) {
@@ -798,6 +933,24 @@ function main(argv) {
       console.log(`result: ${result.ok ? "PASS" : "FAIL"}`);
     }
     return result.ok ? 0 : 1;
+  }
+
+  if (command === "public-key-path") {
+    console.log(loaded.releaseKey.publicKeyPath);
+    return 0;
+  }
+
+  if (command === "export-public") {
+    const result = exportPublicKey(opts, loaded);
+    if (opts.json) printJson(result);
+    else {
+      console.log("mail-fabric release verification public key");
+      console.log(`public key: ${repoRelative(result.out)}`);
+      console.log(`key id: ${result.keyId}`);
+      console.log("private key: not printed");
+      console.log("result: PASS");
+    }
+    return 0;
   }
 
   if (command === "generate-key") {
@@ -846,6 +999,7 @@ if (invokedDirectly) {
 export {
   createStatement,
   dssePae,
+  exportPublicKey,
   generateKey,
   loadPolicy,
   publicKeyId,

@@ -1,6 +1,6 @@
 {
   "schema": "mf-artifact-provenance-policy/1",
-  "version": "2026-12-14.1",
+  "version": "2026-12-14.2",
   "reviewedAt": "2026-12-14",
   "owner": "mail-fabric release owner",
   "statement": {
@@ -15,7 +15,7 @@
     "algorithm": "Ed25519",
     "keyIdPrefix": "sha256:",
     "requiredForPublicRelease": true,
-    "requiredForInternalCandidate": false,
+    "requiredForInternalCandidate": true,
     "productionKeyStorage": [
       "GitHub environment secret, injected into the runner through an environment variable",
       "external KMS/HSM with an exported public key"
@@ -34,6 +34,10 @@
       "explicitFlag": "--test-key"
     }
   },
+  "releaseKey": {
+    "publicKeyPath": "scripts/release/keys/provenance-release.pub.pem",
+    "keyId": null
+  },
   "artifacts": {
     "requireAtLeastOneSubject": true,
     "auxiliaryFiles": [
@@ -47,6 +51,7 @@
     "requireSignatureForPublicRelease": true,
     "checks": [
       "DSSE signature over the in-toto statement",
+      "signature key id matches the public key committed to the repository",
       "statement subject type and predicate type match this policy",
       "every subject digest is recomputed from the artifact directory",
       "no artifact in the directory is missing from the statement or the auxiliary list",

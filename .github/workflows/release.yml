@@ -5,7 +5,7 @@ name: release
 # Boundaries (enforced by the steps below, not only by convention):
 #   * no `git push`, no tag creation, no GitHub release, no npm publish;
 #   * no repository visibility change;
-#   * only `contents: read` permission; the only secret read is the optional
+#   * only `contents: read` permission; the only secret read is the required
 #     provenance signing key (never printed, never uploaded);
 #   * artifacts are uploaded to the workflow run and expire after 30 days.
 #
@@ -15,14 +15,20 @@ name: release
 # finding exists. Unknown-severity advisories block unless the policy has an
 # unexpired exact-version allowlist entry.
 #
-# Provenance/signing:
+# Provenance/signing (fail-closed):
 #   * every run produces dist/provenance.intoto.json (in-toto/SLSA v1);
-#   * if RELEASE_PROVENANCE_KEY is configured, the statement is signed as a
-#     DSSE Ed25519 envelope and verified before checksums;
-#   * without that secret the artifact set is marked UNSIGNED (internal
-#     candidate). Set the repository variable MF_REQUIRE_SIGNED_RELEASE=true to
-#     fail closed instead;
+#   * RELEASE_PROVENANCE_KEY is required. The key is written to $RUNNER_TEMP
+#     with umask 077, used for one DSSE Ed25519 signature, and removed by an
+#     EXIT trap; it is never printed or uploaded;
+#   * the signature is verified against the public key committed at
+#     scripts/release/keys/provenance-release.pub.pem before checksums, so the
+#     signing secret alone cannot define the trust anchor;
+#   * a missing secret, a missing/malformed public key, a key-id mismatch or a
+#     bad signature fails the job. There is no UNSIGNED success path, for tag
+#     pushes or workflow_dispatch. MF_REQUIRE_SIGNED_RELEASE may be unset or
+#     "true"; any other value fails the preflight.
 #   * no private key is stored in the repository or written to an artifact.
+#     Key generation/storage/rotation: docs/m4.4-signed-release-20261214.md.
 
 on:
   push:
@@ -95,6 +101,29 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "24"
+
+      - name: Preflight signed-release configuration
+        shell: bash
+        env:
+          RELEASE_PROVENANCE_KEY: ${{ secrets.RELEASE_PROVENANCE_KEY }}
+          REQUIRE_SIGNED_RELEASE: ${{ vars.MF_REQUIRE_SIGNED_RELEASE }}
+        run: |
+          set -euo pipefail
+          if [ -n "${REQUIRE_SIGNED_RELEASE}" ] && [ "${REQUIRE_SIGNED_RELEASE}" != "true" ]; then
+            echo "signed provenance is mandatory; MF_REQUIRE_SIGNED_RELEASE must be unset or true" >&2
+            exit 1
+          fi
+          if [ -z "${RELEASE_PROVENANCE_KEY}" ]; then
+            echo "RELEASE_PROVENANCE_KEY is not configured; unsigned releases are refused" >&2
+            exit 1
+          fi
+          PUBLIC_KEY="$(node scripts/release/provenance.mjs public-key-path)"
+          if [ ! -f "${PUBLIC_KEY}" ]; then
+            echo "release public key is not committed at ${PUBLIC_KEY}" >&2
+            exit 1
+          fi
+          echo "signed release preflight: key configured; public key ${PUBLIC_KEY}"
+          node scripts/release/provenance.mjs keyid --public-key "${PUBLIC_KEY}"
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -212,42 +241,56 @@ jobs:
           REQUIRE_SIGNED_RELEASE: ${{ vars.MF_REQUIRE_SIGNED_RELEASE }}
         run: |
           set -euo pipefail
-          STATUS="dist/provenance.verify.json"
-          KEY=""
-          cleanup() { [ -z "${KEY}" ] || rm -f "${KEY}"; }
-          trap cleanup EXIT
-          if [ -n "${RELEASE_PROVENANCE_KEY}" ]; then
-            KEY="${RUNNER_TEMP}/mail-fabric-provenance-key.pem"
-            umask 077
-            printf '%s' "${RELEASE_PROVENANCE_KEY}" > "${KEY}"
-            node scripts/release/provenance.mjs sign \
-              --statement dist/provenance.intoto.json \
-              --key "${KEY}" \
-              --out dist/provenance.dsse.json
-            node scripts/release/provenance.mjs verify \
-              --statement dist/provenance.intoto.json \
-              --signature dist/provenance.dsse.json \
-              --key "${KEY}" \
-              --dir dist \
-              --require-signature \
-              --out "${STATUS}"
-            echo "SIGNED: provenance signature verified" >> "$GITHUB_STEP_SUMMARY"
-          elif [ "${REQUIRE_SIGNED_RELEASE}" = "true" ]; then
-            echo "RELEASE_PROVENANCE_KEY is not configured but MF_REQUIRE_SIGNED_RELEASE=true" >&2
+
+          # This step is the release gate, not an optional enhancement. The
+          # preflight already checked presence; repeat the checks so a direct
+          # run of this step (or an edited workflow) still fails closed.
+          if [ -n "${REQUIRE_SIGNED_RELEASE}" ] && [ "${REQUIRE_SIGNED_RELEASE}" != "true" ]; then
+            echo "signed provenance is mandatory; MF_REQUIRE_SIGNED_RELEASE must be unset or true" >&2
             exit 1
-          else
-            rm -f dist/provenance.dsse.json
-            node scripts/release/provenance.mjs verify \
-              --statement dist/provenance.intoto.json \
-              --dir dist \
-              --out "${STATUS}"
-            echo "UNSIGNED: internal candidate only; configure RELEASE_PROVENANCE_KEY before a public release" >> "$GITHUB_STEP_SUMMARY"
           fi
+          if [ -z "${RELEASE_PROVENANCE_KEY}" ]; then
+            echo "RELEASE_PROVENANCE_KEY is not configured; unsigned releases are refused" >&2
+            exit 1
+          fi
+
+          STATUS="dist/provenance.verify.json"
+          KEY="${RUNNER_TEMP}/mail-fabric-provenance-key.pem"
+          PUBLIC_KEY="$(node scripts/release/provenance.mjs public-key-path)"
+          cleanup() { rm -f "${KEY}"; }
+          trap cleanup EXIT
+
+          umask 077
+          printf '%s\n' "${RELEASE_PROVENANCE_KEY}" > "${KEY}"
+          node scripts/release/provenance.mjs sign \
+            --statement dist/provenance.intoto.json \
+            --key "${KEY}" \
+            --out dist/provenance.dsse.json
+          node scripts/release/provenance.mjs verify \
+            --statement dist/provenance.intoto.json \
+            --signature dist/provenance.dsse.json \
+            --dir dist \
+            --public-release \
+            --require-signature \
+            --out "${STATUS}"
+          KEY_ID="$(node scripts/release/provenance.mjs keyid --public-key "${PUBLIC_KEY}")"
+          echo "SIGNED: provenance signature verified against ${PUBLIC_KEY} (${KEY_ID})" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Generate and verify checksums
         run: |
           node scripts/release/checksums.mjs --dir dist
           node scripts/release/checksums.mjs --dir dist --verify
+
+      - name: Assert the provenance report is a verified signature
+        run: |
+          node -e '
+            const report = require("./dist/provenance.verify.json");
+            if (report.result !== "pass" || report.signature?.verified !== true) {
+              console.error("provenance report is not a verified signature");
+              process.exit(1);
+            }
+            console.log(`signed provenance report: PASS (${report.signature.keyId})`);
+          '
 
       - name: Write job summary
         shell: bash

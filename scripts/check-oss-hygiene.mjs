@@ -76,9 +76,16 @@ const SENSITIVE_FILES = Object.freeze([
   }),
   Object.freeze({
     id: "private-key-file",
-    test: (p) =>
-      /\.(pem|key|p12|pfx|kdbx|jks|keystore)$/i.test(p) ||
-      /(^|\/)id_(rsa|dsa|ecdsa|ed25519)(\.[a-z0-9]+)?$/i.test(p),
+    test: (p) => {
+      // A public key is not secret material and the release trust anchor is
+      // committed on purpose (scripts/release/keys/provenance-release.pub.pem).
+      // A PEM that still contains a PRIVATE KEY block is caught by SECRET_RULES.
+      if (/\.pub(\.pem)?$/i.test(path.posix.basename(p))) return false;
+      return (
+        /\.(pem|key|p12|pfx|kdbx|jks|keystore)$/i.test(p) ||
+        /(^|\/)id_(rsa|dsa|ecdsa|ed25519)(\.[a-z0-9]+)?$/i.test(p)
+      );
+    },
     reason: "private key or key store material",
   }),
   Object.freeze({
