@@ -127,7 +127,9 @@ Current guarantees and limits:
   (accepted + duplicate + replay) is measured in both directions; Node QUIC remains
   `NOT_IMPLEMENTED` and fails closed. See
   [`docs/go-quic-20261213.md`](docs/go-quic-20261213.md) and
-  [`docs/quic-spike-20261213.md`](docs/quic-spike-20261213.md).
+  [`docs/quic-spike-20261213.md`](docs/quic-spike-20261213.md). The experimental
+  optional `@matrixai/quic` Node binding was removed on 2026-12-13 after a
+  supply-chain review: [`docs/node-quic-supply-chain-review-20261213.md`](docs/node-quic-supply-chain-review-20261213.md).
 - Test certificates and keys are generated in temporary directories; no production key
   store, DPAPI or `.credentials.yaml` is read, and no private key is committed.
 - No production deployment, Windows service or systemd unit is provided.
