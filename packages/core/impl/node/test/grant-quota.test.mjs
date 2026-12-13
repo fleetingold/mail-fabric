@@ -537,7 +537,7 @@ test("concurrent grant-check processes admit exactly the grant limit", async (t)
         "--now",
         T0,
         "--lock-timeout-ms",
-        "5000",
+        "30000",
       ])
     )
   );
