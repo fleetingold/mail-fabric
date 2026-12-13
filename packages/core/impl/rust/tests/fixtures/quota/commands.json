@@ -1,0 +1,144 @@
+{
+  "generated_by": "packages/core/impl/node/src/quota-cli.mjs",
+  "note": "deterministic quota CLI sequence; stdout is compared byte for byte",
+  "commands": [
+    {
+      "args": [
+        "init",
+        "--realm",
+        "win-a",
+        "--now",
+        "2026-12-13T04:00:00.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"op\":\"quota.init\",\"realm\":\"win-a\",\"config_written\":true,\"dimensions\":[\"peer\",\"realm\",\"role\",\"topic\",\"principal\"],\"overrides\":0}\n"
+    },
+    {
+      "args": [
+        "check",
+        "--principal",
+        "alice",
+        "--now",
+        "2026-12-13T04:00:00.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"allowed\":true,\"decision\":\"allow\",\"code\":null,\"reason\":null,\"retryable\":false,\"retry_after_ms\":0,\"dry_run\":false,\"now\":\"2026-12-13T04:00:00.000Z\",\"counted\":[{\"dimension\":\"principal\",\"value\":\"alice\",\"rule_id\":\"principal:alice\",\"key\":\"principal:alice\",\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"remaining\":4}],\"denied_dimensions\":[]}\n"
+    },
+    {
+      "args": [
+        "check",
+        "--principal",
+        "alice",
+        "--now",
+        "2026-12-13T04:00:00.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"allowed\":true,\"decision\":\"allow\",\"code\":null,\"reason\":null,\"retryable\":false,\"retry_after_ms\":0,\"dry_run\":false,\"now\":\"2026-12-13T04:00:00.000Z\",\"counted\":[{\"dimension\":\"principal\",\"value\":\"alice\",\"rule_id\":\"principal:alice\",\"key\":\"principal:alice\",\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"remaining\":3}],\"denied_dimensions\":[]}\n"
+    },
+    {
+      "args": [
+        "check",
+        "--principal",
+        "alice",
+        "--now",
+        "2026-12-13T04:00:00.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"allowed\":true,\"decision\":\"allow\",\"code\":null,\"reason\":null,\"retryable\":false,\"retry_after_ms\":0,\"dry_run\":false,\"now\":\"2026-12-13T04:00:00.000Z\",\"counted\":[{\"dimension\":\"principal\",\"value\":\"alice\",\"rule_id\":\"principal:alice\",\"key\":\"principal:alice\",\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"remaining\":2}],\"denied_dimensions\":[]}\n"
+    },
+    {
+      "args": [
+        "check",
+        "--principal",
+        "alice",
+        "--now",
+        "2026-12-13T04:00:00.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"allowed\":true,\"decision\":\"allow\",\"code\":null,\"reason\":null,\"retryable\":false,\"retry_after_ms\":0,\"dry_run\":false,\"now\":\"2026-12-13T04:00:00.000Z\",\"counted\":[{\"dimension\":\"principal\",\"value\":\"alice\",\"rule_id\":\"principal:alice\",\"key\":\"principal:alice\",\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"remaining\":1}],\"denied_dimensions\":[]}\n"
+    },
+    {
+      "args": [
+        "check",
+        "--principal",
+        "alice",
+        "--now",
+        "2026-12-13T04:00:00.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"allowed\":true,\"decision\":\"allow\",\"code\":null,\"reason\":null,\"retryable\":false,\"retry_after_ms\":0,\"dry_run\":false,\"now\":\"2026-12-13T04:00:00.000Z\",\"counted\":[{\"dimension\":\"principal\",\"value\":\"alice\",\"rule_id\":\"principal:alice\",\"key\":\"principal:alice\",\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"remaining\":0}],\"denied_dimensions\":[]}\n"
+    },
+    {
+      "args": [
+        "check",
+        "--principal",
+        "alice",
+        "--now",
+        "2026-12-13T04:00:00.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"allowed\":false,\"decision\":\"reject\",\"code\":\"E_RATE_LIMIT\",\"reason\":\"rate_limit_exceeded\",\"retryable\":true,\"retry_after_ms\":2000,\"dimension\":\"principal\",\"rule_id\":\"principal:alice\",\"key\":\"principal:alice\",\"window_ms\":60000,\"limit\":30,\"burst\":5,\"denied_dimensions\":[\"principal\"],\"dry_run\":false,\"now\":\"2026-12-13T04:00:00.000Z\",\"counted\":[]}\n"
+    },
+    {
+      "args": [
+        "check",
+        "--peer",
+        "node-a",
+        "--role",
+        "main",
+        "--now",
+        "2026-12-13T04:00:00.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"allowed\":true,\"decision\":\"allow\",\"code\":null,\"reason\":null,\"retryable\":false,\"retry_after_ms\":0,\"dry_run\":false,\"now\":\"2026-12-13T04:00:00.000Z\",\"counted\":[{\"dimension\":\"peer\",\"value\":\"node-a\",\"rule_id\":\"peer:node-a\",\"key\":\"peer:node-a\",\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"remaining\":4},{\"dimension\":\"role\",\"value\":\"main\",\"rule_id\":\"role:main\",\"key\":\"role:main\",\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"remaining\":4}],\"denied_dimensions\":[]}\n"
+    },
+    {
+      "args": [
+        "check",
+        "--topic",
+        "task",
+        "--now",
+        "2026-12-13T04:00:00.000Z",
+        "--dry-run"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"allowed\":true,\"decision\":\"allow\",\"code\":null,\"reason\":null,\"retryable\":false,\"retry_after_ms\":0,\"dry_run\":true,\"now\":\"2026-12-13T04:00:00.000Z\",\"counted\":[{\"dimension\":\"topic\",\"value\":\"task\",\"rule_id\":\"topic:task\",\"key\":\"topic:task\",\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"remaining\":4}],\"denied_dimensions\":[]}\n"
+    },
+    {
+      "args": [
+        "check",
+        "--principal",
+        "alice",
+        "--now",
+        "2026-12-13T04:01:00.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"allowed\":true,\"decision\":\"allow\",\"code\":null,\"reason\":null,\"retryable\":false,\"retry_after_ms\":0,\"dry_run\":false,\"now\":\"2026-12-13T04:01:00.000Z\",\"counted\":[{\"dimension\":\"principal\",\"value\":\"alice\",\"rule_id\":\"principal:alice\",\"key\":\"principal:alice\",\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"remaining\":4}],\"denied_dimensions\":[]}\n"
+    },
+    {
+      "args": [
+        "report",
+        "--now",
+        "2026-12-13T04:01:00.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"quota\":\"mf-quota/1\",\"realm\":\"win-a\",\"updated_at\":\"2026-12-13T04:01:00.000Z\",\"buckets\":[{\"key\":\"peer:node-a\",\"dimension\":\"peer\",\"value\":\"node-a\",\"rule_id\":\"peer:node-a\",\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"remaining\":5,\"tokens_milli\":4000,\"last_refill_ms\":1797134400000,\"window_start_ms\":0,\"count\":0,\"updated_at\":\"2026-12-13T04:00:00.000Z\"},{\"key\":\"principal:alice\",\"dimension\":\"principal\",\"value\":\"alice\",\"rule_id\":\"principal:alice\",\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"remaining\":4,\"tokens_milli\":4000,\"last_refill_ms\":1797134460000,\"window_start_ms\":0,\"count\":0,\"updated_at\":\"2026-12-13T04:01:00.000Z\"},{\"key\":\"role:main\",\"dimension\":\"role\",\"value\":\"main\",\"rule_id\":\"role:main\",\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"remaining\":5,\"tokens_milli\":4000,\"last_refill_ms\":1797134400000,\"window_start_ms\":0,\"count\":0,\"updated_at\":\"2026-12-13T04:00:00.000Z\"}],\"counters\":{\"accepted\":7,\"rejected\":1,\"by_dimension\":{\"peer\":{\"accepted\":1,\"rejected\":0},\"principal\":{\"accepted\":6,\"rejected\":1},\"realm\":{\"accepted\":0,\"rejected\":0},\"role\":{\"accepted\":1,\"rejected\":0},\"topic\":{\"accepted\":0,\"rejected\":0}},\"by_rule\":{\"peer:node-a\":1,\"principal:alice\":7,\"role:main\":1},\"by_code\":{\"E_RATE_LIMIT\":1}},\"audit\":[{\"seq\":1,\"at\":\"2026-12-13T04:00:00.000Z\",\"op\":\"init\",\"decision\":null,\"code\":null,\"reason\":null,\"dimension\":null,\"rule_id\":null,\"key\":null,\"retry_after_ms\":null},{\"seq\":2,\"at\":\"2026-12-13T04:00:00.000Z\",\"op\":\"check\",\"decision\":\"reject\",\"code\":\"E_RATE_LIMIT\",\"reason\":\"rate_limit_exceeded\",\"dimension\":\"principal\",\"rule_id\":\"principal:alice\",\"key\":\"principal:alice\",\"retry_after_ms\":2000}],\"config\":{\"realm\":\"win-a\",\"dimensions\":{\"peer\":{\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"mode\":\"enforce\"},\"principal\":{\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"mode\":\"enforce\"},\"realm\":{\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"mode\":\"enforce\"},\"role\":{\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"mode\":\"enforce\"},\"topic\":{\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"mode\":\"enforce\"}},\"overrides\":[]}}\n"
+    },
+    {
+      "args": [
+        "show",
+        "--now",
+        "2026-12-13T04:01:00.000Z"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"config\":{\"quota\":\"mf-quota-config/1\",\"realm\":\"win-a\",\"dimensions\":{\"peer\":{\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"mode\":\"enforce\"},\"realm\":{\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"mode\":\"enforce\"},\"role\":{\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"mode\":\"enforce\"},\"topic\":{\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"mode\":\"enforce\"},\"principal\":{\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"mode\":\"enforce\"}},\"overrides\":[]},\"state\":{\"quota\":\"mf-quota/1\",\"realm\":\"win-a\",\"updated_at\":\"2026-12-13T04:01:00.000Z\",\"buckets\":[{\"key\":\"peer:node-a\",\"dimension\":\"peer\",\"value\":\"node-a\",\"rule_id\":\"peer:node-a\",\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"remaining\":5,\"tokens_milli\":4000,\"last_refill_ms\":1797134400000,\"window_start_ms\":0,\"count\":0,\"updated_at\":\"2026-12-13T04:00:00.000Z\"},{\"key\":\"principal:alice\",\"dimension\":\"principal\",\"value\":\"alice\",\"rule_id\":\"principal:alice\",\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"remaining\":4,\"tokens_milli\":4000,\"last_refill_ms\":1797134460000,\"window_start_ms\":0,\"count\":0,\"updated_at\":\"2026-12-13T04:01:00.000Z\"},{\"key\":\"role:main\",\"dimension\":\"role\",\"value\":\"main\",\"rule_id\":\"role:main\",\"algorithm\":\"token_bucket\",\"limit\":30,\"burst\":5,\"window_ms\":60000,\"remaining\":5,\"tokens_milli\":4000,\"last_refill_ms\":1797134400000,\"window_start_ms\":0,\"count\":0,\"updated_at\":\"2026-12-13T04:00:00.000Z\"}],\"counters\":{\"accepted\":7,\"rejected\":1,\"by_dimension\":{\"peer\":{\"accepted\":1,\"rejected\":0},\"principal\":{\"accepted\":6,\"rejected\":1},\"realm\":{\"accepted\":0,\"rejected\":0},\"role\":{\"accepted\":1,\"rejected\":0},\"topic\":{\"accepted\":0,\"rejected\":0}},\"by_rule\":{\"peer:node-a\":1,\"principal:alice\":7,\"role:main\":1},\"by_code\":{\"E_RATE_LIMIT\":1}},\"audit\":[{\"seq\":1,\"at\":\"2026-12-13T04:00:00.000Z\",\"op\":\"init\",\"decision\":null,\"code\":null,\"reason\":null,\"dimension\":null,\"rule_id\":null,\"key\":null,\"retry_after_ms\":null},{\"seq\":2,\"at\":\"2026-12-13T04:00:00.000Z\",\"op\":\"check\",\"decision\":\"reject\",\"code\":\"E_RATE_LIMIT\",\"reason\":\"rate_limit_exceeded\",\"dimension\":\"principal\",\"rule_id\":\"principal:alice\",\"key\":\"principal:alice\",\"retry_after_ms\":2000}]}}\n"
+    },
+    {
+      "args": [
+        "verify"
+      ],
+      "status": 0,
+      "stdout": "{\"ok\":true,\"valid\":true,\"realm\":\"win-a\",\"buckets\":3,\"overrides\":0,\"audit\":2}\n"
+    }
+  ]
+}
