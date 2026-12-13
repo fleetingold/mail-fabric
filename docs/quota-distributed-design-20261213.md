@@ -925,7 +925,7 @@ No new error code. The grant path reuses `E_RATE_LIMIT`, `E_UNAVAILABLE` and
 ### 15.5 Verification / rollback for this document
 
 ```powershell
-cd %USERPROFILE%\source\repos\mail-fabric-quota-dist
+cd <worktree>\mail-fabric-quota-dist
 git diff --stat 724bc27
 git diff 724bc27 -- spec packages/core/impl/node/src/transport packages/core/impl/rust/src/transport
 ```
