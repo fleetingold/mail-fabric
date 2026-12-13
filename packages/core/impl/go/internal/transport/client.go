@@ -63,6 +63,20 @@ func ConnectClientOpts(opts ClientOptions) (*Client, error) {
 	var conn net.Conn
 	var info endpointInfo
 	var tlsInfo map[string]any
+	var tlsConfig *tls.Config
+	var clientInfo map[string]any
+	tlsOverlay := parsed.Secure && !parsed.QUIC
+	if tlsOverlay {
+		// Validate CA/certificate/key material before dialing. A configuration
+		// error must be reported without opening a socket: a probe connection
+		// that is closed before the handshake would otherwise show up on the
+		// server as a TLS handshake EOF and be misattributed to the next
+		// caller (see TestMTLS).
+		tlsConfig, clientInfo, err = clientTLSConfig(opts.CAFile, opts.ServerName, opts.TLSCertFile, opts.TLSKeyFile)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if parsed.QUIC {
 		// The QUIC handshake is the TLS handshake; it must not be wrapped in
 		// tls.Client a second time. connectQUIC returns the live TLS facts.
@@ -79,13 +93,8 @@ func ConnectClientOpts(opts ClientOptions) (*Client, error) {
 		_ = conn.Close()
 		return nil, err
 	}
-	tlsOverlay := info.Secure && !info.QUIC
 	if tlsOverlay {
-		config, clientInfo, err := clientTLSConfig(opts.CAFile, opts.ServerName, opts.TLSCertFile, opts.TLSKeyFile)
-		if err != nil {
-			return closeOnError(err)
-		}
-		tlsConn := tls.Client(conn, config)
+		tlsConn := tls.Client(conn, tlsConfig)
 		if err := tlsHandshake(tlsConn, opts.Timeout); err != nil {
 			return closeOnError(&Error{Code: "E_TLS", Message: "TLS handshake failed: " + err.Error()})
 		}
@@ -129,12 +138,18 @@ func ConnectClientOpts(opts ClientOptions) (*Client, error) {
 		if tlsOverlay {
 			return closeOnError(&Error{Code: "E_TLS", Message: "TLS channel failed before hello: " + err.Error()})
 		}
+		if info.QUIC {
+			return closeOnError(quicChannelError(err))
+		}
 		return closeOnError(err)
 	}
 	raw, err := ReadFrame(conn)
 	if err != nil {
 		if tlsOverlay {
 			return closeOnError(&Error{Code: "E_TLS", Message: "TLS channel failed before hello: " + err.Error()})
+		}
+		if info.QUIC {
+			return closeOnError(quicChannelError(err))
 		}
 		return closeOnError(err)
 	}

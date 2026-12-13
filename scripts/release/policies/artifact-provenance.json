@@ -1,0 +1,61 @@
+{
+  "schema": "mf-artifact-provenance-policy/1",
+  "version": "2026-12-14.2",
+  "reviewedAt": "2026-12-14",
+  "owner": "mail-fabric release owner",
+  "statement": {
+    "type": "https://in-toto.io/Statement/v1",
+    "predicateType": "https://slsa.dev/provenance/v1",
+    "buildType": "https://mail-fabric.dev/buildtypes/release/v1",
+    "digestAlgorithm": "sha256"
+  },
+  "signature": {
+    "format": "DSSE",
+    "payloadType": "application/vnd.in-toto+json",
+    "algorithm": "Ed25519",
+    "keyIdPrefix": "sha256:",
+    "requiredForPublicRelease": true,
+    "requiredForInternalCandidate": true,
+    "productionKeyStorage": [
+      "GitHub environment secret, injected into the runner through an environment variable",
+      "external KMS/HSM with an exported public key"
+    ],
+    "forbiddenKeyStorage": [
+      "tracked repository files",
+      "workflow YAML",
+      "documentation and release notes",
+      "release artifacts"
+    ],
+    "testKey": {
+      "allowed": true,
+      "purpose": "local verification only; never a release signature",
+      "filenamePattern": "*test*key*.pem",
+      "mustBeUntracked": true,
+      "explicitFlag": "--test-key"
+    }
+  },
+  "releaseKey": {
+    "publicKeyPath": "scripts/release/keys/provenance-release.pub.pem",
+    "keyId": null
+  },
+  "artifacts": {
+    "requireAtLeastOneSubject": true,
+    "auxiliaryFiles": [
+      "SHA256SUMS",
+      "provenance.intoto.json",
+      "provenance.dsse.json",
+      "provenance.verify.json"
+    ]
+  },
+  "verification": {
+    "requireSignatureForPublicRelease": true,
+    "checks": [
+      "DSSE signature over the in-toto statement",
+      "signature key id matches the public key committed to the repository",
+      "statement subject type and predicate type match this policy",
+      "every subject digest is recomputed from the artifact directory",
+      "no artifact in the directory is missing from the statement or the auxiliary list",
+      "no duplicate or missing subject"
+    ]
+  }
+}

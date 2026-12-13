@@ -1,0 +1,48 @@
+{
+  "format": "mf-peer-grants/1",
+  "realm": "win-b",
+  "updated_at": "2026-12-13T04:00:00.000Z",
+  "grants": {
+    "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80": {
+      "type": "role-grant",
+      "v": 0,
+      "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80",
+      "from_realm": "win-a",
+      "to_realm": "win-b",
+      "from_role": "main",
+      "to_role": "main",
+      "topics": [
+        "task",
+        "info"
+      ],
+      "role_epoch": 7,
+      "registry_epoch": 12,
+      "from_principal": null,
+      "valid_from": "2026-12-13T03:00:00.000Z",
+      "valid_until": "2026-12-13T05:00:00.000Z",
+      "issued_at": "2026-12-13T03:00:00.000Z",
+      "sig": {
+        "alg": "Ed25519",
+        "key_id": "rik-win-a-1",
+        "value": "UcuKaDwSn6Y1LRuy1cM5Hi5wpDxWNCRxbWJL9lkieydZPM2lS8gHynZDxuygD41niofKYonSqKsP0mExCYlVAw"
+      }
+    }
+  },
+  "revokes": {
+    "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80": {
+      "type": "role-grant-revoke",
+      "v": 0,
+      "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80",
+      "from_realm": "win-a",
+      "to_realm": "win-b",
+      "from_role": "main",
+      "to_role": "main",
+      "revoked_at": "2026-12-13T04:00:00.000Z",
+      "sig": {
+        "alg": "Ed25519",
+        "key_id": "rik-win-a-1",
+        "value": "11O2lwue6c3DDWPb01TZkMFsr7CR8zhDF3rrOlVgzzDX3BihckcYMsrUsFFQidoh-H_h4uU1kxfRoxBWOp6DBg"
+      }
+    }
+  }
+}

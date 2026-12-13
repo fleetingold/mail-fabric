@@ -3,6 +3,8 @@
 
 use std::io::{Read, Write};
 
+use serde::Deserialize;
+use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -73,28 +75,37 @@ pub fn frame_type(body: &[u8]) -> String {
         .unwrap_or_default()
 }
 
-pub fn frame_envelope(body: &[u8]) -> Result<(Box<serde_json::value::RawValue>, i64)> {
-    let value: Value = serde_json::from_slice(body)
+#[derive(Deserialize)]
+struct EnvelopeFrame {
+    #[serde(rename = "type", default)]
+    frame_type: Option<Value>,
+    #[serde(default)]
+    stream_id: Option<Value>,
+    envelope: Option<Box<RawValue>>,
+}
+
+pub fn frame_envelope(body: &[u8]) -> Result<(Box<RawValue>, i64)> {
+    // Deserialize the envelope member into RawValue so the admission size check
+    // sees the transmitted UTF-8 length, not a re-serialization. The raw bytes
+    // are preserved for the journal and the signature/trust checks.
+    let frame: EnvelopeFrame = serde_json::from_slice(body)
         .map_err(|_| Error::proto("frame must be a JSON object"))?;
-    let frame_type = value.get("type").and_then(Value::as_str).unwrap_or("");
+    let frame_type = frame
+        .frame_type
+        .as_ref()
+        .and_then(Value::as_str)
+        .unwrap_or("");
     if frame_type != "envelope" {
         return Err(Error::new(
             "E_UNSUPPORTED",
             format!("unsupported frame type: {frame_type}"),
         ));
     }
-    let stream_id = value.get("stream_id").and_then(Value::as_i64).unwrap_or(0);
-    // Re-serialize only the envelope member; serde_json preserves object
-    // ordering but the envelope signature was already verified over JCS, not
-    // over these bytes. Keeping a RawValue preserves the caller's bytes.
-    let Some(envelope) = value.get("envelope") else {
+    let stream_id = frame.stream_id.as_ref().and_then(Value::as_i64).unwrap_or(0);
+    let Some(envelope) = frame.envelope else {
         return Err(Error::proto("envelope frame is missing envelope"));
     };
-    let encoded = serde_json::to_string(envelope)
-        .map_err(|err| Error::proto(format!("cannot encode envelope: {err}")))?;
-    let raw = serde_json::value::RawValue::from_string(encoded)
-        .map_err(|err| Error::proto(format!("cannot retain envelope bytes: {err}")))?;
-    Ok((raw, stream_id))
+    Ok((envelope, stream_id))
 }
 
 // ---------------------------------------------------------------------------
@@ -501,6 +512,14 @@ mod tests {
 
         let mut oversized = std::io::Cursor::new(((MAX_FRAME_BYTES + 1) as u32).to_be_bytes().to_vec());
         assert_eq!(read_frame(&mut oversized).unwrap_err().code, "E_TOO_LARGE");
+    }
+
+    #[test]
+    fn frame_envelope_preserves_transmitted_bytes() {
+        let body = br#"{"type":"envelope","v":0,"stream_id":7,"envelope":{ "body": "x" }}"#;
+        let (envelope, stream_id) = frame_envelope(body).expect("frame");
+        assert_eq!(stream_id, 7);
+        assert_eq!(envelope.get(), r#"{ "body": "x" }"#);
     }
 
     #[test]

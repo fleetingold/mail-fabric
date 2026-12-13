@@ -1,0 +1,46 @@
+{
+  "format": "mf-rik-keyring/1",
+  "realms": {
+    "win-a": {
+      "active_key_id": "rik-win-a-2",
+      "keys": {
+        "rik-win-a-1": {
+          "rik_fingerprint": "SHA256:730a5edc28c2f8daf2d9dce3a01d5f205e35e55582eed2ba26219fabdd4cc9a8",
+          "rik_pub": "vHy8tWNjdfodgkNNRmck2SN39TuYBpXdSdJtDOEiBaU"
+        },
+        "rik-win-a-2": {
+          "rik_fingerprint": "SHA256:b28baab33e1f95a78c7e9547554c3e95a2e38030a2c64ce45378f15d33a4ddd6",
+          "rik_pub": "VRVPQgZepaG-oFRjgmviaE65LfksEAAnqrquV8pVQgc"
+        }
+      },
+      "root_key_id": "rik-win-a-1",
+      "rotations": [
+        {
+          "format": "mf-rik-rotation/1",
+          "new_fingerprint": "SHA256:b28baab33e1f95a78c7e9547554c3e95a2e38030a2c64ce45378f15d33a4ddd6",
+          "new_key_id": "rik-win-a-2",
+          "new_pub": "VRVPQgZepaG-oFRjgmviaE65LfksEAAnqrquV8pVQgc",
+          "old_fingerprint": "SHA256:730a5edc28c2f8daf2d9dce3a01d5f205e35e55582eed2ba26219fabdd4cc9a8",
+          "old_key_id": "rik-win-a-1",
+          "old_pub": "vHy8tWNjdfodgkNNRmck2SN39TuYBpXdSdJtDOEiBaU",
+          "overlap_until": "2026-12-20T04:00:00.000Z",
+          "realm": "win-a",
+          "rotated_at": "2026-12-13T04:00:00.000Z",
+          "sig_new": {
+            "alg": "Ed25519",
+            "key_id": "rik-win-a-2",
+            "value": "zedoiveBZYA27yiabRn6-KBWA8aH-timJONbAReizrWAtKzGKND396nyC5cla1n14czab8xvhfF-0fF4PH3WBw"
+          },
+          "sig_old": {
+            "alg": "Ed25519",
+            "key_id": "rik-win-a-1",
+            "value": "EfiRdYoZ4wOFmwDb7mfEkseH9RAaLFhOOVKN0Iw5cCVphzWijHxxZ4PtZBUhvRyROxL39SgW2riIIx5rk44lAg"
+          },
+          "v": 0
+        }
+      ]
+    }
+  },
+  "updated_at": "2026-12-13T04:00:00.000Z",
+  "v": 0
+}

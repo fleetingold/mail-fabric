@@ -1,0 +1,60 @@
+{
+  "schema": "mf-dep-audit-policy/1",
+  "version": "2026-12-14.1",
+  "reviewedAt": "2026-12-14",
+  "nextReviewAt": "2027-01-14",
+  "owner": "mail-fabric release owner",
+  "severity": {
+    "blockAtOrAbove": "high",
+    "unknown": "allowlist"
+  },
+  "ecosystems": {
+    "npm": {
+      "gate": "block",
+      "zeroTolerance": true,
+      "tool": "npm audit (high/critical) + OSV"
+    },
+    "Go": {
+      "gate": "report",
+      "tool": "govulncheck reachability gate; OSV is an inventory report"
+    },
+    "crates.io": {
+      "gate": "block",
+      "tool": "OSV/RustSec lockfile scan"
+    }
+  },
+  "limits": {
+    "requireExpiry": true,
+    "maxAllowlistDays": 180,
+    "failOnStale": true,
+    "maxEntries": {
+      "npm": 0,
+      "Go": 2,
+      "crates.io": 2
+    }
+  },
+  "allowlist": {
+    "npm": [],
+    "Go": [],
+    "crates.io": []
+  },
+  "resolved": [
+    {
+      "id": "RUSTSEC-2024-0436",
+      "package": "paste",
+      "resolvedAt": "2026-12-13",
+      "resolution": "Cargo patch replaces paste with the maintained pastey macro through the local vendor/paste shim; OSV registry scan reports zero findings."
+    },
+    {
+      "id": "RUSTSEC-2025-0134",
+      "package": "rustls-pemfile",
+      "resolvedAt": "2026-12-13",
+      "resolution": "Removed from the dependency graph; PEM parsing now uses rustls-pki-types."
+    }
+  ],
+  "remediation": {
+    "upgradeAvailable": "block",
+    "noFixedRelease": "allowlist-with-expiry",
+    "nodeAllowlist": "forbidden"
+  }
+}

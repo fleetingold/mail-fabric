@@ -97,6 +97,20 @@ func AckFrame(envelopeID, state, code, realm, broker string, streamID int) map[s
 	}
 }
 
+// AckFrameDetail is AckFrame with the optional §6 detail object (control-plane
+// metadata only; never the body or key material).
+func AckFrameDetail(envelopeID, state, code, realm, broker string, streamID int, detail map[string]any) map[string]any {
+	frame := AckFrame(envelopeID, state, code, realm, broker, streamID)
+	if payload, ok := frame["payload"].(map[string]any); ok {
+		if detail == nil {
+			payload["detail"] = nil
+		} else {
+			payload["detail"] = detail
+		}
+	}
+	return frame
+}
+
 // ErrorFrame builds the frozen §9 error frame with the table's num/retryable.
 func ErrorFrame(code, message, connectionID string) map[string]any {
 	return ErrorFrameRetryAfter(code, message, connectionID, nil)

@@ -1,5 +1,11 @@
 # Public beta gates (draft)
 
+> **Superseded in part on 2026-12-14.** The repository is now public; branch protection (7 required
+> checks), secret scanning/push protection, the `release` environment reviewer and Dependabot are
+> enabled per owner remote verify. The "blocked by private free plan" status below is historical.
+> Current state and evidence: [`docs/audit/audit-scope-20261214.md`](./audit/audit-scope-20261214.md) §2.1.
+> The beta.1 release workflow ran (run `49119908882` success); the current M4.1 signed path has not.
+
 Date: 2026-12-13.
 Scope: internal alpha -> public beta. This is a checklist, not a release approval.
 

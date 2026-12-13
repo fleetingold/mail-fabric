@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"time"
 
 	"mailfabric.local/impl-go/internal/policy"
 	"mailfabric.local/impl-go/internal/registry"
@@ -36,6 +37,8 @@ import (
 const (
 	PeerGrantsFormat = "mf-peer-grants/1"
 	PeerGrantsFile   = "peer-grants.json"
+	// PeerGrantsAuditFile is the append-only import audit (same shape as Node).
+	PeerGrantsAuditFile = "peer-grants-audit.jsonl"
 )
 
 var (
@@ -243,34 +246,6 @@ func validatePeerRevokeRecord(record map[string]any) bool {
 // TrustRealm is intentionally not exported: trust internals stay in this
 // package and the verifier is built here.
 
-func verifyPeerSignature(pinned *realmTrust, record map[string]any, bodyKeys []string) bool {
-	if pinned == nil || pinned.rikKeyID == "" || len(pinned.rikPub) != ed25519.PublicKeySize {
-		return false
-	}
-	sig, ok := record["sig"].(map[string]any)
-	if !ok {
-		return false
-	}
-	keyID, _ := sig["key_id"].(string)
-	if keyID != pinned.rikKeyID {
-		return false
-	}
-	value, _ := sig["value"].(string)
-	signature, err := decodeBase64URL(value, ed25519.SignatureSize)
-	if err != nil {
-		return false
-	}
-	body := make(map[string]any, len(bodyKeys))
-	for _, key := range bodyKeys {
-		body[key] = record[key]
-	}
-	message, err := CanonicalizeJSON(body)
-	if err != nil {
-		return false
-	}
-	return ed25519.Verify(pinned.rikPub, message, signature)
-}
-
 // loadPeerGrantStore strictly loads the confirmed peer-grant store. The second
 // return is "missing" or "invalid" on failure; both fail closed.
 func loadPeerGrantStore(stateDir, realm string) (*peerGrantStore, string) {
@@ -326,6 +301,81 @@ func parsePeerGrantStore(raw []byte, realm string) (*peerGrantStore, string) {
 	return store, ""
 }
 
+// savePeerGrantStore atomically persists the confirmed store. The byte shape
+// matches Node: sorted keys, two-space indent, trailing newline, 0600.
+func savePeerGrantStore(stateDir, realm string, store *peerGrantStore, updatedAt string) *rikWireError {
+	if !ValidRealm(realm) {
+		return wirePolicy("peer_grant_store_invalid", "peer grant store realm is invalid")
+	}
+	if _, ok := canonicalTimestamp(updatedAt); !ok {
+		return wirePolicy("peer_grant_store_invalid", "peer grant store updated_at is not canonical")
+	}
+	grants := map[string]any{}
+	for key, record := range store.grants {
+		if !validatePeerGrantRecord(record) {
+			return wirePolicy("peer_grant_store_invalid", "peer grant store contains an invalid grant")
+		}
+		if id, _ := record["grant_id"].(string); id != key {
+			return wirePolicy("peer_grant_store_invalid", "peer grant store grant key mismatch")
+		}
+		grants[key] = record
+	}
+	revokes := map[string]any{}
+	for key, record := range store.revokes {
+		if !validatePeerRevokeRecord(record) {
+			return wirePolicy("peer_grant_store_invalid", "peer grant store contains an invalid revoke")
+		}
+		if id, _ := record["grant_id"].(string); id != key {
+			return wirePolicy("peer_grant_store_invalid", "peer grant store revoke key mismatch")
+		}
+		revokes[key] = record
+	}
+	document := map[string]any{
+		"format":     PeerGrantsFormat,
+		"realm":      realm,
+		"updated_at": updatedAt,
+		"grants":     grants,
+		"revokes":    revokes,
+	}
+	raw, err := json.MarshalIndent(document, "", "  ")
+	if err != nil {
+		return wireUnavailable("peer_grant_store_write_failed", "cannot encode peer grant store")
+	}
+	raw = append(raw, '\n')
+	if err := writeFileAtomic0600(filepath.Join(stateDir, PeerGrantsFile), raw); err != nil {
+		return wireUnavailable("peer_grant_store_write_failed", "cannot write peer grant store: "+err.Error())
+	}
+	return nil
+}
+
+// appendPeerGrantAudit appends one compact, sorted JSON line and fsyncs it.
+func appendPeerGrantAudit(stateDir string, entry map[string]any) *rikWireError {
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		return wireUnavailable("audit_write_failed", "cannot create audit directory: "+err.Error())
+	}
+	raw, err := json.Marshal(entry)
+	if err != nil {
+		return wireUnavailable("audit_write_failed", "cannot encode audit line")
+	}
+	raw = append(raw, '\n')
+	file, err := os.OpenFile(filepath.Join(stateDir, PeerGrantsAuditFile), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return wireUnavailable("audit_write_failed", "cannot open audit file: "+err.Error())
+	}
+	if _, err := file.Write(raw); err != nil {
+		_ = file.Close()
+		return wireUnavailable("audit_write_failed", "cannot write audit line: "+err.Error())
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return wireUnavailable("audit_write_failed", "cannot fsync audit line: "+err.Error())
+	}
+	if err := file.Close(); err != nil {
+		return wireUnavailable("audit_write_failed", "cannot close audit file: "+err.Error())
+	}
+	return nil
+}
+
 func peerDeny(code, reason string) map[string]any {
 	return map[string]any{"allowed": false, "code": code, "reason": reason}
 }
@@ -354,7 +404,7 @@ func peerTopics(record map[string]any) map[string]bool {
 // verifyInboundGrant verifies one inbound cross-realm envelope against the
 // confirmed store. A nil return means "no grant reference": the evaluator keeps
 // its historical cross-realm default-deny reason.
-func verifyInboundGrant(envelope map[string]any, store *peerGrantStore, storeErr string, trust *TrustStore, localRealm, now string) map[string]any {
+func verifyInboundGrant(envelope map[string]any, store *peerGrantStore, storeErr string, trust *TrustStore, keyring *rikKeyring, localRealm, now string) map[string]any {
 	policyBlock, ok := envelope["policy"].(map[string]any)
 	if !ok {
 		return nil
@@ -383,11 +433,28 @@ func verifyInboundGrant(envelope map[string]any, store *peerGrantStore, storeErr
 	if trust != nil && ValidRealm(fromRealm) {
 		pinned = trust.realm(fromRealm)
 	}
+	var accepted, known map[string]*rikKey
+	if pinned != nil {
+		nowTime, err := time.Parse("2006-01-02T15:04:05.000Z", now)
+		if err != nil {
+			return peerDeny("E_REALM_DENIED", "keyring_invalid")
+		}
+		var keyringErr *rikWireError
+		accepted, keyringErr = acceptedRikKeys(keyring, trust, fromRealm, nowTime)
+		if keyringErr != nil {
+			return peerDeny("E_REALM_DENIED", "keyring_invalid")
+		}
+		known = knownRikKeys(keyring, trust, fromRealm)
+	}
 
 	// Sticky revoke: a valid RIK-signed revoke beats any still-valid grant. A
 	// revoke record that fails validation also denies (never ignored).
 	if revoke := store.revokes[grantID]; revoke != nil {
-		if !revokeBindsGrant(record, revoke) || !verifyPeerSignature(pinned, revoke, peerRevokeBodyKeys) {
+		if pinned == nil {
+			return peerDeny("E_REALM_DENIED", "grant_revoke_invalid")
+		}
+		problem := rikSignatureProblem(accepted, known, revoke, peerRevokeBodyKeys, "grant_revoke_invalid", "grant_revoke_invalid", "grant_revoke_invalid")
+		if !revokeBindsGrant(record, revoke) || problem != "" {
 			return peerDeny("E_REALM_DENIED", "grant_revoke_invalid")
 		}
 		return peerDeny("E_REALM_DENIED", "grant_revoked")
@@ -405,8 +472,8 @@ func verifyInboundGrant(envelope map[string]any, store *peerGrantStore, storeErr
 	if pinned == nil {
 		return peerDeny("E_REALM_DENIED", "grant_issuer_unpinned")
 	}
-	if !verifyPeerSignature(pinned, record, peerGrantBodyKeys) {
-		return peerDeny("E_REALM_DENIED", "grant_signature_invalid")
+	if problem := rikSignatureProblem(accepted, known, record, peerGrantBodyKeys, "grant_signature_invalid", "grant_key_retired", "grant_signature_invalid"); problem != "" {
+		return peerDeny("E_REALM_DENIED", problem)
 	}
 
 	// Role/principal binding: the claimed sending role must be the granted role,
@@ -477,9 +544,9 @@ func verifyInboundGrant(envelope map[string]any, store *peerGrantStore, storeErr
 
 // newInboundGrantVerifier builds the gate-side verifier. A missing/corrupt store
 // is fail-closed: the returned decision is a denial, never nil-as-allow.
-func newInboundGrantVerifier(stateDir, realm string, trust *TrustStore) policy.InboundGrantVerifier {
+func newInboundGrantVerifier(stateDir, realm string, trust *TrustStore, keyring *rikKeyring) policy.InboundGrantVerifier {
 	return func(envelope map[string]any, at string) (map[string]any, error) {
 		store, storeErr := loadPeerGrantStore(stateDir, realm)
-		return verifyInboundGrant(envelope, store, storeErr, trust, realm, at), nil
+		return verifyInboundGrant(envelope, store, storeErr, trust, keyring, realm, at), nil
 	}
 }

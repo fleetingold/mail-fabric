@@ -98,6 +98,21 @@ test("sensitive filenames fail the gate", (t) => {
   assert.match(result.stdout, /filename:private-key-file certs\/server\.pem/);
 });
 
+test("public key files are allowed; a private-key block is still caught", (t) => {
+  const root = makeRoot(t, {
+    "scripts/release/keys/provenance-release.pub.pem":
+      "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAtest\n-----END PUBLIC KEY-----\n",
+    "certs/server.pub.pem": `${FAKE_PRIVATE_KEY}\nMIIBVAIBADANBgkq\n`,
+  });
+  const result = run(root);
+  assert.equal(result.status, 1, result.stderr + result.stdout);
+  assert.doesNotMatch(result.stdout, /filename:private-key-file/);
+  assert.match(
+    result.stdout,
+    /secret:private-key-block certs\/server\.pub\.pem:1/
+  );
+});
+
 test("private paths warn by default and fail only with --fail-on-paths", (t) => {
   const root = makeRoot(t, {
     "src/paths.mjs": [

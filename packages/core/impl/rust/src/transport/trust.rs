@@ -19,6 +19,11 @@ const DEFAULT_MAX_TTL_SECONDS: i64 = 30 * 24 * 60 * 60;
 const DEFAULT_REPLAY_TTL_SECONDS: i64 = 24 * 60 * 60;
 const DEFAULT_REPLAY_CAPACITY: usize = 10_000;
 
+// Frozen admission sizes from protocol §5.7 (default profile). Enforced before
+// signature/trust admission and before any journal/spool write.
+pub const MAX_ENVELOPE_BYTES: usize = 262144;
+pub const MAX_BODY_BYTES: usize = 65536;
+
 const VALID_KINDS: [&str; 3] = ["session", "device", "legacy"];
 const VALID_CAPABILITIES: [&str; 5] = [
     "send",
@@ -446,10 +451,32 @@ pub fn validate_envelope_chain(
     trust: &TrustStore,
     now_ms: i64,
 ) -> std::result::Result<Admission, Reject> {
+    // Raw-byte size admission first: this needs no JSON parse, signature or
+    // trust lookup, and the message carries lengths only, never body content.
+    if raw.len() > MAX_ENVELOPE_BYTES {
+        return Err(Reject::frame(
+            "E_PROTO",
+            format!(
+                "envelope is {} bytes, limit {MAX_ENVELOPE_BYTES}",
+                raw.len()
+            ),
+        ));
+    }
     let envelope = match super::json::decode_strict_object(raw) {
         Ok(envelope) => envelope,
         Err(err) => return Err(Reject::frame(err.code, err.message)),
     };
+    if let Some(Value::String(body)) = envelope.get("body") {
+        if body.len() > MAX_BODY_BYTES {
+            return Err(Reject::frame(
+                "E_PROTO",
+                format!(
+                    "envelope.body is {} bytes, limit {MAX_BODY_BYTES}",
+                    body.len()
+                ),
+            ));
+        }
+    }
     let Some(Value::Object(from)) = envelope.get("from") else {
         return Err(Reject::frame(
             "E_PROTO",
@@ -773,13 +800,314 @@ pub fn validate_envelope_chain(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transport::json::format_timestamp;
+    use crate::transport::json::{canonical_signed_set, format_timestamp, jcs, now_ms};
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use base64::Engine as _;
-    use ed25519_dalek::{SigningKey, Signer};
+    use ed25519_dalek::{Signer, SigningKey};
+    use std::collections::{HashMap, HashSet};
 
-    // These tests only exercise parsing/validation helpers; the L3 interop
-    // script covers full cross-implementation signatures.
+    // These tests exercise parsing/validation helpers plus a synthetic, fully
+    // signed admission; the L3 interop script covers cross-implementation
+    // transport signatures.
+
+    fn empty_trust() -> TrustStore {
+        TrustStore {
+            defaults: TrustDefaults {
+                clock_skew_seconds: DEFAULT_CLOCK_SKEW_SECONDS,
+                max_ttl_seconds: DEFAULT_MAX_TTL_SECONDS,
+                replay_ttl_seconds: DEFAULT_REPLAY_TTL_SECONDS,
+                replay_capacity: DEFAULT_REPLAY_CAPACITY,
+            },
+            realms: HashMap::new(),
+        }
+    }
+
+    // Valid JSON object of exactly `total` bytes; only the padding field grows,
+    // so the size boundary is tested without touching schema fields.
+    fn padded_envelope(total: usize) -> Vec<u8> {
+        let prefix = br#"{"body":"x","pad":""#;
+        let suffix = br#""}"#;
+        assert!(total >= prefix.len() + suffix.len());
+        let pad = total - prefix.len() - suffix.len();
+        let mut raw = Vec::with_capacity(total);
+        raw.extend_from_slice(prefix);
+        raw.extend(std::iter::repeat(b'a').take(pad));
+        raw.extend_from_slice(suffix);
+        assert_eq!(raw.len(), total);
+        raw
+    }
+
+    fn envelope_with_body(body: &str) -> Vec<u8> {
+        format!(r#"{{"body":{}}}"#, serde_json::to_string(body).expect("body"))
+            .into_bytes()
+    }
+
+    fn b64(bytes: &[u8]) -> String {
+        URL_SAFE_NO_PAD.encode(bytes)
+    }
+
+    fn fully_trusted_store(rik_key: &SigningKey) -> TrustStore {
+        let rik_pub = rik_key.verifying_key().to_bytes();
+        TrustStore {
+            defaults: TrustDefaults {
+                clock_skew_seconds: DEFAULT_CLOCK_SKEW_SECONDS,
+                max_ttl_seconds: DEFAULT_MAX_TTL_SECONDS,
+                replay_ttl_seconds: DEFAULT_REPLAY_TTL_SECONDS,
+                replay_capacity: DEFAULT_REPLAY_CAPACITY,
+            },
+            realms: HashMap::from([(
+                "win-a".to_string(),
+                RealmTrust {
+                    rik_key_id: "rik-test".to_string(),
+                    rik_pub,
+                    rik_fingerprint: fingerprint_of(&rik_pub),
+                    revoked_key_ids: HashSet::new(),
+                    revoked_sak_pubs: HashSet::new(),
+                },
+            )]),
+        }
+    }
+
+    // Signs a complete SAK certificate and envelope, mirroring the Node/Go L3
+    // fixtures, so the admission boundary can be exercised end to end.
+    fn signed_test_envelope(
+        rik_key: &SigningKey,
+        sak_key: &SigningKey,
+        headers: Value,
+        body: &str,
+    ) -> Vec<u8> {
+        let now = now_ms();
+        let realm = "win-a";
+        let subject_id = "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70";
+        let key_id = "sak-win-a-session-0193f1a2-20261214";
+        let rik_pub = rik_key.verifying_key().to_bytes();
+        let sak_pub = sak_key.verifying_key().to_bytes();
+        let cert_body = json!({
+            "v": 0,
+            "type": "sak-cert",
+            "realm": realm,
+            "subject": {"kind": "session", "id": subject_id},
+            "sak_pub": b64(&sak_pub),
+            "capabilities": ["send"],
+            "valid_from": format_timestamp(now - 3_600_000),
+            "valid_until": format_timestamp(now + 30 * 24 * 3_600_000),
+            "rik_key_id": "rik-test",
+        });
+        let cert_signature = rik_key.sign(&jcs(&cert_body).expect("cert jcs"));
+        let mut cert = cert_body.as_object().expect("cert object").clone();
+        cert.insert(
+            "sig".to_string(),
+            json!({
+                "alg": "Ed25519",
+                "key_id": "rik-test",
+                "value": b64(&cert_signature.to_bytes()),
+            }),
+        );
+        let cert_b64 = b64(&serde_json::to_vec(&cert).expect("cert bytes"));
+        let mut envelope = json!({
+            "v": 0,
+            "id": "0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+            "issued_at": format_timestamp(now - 1_000),
+            "expires_at": format_timestamp(now + 86_400_000),
+            "from": {
+                "realm": realm,
+                "kind": "session",
+                "id": subject_id,
+                "key_id": key_id,
+            },
+            "to": {"realm": "wsl-b", "kind": "role", "id": "ops"},
+            "topic": "task",
+            "body": body,
+            "body_type": "text/plain",
+            "reply_to": null,
+            "expect": "ack",
+            "seq": 1,
+            "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+            "headers": headers,
+            "ext": {},
+        });
+        let signed = canonical_signed_set(envelope.as_object().expect("envelope object"))
+            .expect("envelope jcs");
+        let signature = sak_key.sign(&signed);
+        let object = envelope.as_object_mut().expect("envelope object");
+        object.insert(
+            "sig".to_string(),
+            json!({
+                "alg": "Ed25519",
+                "key_id": key_id,
+                "value": b64(&signature.to_bytes()),
+            }),
+        );
+        object.insert(
+            "cert".to_string(),
+            json!({
+                "sak_cert": cert_b64,
+                "rik_fingerprint": fingerprint_of(&rik_pub),
+            }),
+        );
+        serde_json::to_vec(&envelope).expect("envelope bytes")
+    }
+
+    #[test]
+    fn full_admission_enforces_exact_boundaries() {
+        let rik_key = SigningKey::from_bytes(&[7u8; 32]);
+        let sak_key = SigningKey::from_bytes(&[9u8; 32]);
+        let trust = fully_trusted_store(&rik_key);
+        let now = now_ms();
+
+        let body_at = signed_test_envelope(
+            &rik_key,
+            &sak_key,
+            json!({"classification": "internal"}),
+            &"a".repeat(MAX_BODY_BYTES),
+        );
+        assert!(
+            validate_envelope_chain(&body_at, &trust, now).is_ok(),
+            "64 KiB body must be admitted"
+        );
+
+        let body_over = signed_test_envelope(
+            &rik_key,
+            &sak_key,
+            json!({"classification": "internal"}),
+            &format!("TOPSECRET{}", "b".repeat(MAX_BODY_BYTES)),
+        );
+        let reject = validate_envelope_chain(&body_over, &trust, now).expect_err("body over");
+        assert_eq!(reject.code, "E_PROTO");
+        assert_eq!(reject.kind, RejectKind::Frame);
+        assert!(
+            reject
+                .message
+                .contains("envelope.body is 65545 bytes, limit 65536"),
+            "{}",
+            reject.message
+        );
+        assert!(!reject.message.contains("TOPSECRET"));
+
+        let body_plus_one = signed_test_envelope(
+            &rik_key,
+            &sak_key,
+            json!({"classification": "internal"}),
+            &"c".repeat(MAX_BODY_BYTES + 1),
+        );
+        let reject = validate_envelope_chain(&body_plus_one, &trust, now).expect_err("body +1");
+        assert!(
+            reject.message.contains("envelope.body is 65537 bytes"),
+            "{}",
+            reject.message
+        );
+
+        let probe = signed_test_envelope(
+            &rik_key,
+            &sak_key,
+            json!({"classification": "internal", "x-pad": ""}),
+            "x",
+        );
+        let pad = MAX_ENVELOPE_BYTES - probe.len();
+        let envelope_at = signed_test_envelope(
+            &rik_key,
+            &sak_key,
+            json!({"classification": "internal", "x-pad": "a".repeat(pad)}),
+            "x",
+        );
+        assert_eq!(envelope_at.len(), MAX_ENVELOPE_BYTES);
+        assert!(
+            validate_envelope_chain(&envelope_at, &trust, now).is_ok(),
+            "256 KiB envelope must be admitted"
+        );
+
+        let pad_over = MAX_ENVELOPE_BYTES + 1 - probe.len();
+        let envelope_over = signed_test_envelope(
+            &rik_key,
+            &sak_key,
+            json!({"classification": "internal", "x-pad": "a".repeat(pad_over)}),
+            "x",
+        );
+        assert_eq!(envelope_over.len(), MAX_ENVELOPE_BYTES + 1);
+        let reject = validate_envelope_chain(&envelope_over, &trust, now).expect_err("envelope over");
+        assert_eq!(reject.code, "E_PROTO");
+        assert_eq!(reject.kind, RejectKind::Frame);
+        assert!(
+            reject
+                .message
+                .contains("envelope is 262145 bytes, limit 262144"),
+            "{}",
+            reject.message
+        );
+    }
+
+    #[test]
+    fn admission_enforces_envelope_and_body_size_limits() {
+        let trust = empty_trust();
+        let now = 0;
+
+        // Exact envelope boundary is inclusive: the size check passes and the
+        // envelope then fails only because this synthetic object has no `from`.
+        let exact = padded_envelope(MAX_ENVELOPE_BYTES);
+        let reject = validate_envelope_chain(&exact, &trust, now).expect_err("no from");
+        assert_eq!(reject.code, "E_PROTO");
+        assert_eq!(reject.kind, RejectKind::Frame);
+        assert!(
+            reject.message.contains("envelope.from must be an object"),
+            "size check rejected the exact boundary: {}",
+            reject.message
+        );
+
+        // One byte over is rejected by the raw size check before JSON parse.
+        let over = padded_envelope(MAX_ENVELOPE_BYTES + 1);
+        let reject = validate_envelope_chain(&over, &trust, now).expect_err("oversize");
+        assert_eq!(reject.code, "E_PROTO");
+        assert_eq!(reject.kind, RejectKind::Frame);
+        assert!(
+            reject.message.contains("envelope is 262145 bytes, limit 262144"),
+            "{}",
+            reject.message
+        );
+        assert!(!reject.message.contains("aaaa"));
+
+        // Exact body boundary is inclusive; over-limit reports bytes only.
+        let body_at = envelope_with_body(&"a".repeat(MAX_BODY_BYTES));
+        let reject = validate_envelope_chain(&body_at, &trust, now).expect_err("no from");
+        assert!(
+            reject.message.contains("envelope.from must be an object"),
+            "body check rejected the exact boundary: {}",
+            reject.message
+        );
+
+        let body_over = envelope_with_body(&format!(
+            "TOPSECRET{}",
+            "b".repeat(MAX_BODY_BYTES)
+        ));
+        let reject = validate_envelope_chain(&body_over, &trust, now).expect_err("body over");
+        assert_eq!(reject.code, "E_PROTO");
+        assert_eq!(reject.kind, RejectKind::Frame);
+        assert!(
+            reject
+                .message
+                .contains("envelope.body is 65545 bytes, limit 65536"),
+            "{}",
+            reject.message
+        );
+        assert!(!reject.message.contains("TOPSECRET"));
+
+        let body_plus_one = envelope_with_body(&"c".repeat(MAX_BODY_BYTES + 1));
+        let reject = validate_envelope_chain(&body_plus_one, &trust, now).expect_err("body +1");
+        assert!(
+            reject.message.contains("envelope.body is 65537 bytes"),
+            "{}",
+            reject.message
+        );
+
+        // Invalid JSON can still be rejected by size alone, proving the check
+        // precedes parsing/trust/signature work.
+        let unparsable = vec![b'x'; MAX_ENVELOPE_BYTES + 1];
+        let reject = validate_envelope_chain(&unparsable, &trust, now).expect_err("oversize raw");
+        assert!(
+            reject.message.contains("envelope is 262145 bytes"),
+            "{}",
+            reject.message
+        );
+    }
 
     #[test]
     fn trust_document_rejects_fingerprint_mismatch() {

@@ -46,6 +46,13 @@ import { createPolicyGate } from "./policy-gate.mjs";
 import { createInboundGrantVerifier } from "./peer-grants.mjs";
 import { createQuotaGate, quotaDecisionMessage, QUOTA_MODES } from "./quota-gate.mjs";
 import { POLICY_MODES } from "../policy.mjs";
+import { loadKeyringFile } from "../rik/keyring.mjs";
+import {
+  ANNOUNCE_MODES,
+  announceCapabilities,
+  handleAnnounceEnvelope,
+  isAnnounceEnvelope,
+} from "../rik/wire.mjs";
 
 const HANDSHAKE_VERSION = { min: 0, max: 0 };
 
@@ -137,6 +144,16 @@ export async function startServer({
   quotaStateDir = null,
   quotaLockTimeoutMs = undefined,
   quotaLockStaleMs = undefined,
+  // RIK wire announcements (docs/rik-wire-design-20261213.md). `off` keeps the
+  // v0 transport unchanged; `observe` verifies and audits a would-apply plan but
+  // never writes the confirmed peer-grant store.
+  announceMode = "off",
+  announceStateDir = null,
+  // Optional `mf-rik-keyring/1` (path or already-loaded document). It extends
+  // RIK signature verification from the trust pin to the rotation chain; absent
+  // means the M1.2 single-pin behavior.
+  rikKeyring = null,
+  rikKeyringFile = null,
   now = () => new Date(),
 } = {}) {
   if (binding !== null) {
@@ -157,6 +174,16 @@ export async function startServer({
   if (!QUOTA_MODES.includes(quotaMode)) {
     throw new Error(`--quota-mode must be ${QUOTA_MODES.join(" or ")}`);
   }
+  if (!ANNOUNCE_MODES.includes(announceMode)) {
+    throw new Error(`--announce-mode must be ${ANNOUNCE_MODES.join(" or ")}`);
+  }
+  if (rikKeyring !== null && rikKeyringFile !== null) {
+    throw new Error("pass either rikKeyring or rikKeyringFile, not both");
+  }
+  if (rikKeyring === null && rikKeyringFile !== null) {
+    rikKeyring = loadKeyringFile(rikKeyringFile, { trust, now: timestamp(now()) });
+  }
+  const announceDir = announceStateDir === null ? stateDir : announceStateDir;
   // The quota gate reads the same local store the `mf-quota`/`quota-cli` commands
   // write, so an operator configures one directory. It is inert in `off`.
   const quotaDir = quotaStateDir === null ? stateDir : quotaStateDir;
@@ -177,7 +204,7 @@ export async function startServer({
     realm,
     stateDir: gateDir,
     requiredCapabilities,
-    inboundGrantVerifier: createInboundGrantVerifier({ stateDir: gateDir, realm, trust, now }),
+    inboundGrantVerifier: createInboundGrantVerifier({ stateDir: gateDir, realm, trust, now, rikKeyring }),
     now,
   });
   // Only a policy-enabled listener may claim policy/1. Advertising it in `off`
@@ -188,6 +215,12 @@ export async function startServer({
   const advertisedCapabilities = Array.isArray(capabilities) ? capabilities.slice() : [];
   if (policyMode !== "off" && !advertisedCapabilities.includes("policy/1")) {
     advertisedCapabilities.push("policy/1");
+  }
+  // Announcement capabilities are only claimed when the receiver is willing to
+  // parse them: an off receiver must not look like it understood a control
+  // message (same silent-downgrade guard as policy/1).
+  for (const capability of announceCapabilities(announceMode)) {
+    if (!advertisedCapabilities.includes(capability)) advertisedCapabilities.push(capability);
   }
 
   let endpoint = listen;
@@ -276,7 +309,7 @@ export async function startServer({
       socket.end();
     };
 
-    const onFrame = (frame) => {
+    const onFrame = (frame, meta = {}) => {
       try {
         if (stage === "hello") {
           if (frame.type !== "hello") {
@@ -315,7 +348,8 @@ export async function startServer({
         }
 
         const at = now();
-        const admitted = admitEnvelope(frame.envelope, trust, { now: at });
+        const envelopeBytes = meta.capturedBytes?.envelope ?? null;
+        const admitted = admitEnvelope(frame.envelope, trust, { now: at, envelopeBytes });
         if (!admitted.ok && admitted.kind === "frame") {
           send(errorFrame(admitted.code, admitted.message, { connectionId: cid }));
           close();
@@ -323,6 +357,63 @@ export async function startServer({
         }
         if (!admitted.ok) {
           send(ackFrame(frame.envelope.id, "rejected", admitted.code, { realm, broker, streamId: frame.stream_id, now: at }));
+          return;
+        }
+
+        // RIK wire control plane. The reserved destination is consumed by the
+        // broker, never delivered, and skips the realm policy/quota gates (a
+        // `topic=peer` control message is not a data message). Envelope dedup
+        // still runs through the journal so a replayed envelope is answered
+        // with `duplicate`/`E_REPLAY` before the announcement is re-evaluated.
+        if (isAnnounceEnvelope(frame.envelope)) {
+          if (crashBeforeAppendEnabled()) process.exit(98);
+          let controlAppend;
+          try {
+            const options = trust.optionsFor(admitted.originRealm);
+            controlAppend = journal.accept({
+              originRealm: admitted.originRealm,
+              msgId: admitted.msgId,
+              keyId: admitted.keyId,
+              nonce: admitted.nonce,
+              envelope: frame.envelope,
+              receivedAt: timestamp(at),
+              now: at,
+              replayTtlMs: options.replay_ttl_seconds * 1000,
+              replayCapacity: options.replay_capacity,
+            });
+          } catch (err) {
+            send(errorFrame("E_INTERNAL", `journal append failed: ${err.message}`, { connectionId: cid }));
+            close();
+            return;
+          }
+          if (controlAppend.replay) {
+            send(ackFrame(admitted.msgId, "rejected", "E_REPLAY", { realm, broker, streamId: frame.stream_id, now: at }));
+            return;
+          }
+          if (crashAfterAppendEnabled() && !controlAppend.duplicate) process.exit(99);
+          if (controlAppend.duplicate) {
+            send(ackFrame(admitted.msgId, "duplicate", null, { realm, broker, streamId: frame.stream_id, now: at }));
+            return;
+          }
+          const result = handleAnnounceEnvelope({
+            envelope: frame.envelope,
+            stateDir,
+            announceStateDir: announceDir,
+            realm,
+            trust,
+            mode: announceMode,
+            now: timestamp(at),
+            rikKeyring,
+          });
+          send(
+            ackFrame(admitted.msgId, result.state, result.code, {
+              realm,
+              broker,
+              streamId: frame.stream_id,
+              now: at,
+              detail: result.detail,
+            })
+          );
           return;
         }
 
@@ -500,6 +591,21 @@ export async function startServer({
     tls: material ? serverTlsInfo(material, { clientCaCount: clientCa?.count ?? 0 }) : { active: false },
     policy: { mode: policyMode, capabilities: advertisedCapabilities.slice() },
     quota: { mode: quotaMode, state_dir: quotaDir },
+    announce: (() => {
+      const status = {
+        mode: announceMode,
+        state_dir: announceDir,
+        capabilities: announceCapabilities(announceMode),
+      };
+      if (rikKeyring !== null) {
+        const realms = [...rikKeyring.realms.keys()].sort();
+        status.keyring = {
+          realms,
+          active: Object.fromEntries(realms.map((name) => [name, rikKeyring.realms.get(name).activeKeyId])),
+        };
+      }
+      return status;
+    })(),
     journal,
     trust,
     server,

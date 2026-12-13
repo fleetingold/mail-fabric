@@ -1,0 +1,37 @@
+{
+  "body": "{\n  \"bundles\": [\n    {\n      \"bundle_id\": \"bundle-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f91\",\n      \"kind\": \"revoke\",\n      \"records\": 1,\n      \"sha256\": \"abacf4888a59d5b408271c37c1a05edc5cd35c526d29bf2646a3bcfbc68283cb\"\n    },\n    {\n      \"bundle_id\": \"bundle-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f92\",\n      \"kind\": \"grant\",\n      \"records\": 1,\n      \"sha256\": \"5ffa76146226159de04aae201d5963bcd70bf918912476b8dbb164c58c8b8e7b\"\n    }\n  ],\n  \"created_at\": \"2026-12-13T04:00:00.000Z\",\n  \"expires_at\": \"2026-12-14T04:00:00.000Z\",\n  \"format\": \"mf-rik-sync/1\",\n  \"op\": \"request\",\n  \"realm\": \"win-b\",\n  \"sig\": {\n    \"alg\": \"Ed25519\",\n    \"key_id\": \"rik-win-a-1\",\n    \"value\": \"lzGhuH7hiAc8_tb7u2tJG7kmWI06eg0wdHaXAnWobvbEUvDPaq3EcPFLYw2GBYPGJedpK71qssWJeKtAsGIbCg\"\n  },\n  \"signer_realm\": \"win-a\",\n  \"state_digest\": null,\n  \"sync_id\": \"sync-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6fa2\"\n}",
+  "body_type": "application/json",
+  "cert": {
+    "rik_fingerprint": "SHA256:10ba682c8ad13513971e8b56881aab8bd702bb807796eca81932c735a94d6e6d",
+    "sak_cert": "eyJ2IjowLCJ0eXBlIjoic2FrLWNlcnQiLCJyZWFsbSI6Indpbi1hIiwic3ViamVjdCI6eyJraW5kIjoic2Vzc2lvbiIsImlkIjoic2Vzc2lvbi0wMTkzZjFhMi03YzRkLTdlOGYtOWEwMS0yYjNjNGQ1ZTZmNzAifSwic2FrX3B1YiI6IkY4dDUteXRCSVBLeDdHWGtHWTF1Q0xLT2dUX3JBZVNrQUlPYmhlR0FnTTQiLCJjYXBhYmlsaXRpZXMiOlsic2VuZCJdLCJ2YWxpZF9mcm9tIjoiMjAyNi0xMi0xMlQwMDowMDowMC4wMDBaIiwidmFsaWRfdW50aWwiOiIyMDI3LTAxLTAxVDAwOjAwOjAwLjAwMFoiLCJyaWtfa2V5X2lkIjoicmlrLXdpbi1hLTEiLCJzaWciOnsiYWxnIjoiRWQyNTUxOSIsImtleV9pZCI6InJpay13aW4tYS0xIiwidmFsdWUiOiJKejZxd0hqLVh5a0tLTnNlRmJkMS1YRkRfT2k0c3NDMWNFT2c1cFc5RXlVYTdRbUV1ZDVjN3cwNmgtS25ZT3BzOXR4WUlCMVhyNHlBeXdPSmp3OTFEZyJ9fQ"
+  },
+  "expect": "ack",
+  "expires_at": "2026-12-13T05:00:00.000Z",
+  "ext": {},
+  "from": {
+    "id": "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+    "key_id": "sak-win-a-session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+    "kind": "session",
+    "realm": "win-a"
+  },
+  "headers": {
+    "classification": "internal"
+  },
+  "id": "82b3d122-f7b0-754a-8296-c222e589c3d7",
+  "issued_at": "2026-12-13T04:00:00.000Z",
+  "nonce": "N7wwmlliak5mWsb6MCNmHg",
+  "reply_to": null,
+  "seq": 1,
+  "sig": {
+    "alg": "Ed25519",
+    "key_id": "sak-win-a-session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70",
+    "value": "HNQBIv5v5v6NgPaGuPQUSTS0Op3GfenDSLFjo0JMRDB7coGPNBZ-pYFuJWLJ2kVcI7Q_IfakVUE9mAViPhx1DQ"
+  },
+  "to": {
+    "id": "mf-authority",
+    "kind": "role",
+    "realm": "win-b"
+  },
+  "topic": "peer",
+  "v": 0
+}

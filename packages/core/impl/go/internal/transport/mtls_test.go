@@ -226,12 +226,44 @@ func TestMTLS(t *testing.T) {
 				} else if transportErr, ok := err.(*Error); !ok || transportErr.Code != "E_TLS" {
 					t.Fatalf("%s %s: wrong error: %v", scheme, testCase.name, err)
 				}
-				message := waitHandshakeError(t, &mu, &handshakeErrors, before)
+				message := waitHandshakeError(t, &mu, &handshakeErrors, before, testCase.want)
 				if !strings.Contains(message, testCase.want) {
 					t.Fatalf("%s %s: server reason %q does not contain %q", scheme, testCase.name, message, testCase.want)
 				}
 			}
 		}()
+	}
+}
+
+// TestConnectClientConfigErrorDoesNotDial pins the client-side ordering: a half
+// certificate/key pair is E_TLS_CONFIG and must not open a socket. Before this
+// ordering was enforced, the probe dial was accepted and closed before the TLS
+// handshake; the server recorded it as a handshake EOF, which TestMTLS could
+// then attribute to its next case.
+func TestConnectClientConfigErrorDoesNotDial(t *testing.T) {
+	now := time.Now()
+	clientCA, clientCAKey, clientCAFile := newTestCA(t, "client-ca", now.Add(-time.Hour), now.Add(time.Hour))
+	valid := newTestClientMaterial(t, clientCA, clientCAKey, "mf-half-pair", now.Add(-time.Hour), now.Add(time.Hour))
+
+	// Reserve a port and release it: a client that dials first sees a
+	// connection error, while a client that validates first returns
+	// E_TLS_CONFIG without touching the endpoint.
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("reserve port: %v", err)
+	}
+	endpoint := "tls://" + listener.Addr().String()
+	_ = listener.Close()
+
+	_, err = ConnectClientOpts(ClientOptions{
+		Endpoint:    endpoint,
+		Timeout:     500 * time.Millisecond,
+		CAFile:      clientCAFile,
+		TLSCertFile: valid.certFile,
+	})
+	transportErr, ok := err.(*Error)
+	if !ok || transportErr.Code != "E_TLS_CONFIG" {
+		t.Fatalf("half client pair: want E_TLS_CONFIG without dialing, got %v", err)
 	}
 }
 
@@ -271,23 +303,34 @@ func dialTLSWithRawClient(endpoint string, cert tls.Certificate, roots *x509.Cer
 }
 
 // waitHandshakeError waits (briefly) for the server-side handshake error that
-// corresponds to a rejected client and returns its message.
-func waitHandshakeError(t *testing.T, mu *sync.Mutex, errors *[]error, before int) string {
+// contains want and was recorded after the before index, and returns its
+// message. Matching the expected reason instead of taking the newest error
+// keeps an unrelated handshake failure (for example a probe connection closed
+// before its handshake) from being attributed to this case; if no matching
+// error appears the failure lists every reason that was observed.
+func waitHandshakeError(t *testing.T, mu *sync.Mutex, errors *[]error, before int, want string) string {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		mu.Lock()
-		count := len(*errors)
 		var message string
-		if count > before {
-			message = (*errors)[count-1].Error()
+		observed := make([]string, 0, len(*errors))
+		for index, item := range *errors {
+			if index < before {
+				continue
+			}
+			text := item.Error()
+			observed = append(observed, text)
+			if message == "" && strings.Contains(text, want) {
+				message = text
+			}
 		}
 		mu.Unlock()
-		if count > before {
+		if message != "" {
 			return message
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("server recorded no TLS handshake error (have %d, want > %d)", count, before)
+			t.Fatalf("server recorded no TLS handshake error containing %q after %d: observed %v", want, before, observed)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}

@@ -1,13 +1,14 @@
 // mf-quota is the local quota/rate-limit CLI for the Go implementation. It
 // mirrors packages/core/impl/node/src/quota-cli.mjs and operates only on a
-// local --state-dir; it never reads mailbox, DSH, credential, registry or
-// production state.
+// local --state-dir (the grant layer reads a local registry passed explicitly
+// for role-lease exclusivity); it never reads a mailbox, DSH credential or
+// production path.
 //
 // Exit codes:
 //
-//	0  the operation completed; `check` also returns 0 for a clean reject
-//	   (inspect `allowed` and `code` in the JSON line);
-//	2  quota state/config was unavailable or invalid (fail-closed);
+//	0  the operation completed; `check`/`grant-check` also return 0 for a clean
+//	   reject (inspect `allowed` and `code` in the JSON line);
+//	2  state/config was unavailable or invalid (fail-closed);
 //	3  CLI usage error.
 package main
 
@@ -15,10 +16,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
+	"mailfabric.local/impl-go/internal/grantquota"
 	"mailfabric.local/impl-go/internal/quota"
+	"mailfabric.local/impl-go/internal/registry"
 )
 
 type commandSpec struct {
@@ -33,14 +38,39 @@ var commands = map[string]commandSpec{
 	},
 	"check": {
 		required: []string{"state-dir"},
-		allowed:  []string{"state-dir", "now", "dry-run", "peer", "realm", "role", "topic", "principal"},
+		allowed: []string{"state-dir", "now", "dry-run", "peer", "realm", "role", "topic", "principal",
+			"grant-state-dir", "grant-id", "grant-limit", "grant-role", "registry-state-dir", "broker-id",
+			"lock-timeout-ms", "lock-stale-ms"},
 	},
 	"report": {required: []string{"state-dir"}, allowed: []string{"state-dir", "now"}},
 	"show":   {required: []string{"state-dir"}, allowed: []string{"state-dir", "now"}},
 	"verify": {required: []string{"state-dir"}, allowed: []string{"state-dir"}},
+	"grant-init": {
+		required: []string{"grant-state-dir"},
+		allowed:  []string{"grant-state-dir", "realm", "now", "config", "mode"},
+	},
+	"grant-check": {
+		required: []string{"grant-state-dir"},
+		allowed: []string{"grant-state-dir", "grant-id", "grant-limit", "grant-role", "registry-state-dir", "broker-id",
+			"now", "dry-run", "lock-timeout-ms", "lock-stale-ms"},
+	},
+	"grant-report": {required: []string{"grant-state-dir"}, allowed: []string{"grant-state-dir", "now"}},
+	"grant-show":   {required: []string{"grant-state-dir"}, allowed: []string{"grant-state-dir", "now"}},
+	"grant-verify": {required: []string{"grant-state-dir"}, allowed: []string{"grant-state-dir"}},
 }
 
 var boolFlags = map[string]bool{"dry-run": true}
+
+var grantOnlyFlags = map[string]bool{
+	"grant-state-dir":    true,
+	"grant-id":           true,
+	"grant-limit":        true,
+	"grant-role":         true,
+	"registry-state-dir": true,
+	"broker-id":          true,
+}
+
+var rolePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
 
 func usage() {
 	fmt.Fprintln(os.Stderr, `mf-quota (go)
@@ -49,10 +79,18 @@ func usage() {
         [--principal <v>] [--now <RFC3339>] [--dry-run]
   report|show --state-dir <dir> [--now <RFC3339>]
   verify --state-dir <dir>
+  grant-init --grant-state-dir <dir> [--realm <realm>] [--now] [--config <file>]
+             [--mode off|observe|enforce]
+  grant-check --grant-state-dir <dir> [--grant-id <id>] [--grant-limit <n>]
+              [--grant-role <role>] [--registry-state-dir <dir>] [--broker-id <id>]
+              [--now] [--dry-run]
+  grant-report|grant-show --grant-state-dir <dir> [--now <RFC3339>]
+  grant-verify --grant-state-dir <dir>
   --version
 
   dimensions: peer, realm, role, topic, principal
-  default lock timeout: 2000 ms`)
+  grant window: 60000 ms fixed; modes: off, observe, enforce
+  default lock timeout: 2000 ms (v1) / 2000 ms (grant)`)
 }
 
 func parseArgs(argv []string) (map[string]string, map[string]bool, string, error) {
@@ -117,6 +155,124 @@ func failure(code, reason, message string, retryable bool, detail map[string]any
 	})
 }
 
+func failGrant(err *grantquota.Error) {
+	failure(err.Code, err.Reason, err.Message, err.Retryable, err.Detail)
+}
+
+func failQuota(err *quota.Error) {
+	failure(err.Code, err.Reason, err.Message, err.Retryable, err.Detail)
+}
+
+func parseMaxFlag(name, value string) (int64, bool, error) {
+	if value == "" {
+		return 0, false, nil
+	}
+	if strings.HasPrefix(value, "-") {
+		return 0, false, fmt.Errorf("--%s must be a non-negative integer", name)
+	}
+	parsed, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return 0, false, fmt.Errorf("--%s must be a non-negative integer", name)
+	}
+	return parsed, true, nil
+}
+
+func parseGrantLimit(value string) (*int64, *grantquota.Error) {
+	if value == "" {
+		return nil, nil
+	}
+	parsed, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return nil, &grantquota.Error{
+			Code:    "E_POLICY",
+			Reason:  "grant_quota_invalid",
+			Message: "grant quota limit must be an integer in [1, 60000]",
+		}
+	}
+	return &parsed, nil
+}
+
+func roleLeaseFromRegistry(registryStateDir, role string) (*grantquota.RoleLease, *grantquota.Error) {
+	if !rolePattern.MatchString(role) {
+		return nil, &grantquota.Error{
+			Code:    "E_PROTO",
+			Reason:  "invalid_role_lease",
+			Message: "role lease role is invalid",
+		}
+	}
+	store, regErr := registry.Load(registryStateDir)
+	if regErr != nil {
+		return nil, &grantquota.Error{
+			Code:      "E_UNAVAILABLE",
+			Reason:    "grant_role_registry_unavailable",
+			Message:   "role lease registry is unavailable: " + regErr.Message,
+			Retryable: true,
+		}
+	}
+	record, ok := store.Roles[role]
+	if !ok {
+		return nil, nil
+	}
+	if record.Holder == nil || record.LeaseID == nil || record.ExpiresAt == nil {
+		return nil, nil
+	}
+	return &grantquota.RoleLease{
+		Role:      record.Role,
+		RoleEpoch: record.RoleEpoch,
+		Fence:     record.Fence,
+		LeaseID:   *record.LeaseID,
+		ExpiresAt: *record.ExpiresAt,
+	}, nil
+}
+
+func resolveLease(flags map[string]string) (*grantquota.RoleLease, *grantquota.Error) {
+	role := flags["grant-role"]
+	registryStateDir := flags["registry-state-dir"]
+	if (role == "") != (registryStateDir == "") {
+		return nil, &grantquota.Error{
+			Code:    "E_PROTO",
+			Reason:  "invalid_grant_quota_request",
+			Message: "--grant-role and --registry-state-dir must be supplied together",
+		}
+	}
+	if role == "" {
+		return nil, nil
+	}
+	return roleLeaseFromRegistry(registryStateDir, role)
+}
+
+func combinedDenial(grant map[string]any, dryRun bool) map[string]any {
+	grantPart := grant["grant"]
+	var limit any
+	var grantID any
+	if summary, ok := grantPart.(map[string]any); ok {
+		limit = summary["limit"]
+		if value, ok := summary["grant_id"].(string); ok && value != "" {
+			grantID = "grant:" + value
+		}
+	}
+	return map[string]any{
+		"ok":                true,
+		"allowed":           false,
+		"decision":          "reject",
+		"code":              grant["code"],
+		"reason":            grant["reason"],
+		"retryable":         grant["retryable"],
+		"retry_after_ms":    grant["retry_after_ms"],
+		"dimension":         "grant",
+		"rule_id":           grantID,
+		"key":               grantID,
+		"window_ms":         grantquota.WindowMS,
+		"limit":             limit,
+		"burst":             int64(0),
+		"denied_dimensions": []string{"grant"},
+		"dry_run":           dryRun,
+		"now":               grant["now"],
+		"counted":           []any{},
+		"grant":             grantPart,
+	}
+}
+
 func main() {
 	flags, bools, command, err := parseArgs(os.Args[1:])
 	if err != nil {
@@ -160,6 +316,15 @@ func main() {
 			os.Exit(3)
 		}
 	}
+	if command == "check" && flags["grant-state-dir"] == "" {
+		for name := range flags {
+			if grantOnlyFlags[name] {
+				fmt.Fprintln(os.Stderr, "--grant-* flags require --grant-state-dir")
+				usage()
+				os.Exit(3)
+			}
+		}
+	}
 	for _, name := range spec.required {
 		if flags[name] == "" {
 			fmt.Fprintf(os.Stderr, "%s requires --%s\n", command, name)
@@ -173,8 +338,20 @@ func main() {
 		now = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	}
 
+	lockTimeout, hasTimeout, timeoutErr := parseMaxFlag("lock-timeout-ms", flags["lock-timeout-ms"])
+	if timeoutErr != nil {
+		failure("E_PROTO", "invalid_grant_quota_request", timeoutErr.Error(), false, nil)
+		os.Exit(2)
+	}
+	lockStale, hasStale, staleErr := parseMaxFlag("lock-stale-ms", flags["lock-stale-ms"])
+	if staleErr != nil {
+		failure("E_PROTO", "invalid_grant_quota_request", staleErr.Error(), false, nil)
+		os.Exit(2)
+	}
+
 	var result map[string]any
 	var quotaErr *quota.Error
+	var grantErr *grantquota.Error
 	switch command {
 	case "init":
 		var config *quota.Config
@@ -195,14 +372,115 @@ func main() {
 		}
 		result, quotaErr = quota.Init(stateDir, realm, now, config)
 	case "check":
-		request := quota.Request{
-			Peer:      flags["peer"],
-			Realm:     flags["realm"],
-			Role:      flags["role"],
-			Topic:     flags["topic"],
-			Principal: flags["principal"],
+		if flags["grant-state-dir"] != "" {
+			limit, limitErr := parseGrantLimit(flags["grant-limit"])
+			if limitErr != nil {
+				failGrant(limitErr)
+				os.Exit(2)
+			}
+			lease, leaseErr := resolveLease(flags)
+			if leaseErr != nil {
+				failGrant(leaseErr)
+				os.Exit(2)
+			}
+			grantOptions := grantquota.Options{Now: now, DryRun: bools["dry-run"], BrokerID: flags["broker-id"]}
+			if hasTimeout {
+				grantOptions.LockTimeoutMS = lockTimeout
+			}
+			if hasStale {
+				grantOptions.LockStaleMS = lockStale
+			}
+			grantDecision, grantDecisionErr := grantquota.Check(flags["grant-state-dir"], grantquota.Request{
+				GrantID:   flags["grant-id"],
+				Limit:     limit,
+				RoleLease: lease,
+			}, grantOptions)
+			grantquota.CloseSharedRuntime(flags["grant-state-dir"], flags["broker-id"], now)
+			if grantDecisionErr != nil {
+				failGrant(grantDecisionErr)
+				os.Exit(2)
+			}
+			if allowedValue, ok := grantDecision["allowed"].(bool); ok && !allowedValue {
+				writeJSON(combinedDenial(grantDecision, bools["dry-run"]))
+				return
+			}
+			quotaRequest := quota.Request{
+				Peer:      flags["peer"],
+				Realm:     flags["realm"],
+				Role:      flags["role"],
+				Topic:     flags["topic"],
+				Principal: flags["principal"],
+			}
+			quotaOptions := quota.Options{Now: now, DryRun: bools["dry-run"]}
+			if hasTimeout {
+				quotaOptions.LockTimeoutMS = lockTimeout
+			}
+			if hasStale {
+				quotaOptions.LockStaleMS = lockStale
+			}
+			result, quotaErr = quota.Check(stateDir, quotaRequest, quotaOptions)
+			if quotaErr == nil {
+				result["grant"] = grantDecision["grant"]
+			}
+		} else {
+			quotaRequest := quota.Request{
+				Peer:      flags["peer"],
+				Realm:     flags["realm"],
+				Role:      flags["role"],
+				Topic:     flags["topic"],
+				Principal: flags["principal"],
+			}
+			quotaOptions := quota.Options{Now: now, DryRun: bools["dry-run"]}
+			result, quotaErr = quota.Check(stateDir, quotaRequest, quotaOptions)
 		}
-		result, quotaErr = quota.Check(stateDir, request, quota.Options{Now: now, DryRun: bools["dry-run"]})
+	case "grant-init":
+		var config *grantquota.Config
+		if path := flags["config"]; path != "" {
+			raw, readErr := os.ReadFile(path)
+			if readErr != nil {
+				failure("E_POLICY", "grant_quota_config_invalid", "cannot read --config file: "+readErr.Error(), false, nil)
+				os.Exit(2)
+			}
+			config, grantErr = grantquota.ParseConfig(raw)
+			if grantErr != nil {
+				break
+			}
+		}
+		var realm *string
+		if value, exists := flags["realm"]; exists && value != "" {
+			realm = &value
+		}
+		result, grantErr = grantquota.Init(flags["grant-state-dir"], realm, now, config, flags["mode"])
+	case "grant-check":
+		limit, limitErr := parseGrantLimit(flags["grant-limit"])
+		if limitErr != nil {
+			failGrant(limitErr)
+			os.Exit(2)
+		}
+		lease, leaseErr := resolveLease(flags)
+		if leaseErr != nil {
+			failGrant(leaseErr)
+			os.Exit(2)
+		}
+		options := grantquota.Options{Now: now, DryRun: bools["dry-run"], BrokerID: flags["broker-id"]}
+		if hasTimeout {
+			options.LockTimeoutMS = lockTimeout
+		}
+		if hasStale {
+			options.LockStaleMS = lockStale
+		}
+		result, grantErr = grantquota.Check(flags["grant-state-dir"], grantquota.Request{
+			GrantID:   flags["grant-id"],
+			Limit:     limit,
+			RoleLease: lease,
+		}, options)
+		grantquota.CloseSharedRuntime(flags["grant-state-dir"], flags["broker-id"], now)
+	case "grant-report":
+		result, grantErr = grantquota.Report(flags["grant-state-dir"], now)
+	case "grant-show":
+		result, grantErr = grantquota.Show(flags["grant-state-dir"], now)
+	case "grant-verify":
+		result, grantErr = grantquota.Verify(flags["grant-state-dir"])
 	case "report":
 		result, quotaErr = quota.Report(stateDir, now)
 	case "show":
@@ -210,8 +488,12 @@ func main() {
 	case "verify":
 		result, quotaErr = quota.Verify(stateDir)
 	}
+	if grantErr != nil {
+		failGrant(grantErr)
+		os.Exit(2)
+	}
 	if quotaErr != nil {
-		failure(quotaErr.Code, quotaErr.Reason, quotaErr.Message, quotaErr.Retryable, quotaErr.Detail)
+		failQuota(quotaErr)
 		os.Exit(2)
 	}
 	writeJSON(result)

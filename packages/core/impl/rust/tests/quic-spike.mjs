@@ -9,7 +9,9 @@
 //   - wrong CA and missing CA failures (no plaintext fallback);
 //   - a raw UDP plaintext frame gets no reply;
 //   - journal survives a restart and still dedups;
-//   - Node/Go status remains NOT_IMPLEMENTED.
+//   - Node QUIC remains NOT_IMPLEMENTED and Go QUIC reports IMPLEMENTED.
+//     Go<->Rust QUIC interop (including mTLS) is covered by
+//     packages/core/impl/go/tests/quic-interop.mjs.
 //
 // QUIC is an opt-in Cargo feature. Usage:
 //   cargo build --release --features quic
@@ -277,17 +279,17 @@ async function main() {
       assert.equal(result.json.bindings.quic.skeleton, false);
       assert.match(result.json.bindings.quic.tls, /TLSv1\.3/);
       assert.equal(result.json.tls.quic_min_version, "TLSv1.3");
-      assert.match(result.json.bindings.quic.note, /Node\/Go remain NOT_IMPLEMENTED/);
+      assert.match(result.json.bindings.quic.note, /Node remains NOT_IMPLEMENTED/);
       return "Rust QUIC IMPLEMENTED; TLS 1.3";
     });
 
-    await check("status.node.go.not-implemented", async () => {
+    await check("status.node.go.quic", async () => {
       const node = nodeStatus();
       assert.equal(node.bindings.quic.status, "NOT_IMPLEMENTED");
       const go = goStatus();
       if (go) {
-        assert.equal(go.bindings.quic.status, "NOT_IMPLEMENTED");
-        return "Node and Go QUIC NOT_IMPLEMENTED";
+        assert.equal(go.bindings.quic.status, "IMPLEMENTED");
+        return "Node QUIC NOT_IMPLEMENTED; Go QUIC IMPLEMENTED";
       }
       return "Node QUIC NOT_IMPLEMENTED; Go binary absent (not run)";
     });

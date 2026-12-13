@@ -3,11 +3,12 @@
 // the same hello, Ed25519 certificate/SAK admission, replay cache, one-fsync
 // dedup+spool journal, sender outbox and receipt state machine as Node/Go.
 //
-// QUIC is an opt-in Rust-only spike (`--features quic`): quinn + rustls TLS 1.3
+// QUIC is an opt-in Rust binding (`--features quic`): quinn + rustls TLS 1.3
 // carry the unchanged mf/0 frame stream over one bidirectional stream. Without
 // the feature the binding is not compiled and reports NOT_IMPLEMENTED; the
-// default build needs no C toolchain. Node/Go remain NOT_IMPLEMENTED and no
-// cross-implementation QUIC number is claimed. Named pipe and Unix socket are
+// default build needs no C toolchain. Go implements quic:// with quic-go; Node
+// QUIC remains NOT_IMPLEMENTED, and no cross-implementation QUIC number is
+// claimed. Named pipe and Unix socket are
 // platform-aware: only the binding the runtime can actually open is reported
 // IMPLEMENTED.
 //
@@ -130,9 +131,9 @@ pub fn status() -> Value {
     };
     let quic_min_version = if quic_enabled { Some("TLSv1.3") } else { None };
     let status_note = if quic_enabled {
-        "P2 transport slice: loopback IPC, raw TLS, ws/wss, platform-local named pipe or Unix socket, sender outbox and receipt state machine; Rust-only QUIC spike (quinn/rustls, --features quic); Node/Go QUIC NOT_IMPLEMENTED"
+        "P2 transport slice: loopback IPC, raw TLS, ws/wss, platform-local named pipe or Unix socket, sender outbox and receipt state machine; QUIC (quinn/rustls, --features quic) including opt-in mTLS; Go also implements quic://; Node QUIC NOT_IMPLEMENTED"
     } else {
-        "P2 transport slice: loopback IPC, raw TLS, ws/wss, platform-local named pipe or Unix socket, sender outbox and receipt state machine; QUIC feature not compiled; Node/Go QUIC NOT_IMPLEMENTED"
+        "P2 transport slice: loopback IPC, raw TLS, ws/wss, platform-local named pipe or Unix socket, sender outbox and receipt state machine; QUIC feature not compiled; Node QUIC NOT_IMPLEMENTED"
     };
     json!({
         "protocol": "mf/0",
@@ -226,9 +227,9 @@ pub fn l2_info() -> Value {
         "ws": "IMPLEMENTED",
         "tls": "IMPLEMENTED",
         "note": if quic_enabled {
-            "Rust transport: loopback IPC, raw TLS, WebSocket ws/wss, platform-local named pipe or Unix socket, Rust-only QUIC spike (--features quic); Node/Go QUIC NOT_IMPLEMENTED"
+            "Rust transport: loopback IPC, raw TLS, WebSocket ws/wss, platform-local named pipe or Unix socket, QUIC (--features quic) including opt-in mTLS; Go also implements quic://; Node QUIC NOT_IMPLEMENTED"
         } else {
-            "Rust transport: loopback IPC, raw TLS, WebSocket ws/wss, platform-local named pipe or Unix socket; QUIC feature not compiled; Node/Go QUIC NOT_IMPLEMENTED"
+            "Rust transport: loopback IPC, raw TLS, WebSocket ws/wss, platform-local named pipe or Unix socket; QUIC feature not compiled; Node QUIC NOT_IMPLEMENTED"
         }
     })
 }

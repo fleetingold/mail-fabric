@@ -10,16 +10,29 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [architecture-boundary-20261211.md](./architecture-boundary-20261211.md) | Core vs DSH adapter boundary and hard rules |
 | [integration-boundary-20261213.md](./integration-boundary-20261213.md) | DSH × Mail-Fabric integration ADR (A/B/C, truth sources, identity, phases, failure modes) |
 | [integration-decisions-20261213.md](./integration-decisions-20261213.md) | Accepted Q1–Q6 addendum: realm/SAK/direction/inbound/role/state decisions and bridge defaults |
+| [scenario-dsh-opencode-canary-20261214.md](./scenario-dsh-opencode-canary-20261214.md) | Scenario: DSH x OpenCode cross-runtime dispatch as a Mail-Fabric case; dry-run PoC steps and acceptance criteria (design only) |
 | [max-hardening-roadmap-20261213.md](./max-hardening-roadmap-20261213.md) | M1–M5 maximal hardening roadmap: worktrees, dependencies, risks, acceptance, rollback |
 | [repository-strategy-20261211.md](./repository-strategy-20261211.md) | Independent monorepo target and layout |
 | [open-source-plan-20261211.md](./open-source-plan-20261211.md) | M0–M5 open-source readiness plan |
 | [roadmap-20261212.md](./roadmap-20261212.md) | Current roadmap and next slices |
 | [versioning-policy.md](./versioning-policy.md) | Package vs protocol versioning, tags and release gate |
 | [release-engineering-20261213.md](./release-engineering-20261213.md) | Release workflow, SBOM, checksums, dependency/secret scanning, evidence |
+| [m4.1-release-security-20261214.md](./m4.1-release-security-20261214.md) | M4.1 release/security slice: in-toto/SLSA provenance + DSSE signing policy, expiry-bound dependency audit policy, negative tests |
 | [dependency-triage-20261213.md](./dependency-triage-20261213.md) | Go/Rust/npm advisory triage: upgrades, reachability, residual rationale |
 | [branch-protection.md](./branch-protection.md) | Required checks and GitHub branch-protection plan (owner-applied) |
 | [naming-decision-20261211.md](./naming-decision-20261211.md) | Naming policy and not-selected candidates |
 | [m4-name-availability-20261212.md](./m4-name-availability-20261212.md) | Report-only name availability checks |
+
+## Audit preparation (M4.2, pre-public-beta)
+
+| Document | Purpose |
+|---|---|
+| [audit/README.md](./audit/README.md) | Audit package status, base commit, evidence rules, non-claims |
+| [audit/audit-scope-20261214.md](./audit/audit-scope-20261214.md) | Third-party scope, trust boundaries, evidence index, logistics |
+| [audit/threat-model-update-20261214.md](./audit/threat-model-update-20261214.md) | STRIDE delta against the P0 model for the current code |
+| [audit/security-audit-checklist-20261214.md](./audit/security-audit-checklist-20261214.md) | 8-domain auditor checklist with code/spec/test anchors |
+| [audit/self-audit-findings-20261214.md](./audit/self-audit-findings-20261214.md) | Negative checklist, findings, P0/P1 ranking, known limitations |
+| [audit/known-limitations-20261214.md](./audit/known-limitations-20261214.md) | Consolidated known limitations and explicit non-claims for beta disclosure |
 
 ## Releases
 
@@ -55,6 +68,7 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [rust-registry-grant-lease-20261213.md](./rust-registry-grant-lease-20261213.md) | Rust registry/grant/lease slice (store, CLI, Node↔Rust fixture parity; no transport enforce/RIK) |
 | [rust-rik-cli-20261213.md](./rust-rik-cli-20261213.md) | Rust offline RIK grant/revoke bundle CLI (JCS+Ed25519 bundle, strict import, dedupe/idempotency/epoch fence/sticky revoke, dry-run, atomic write + audit; no wire/protocol change) |
 | [rik-wire-design-20261213.md](./rik-wire-design-20261213.md) | RIK wire first-slice design: bundle-carried grant/revoke announcements, auto-import, dedup/replay/sync, off→observe→enforce migration (design only) |
+| [rik-revoke-rotation-20261214.md](./rik-revoke-rotation-20261214.md) | RIK M1.3: online revoke (`enforce-revoke`, local store + sidecar + verifier) and RIK rotation (`mf-rik-rotation/1` dual signature + `mf-rik-keyring/1` chain, overlap/rollback; Node/Go; Rust NOT_IMPLEMENTED) |
 | [toolchain-conformance-20261211.md](./toolchain-conformance-20261211.md) | Post-freeze toolchain conformance |
 | [l2-conformance-20261211.md](./l2-conformance-20261211.md) | L2 behavior slice |
 | [l3-close-20261211.md](./l3-close-20261211.md) | L3 security/state-machine close-out |
@@ -69,6 +83,7 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [quic-spike-20261213.md](./quic-spike-20261213.md) | Rust QUIC spike (quinn/rustls, pinned CA, acceptance and limits); historical, superseded by the Go slice for Go interop |
 | [rust-quic-supply-chain-review-20261213.md](./rust-quic-supply-chain-review-20261213.md) | Rust QUIC supply-chain review (keep opt-in; versions/licences/OSV, feature isolation, patch policy) |
 | [go-quic-20261213.md](./go-quic-20261213.md) | Go QUIC first slice (quic-go, ALPN mf/0, pinned CA, Go↔Rust accepted/duplicate/replay, tests and limits) |
+| [quic-bench-20261214.md](./quic-bench-20261214.md) | M3.2 QUIC single-stream bench matrix (Go/Go, Go↔Rust, Rust/Rust; 1 KB/64 KB × 1/100 conns; mTLS, throughput/ack p50/p95/p99/RSS, 1000 NOT_RUN) |
 | [transport-l3-20261211.md](./transport-l3-20261211.md) | Transport L3 result |
 | [transport-l3-round2-20261211.md](./transport-l3-round2-20261211.md) | Transport L3 round 2 |
 

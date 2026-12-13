@@ -69,15 +69,40 @@ jobs:
         with:
           node-version: "24"
 
+      - name: Validate the dependency audit policy
+        run: >
+          node scripts/release/audit-policy.mjs
+          --check
+          --out "$RUNNER_TEMP/dependency-audit-policy.json"
+
       - name: Scan npm, Go and Rust lockfiles through the OSV API
-        run: node scripts/release/osv-scan.mjs --out "$RUNNER_TEMP/osv-report.json"
+        run: >
+          node scripts/release/osv-scan.mjs
+          --policy scripts/release/policies/dependency-audit.json
+          --out "$RUNNER_TEMP/osv-report.json"
+
+      - name: Dependency audit decision
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f "$RUNNER_TEMP/osv-report.json" ]; then
+            echo "OSV report is missing; no dependency decision can be produced" >&2
+            exit 1
+          fi
+          node scripts/release/audit-policy.mjs \
+            --report "$RUNNER_TEMP/osv-report.json" \
+            --out "$RUNNER_TEMP/dependency-audit-decision.json"
 
       - name: Upload the OSV report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: osv-report-${{ github.run_id }}
-          path: ${{ runner.temp }}/osv-report.json
+          path: |
+            ${{ runner.temp }}/osv-report.json
+            ${{ runner.temp }}/dependency-audit-policy.json
+            ${{ runner.temp }}/dependency-audit-decision.json
           retention-days: 30
           if-no-files-found: warn
 
