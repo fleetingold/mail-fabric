@@ -3,7 +3,8 @@
 Status: **implemented locally, not pushed. No `spec/`, wire, transport, DSH or
 mailbox change.** Base `mail-fabric` `master` @ `0c904df`; worktree
 `..\mail-fabric-m23-shared-shard`; branch `feat/m23-shared-shard`; feature
-commit `5f1bef9` (WIP design commit `8778606`).
+commit `5f1bef9` (WIP design commit `8778606`; follow-ups `af5d73c` full-suite
+concurrency timeout, `642c2b1` shared-timeout flag precedence).
 
 Delivered:
 
