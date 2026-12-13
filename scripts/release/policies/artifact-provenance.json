@@ -1,6 +1,6 @@
 {
   "schema": "mf-artifact-provenance-policy/1",
-  "version": "2026-12-14.2",
+  "version": "2026-12-14.3",
   "reviewedAt": "2026-12-14",
   "owner": "mail-fabric release owner",
   "statement": {
@@ -36,7 +36,7 @@
   },
   "releaseKey": {
     "publicKeyPath": "scripts/release/keys/provenance-release.pub.pem",
-    "keyId": null
+    "keyId": "sha256:0429a6a8fa9f0625a77412d94d5e093a3623e4bd09375baffbbeb0f070194b8d"
   },
   "artifacts": {
     "requireAtLeastOneSubject": true,
