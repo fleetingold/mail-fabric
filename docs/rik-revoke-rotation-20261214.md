@@ -3,7 +3,8 @@
 Status: **Node `IMPLEMENTED`、Go `IMPLEMENTED`（revoke 在线生效 + 轮换接收/数据面）；
 Rust `NOT_IMPLEMENTED`（零代码 diff，仅本文件标状态）。**
 Base `mail-fabric` `0c904df`；worktree `..\mail-fabric-m13-revoke-rotation`，分支
-`feat/m13-revoke-rotation-20261214`；WIP `91e37a8`，实现 `9405108`；**不 push**。
+`feat/m13-revoke-rotation-20261214`；WIP `91e37a8`，实现 `9405108`，docs `2c8f886`，
+epoch 测试 `21eb56a`；**不 push**。
 `spec/`、`mf/1.0.0`、`packages/core/impl/rust` 零 diff。
 上游：[`rik-wire-design-20261213.md`](./rik-wire-design-20261213.md) §8、§15 S3；
 [`rik-wire-observe-20261214.md`](./rik-wire-observe-20261214.md)（M1.2 observe 基线）；
@@ -224,6 +225,7 @@ Go 没有 issuer/rotation CLI（与 M1.1 一致：Go 只做接收侧）；Go 的
 | revoke 幂等 | 同 bundle 重放 / 新 bundle 同记录 | duplicate / applied=false；store 字节不变 |
 | revoke 负向 | 伪造签名/binding 不符/坏 store/scope/relay | 对应码；store 零写 |
 | revoke 回滚 | enforce-revoke → observe | 新 revoke 不再应用；已应用保持 sticky |
+| epoch | enforce-revoke 下 grant epoch 回退 | `E_FENCE_STALE/grant_epoch_rollback`；store 不变 |
 | 轮换 正向 | old→new | active=new；old/new 记录均可验；keyring 原子写 |
 | 轮换 新旧 key | 旧 key 在 overlap 内 / 过期后 | 窗口内 accepted；过期 `bundle_key_retired` |
 | 轮换 链 | 断链/root 不匹配/未链接 key/时间倒退/篡改签名 | 全部 `keyring_*`/`E_SIGNATURE`，零放行 |
@@ -236,8 +238,8 @@ Go 没有 issuer/rotation CLI（与 M1.1 一致：Go 只做接收侧）；Go 的
 
 | Gate | 结果 |
 |---|---|
-| `npm run rik:revoke-rotation-test` | 30 tests，30 pass（22 rotation + 8 enforce-revoke） |
-| `npm test` | 304 tests，303 pass，1 skip（Windows Unix socket），0 fail |
+| `npm run rik:revoke-rotation-test` | 31 tests，31 pass（22 rotation + 9 enforce-revoke） |
+| `npm test` | 305 tests，304 pass，1 skip（Windows Unix socket），0 fail |
 | `npm run rik:revoke-rotation-go-test` | PASS（11 shared cases + keyring 篡改 + 数据面 + enforce + loopback） |
 | `go test ./...` | 全部 package pass（transport 18.8s；第 2 次重试通过，首次为下述既有 grantquota 并发 flake）；`go build ./...` 0 error |
 | `npm run conformance:node` | 161 passed / 0 failed / 9 skipped，PASS |
