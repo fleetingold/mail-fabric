@@ -156,13 +156,28 @@ test("grant config and state are strict, separate from v1 quota files", (t) => {
   expectGrantError(() => initGrantQuota(unknown, { now: T0, mode: "enforce" }), "E_POLICY", "grant_quota_config_invalid");
 });
 
-test("config validation rejects shared mode, wrong window and absent/default mistakes", (t) => {
+test("config validation rejects wrong window, absent/default and shared mistakes", (t) => {
   const cases = [
     [{ ...config(), mode: "bogus" }, "grant_quota_config_invalid"],
     [{ ...config(), window_ms: 1_000 }, "grant_quota_config_invalid"],
     [{ ...config(), absent: "default" }, "grant_quota_config_invalid"],
     [{ ...config(), absent: "unlimited", default_limit: 3 }, "grant_quota_config_invalid"],
-    [{ ...config(), store: { kind: "shared" } }, "grant_quota_shared_not_implemented"],
+    [{ ...config(), store: { kind: "shared" } }, "grant_quota_config_invalid"],
+    [
+      {
+        ...config(),
+        store: { kind: "shared" },
+        shared: {
+          shard_count: 4,
+          lease_ttl_ms: 5_000,
+          renew_ms: 1_000,
+          reserve_block: 0,
+          lock_timeout_ms: 2_000,
+        },
+        metrics: { enabled: "yes" },
+      },
+      "grant_quota_config_invalid",
+    ],
     [{ ...config(), metrics: { enabled: "yes" } }, "grant_quota_config_invalid"],
   ];
   for (const [raw, reason] of cases) {

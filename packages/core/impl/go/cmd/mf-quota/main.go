@@ -39,7 +39,7 @@ var commands = map[string]commandSpec{
 	"check": {
 		required: []string{"state-dir"},
 		allowed: []string{"state-dir", "now", "dry-run", "peer", "realm", "role", "topic", "principal",
-			"grant-state-dir", "grant-id", "grant-limit", "grant-role", "registry-state-dir",
+			"grant-state-dir", "grant-id", "grant-limit", "grant-role", "registry-state-dir", "broker-id",
 			"lock-timeout-ms", "lock-stale-ms"},
 	},
 	"report": {required: []string{"state-dir"}, allowed: []string{"state-dir", "now"}},
@@ -51,7 +51,7 @@ var commands = map[string]commandSpec{
 	},
 	"grant-check": {
 		required: []string{"grant-state-dir"},
-		allowed: []string{"grant-state-dir", "grant-id", "grant-limit", "grant-role", "registry-state-dir",
+		allowed: []string{"grant-state-dir", "grant-id", "grant-limit", "grant-role", "registry-state-dir", "broker-id",
 			"now", "dry-run", "lock-timeout-ms", "lock-stale-ms"},
 	},
 	"grant-report": {required: []string{"grant-state-dir"}, allowed: []string{"grant-state-dir", "now"}},
@@ -67,6 +67,7 @@ var grantOnlyFlags = map[string]bool{
 	"grant-limit":        true,
 	"grant-role":         true,
 	"registry-state-dir": true,
+	"broker-id":          true,
 }
 
 var rolePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
@@ -81,7 +82,8 @@ func usage() {
   grant-init --grant-state-dir <dir> [--realm <realm>] [--now] [--config <file>]
              [--mode off|observe|enforce]
   grant-check --grant-state-dir <dir> [--grant-id <id>] [--grant-limit <n>]
-              [--grant-role <role>] [--registry-state-dir <dir>] [--now] [--dry-run]
+              [--grant-role <role>] [--registry-state-dir <dir>] [--broker-id <id>]
+              [--now] [--dry-run]
   grant-report|grant-show --grant-state-dir <dir> [--now <RFC3339>]
   grant-verify --grant-state-dir <dir>
   --version
@@ -381,7 +383,7 @@ func main() {
 				failGrant(leaseErr)
 				os.Exit(2)
 			}
-			grantOptions := grantquota.Options{Now: now, DryRun: bools["dry-run"]}
+			grantOptions := grantquota.Options{Now: now, DryRun: bools["dry-run"], BrokerID: flags["broker-id"]}
 			if hasTimeout {
 				grantOptions.LockTimeoutMS = lockTimeout
 			}
@@ -393,6 +395,7 @@ func main() {
 				Limit:     limit,
 				RoleLease: lease,
 			}, grantOptions)
+			grantquota.CloseSharedRuntime(flags["grant-state-dir"], flags["broker-id"], now)
 			if grantDecisionErr != nil {
 				failGrant(grantDecisionErr)
 				os.Exit(2)
@@ -459,7 +462,7 @@ func main() {
 			failGrant(leaseErr)
 			os.Exit(2)
 		}
-		options := grantquota.Options{Now: now, DryRun: bools["dry-run"]}
+		options := grantquota.Options{Now: now, DryRun: bools["dry-run"], BrokerID: flags["broker-id"]}
 		if hasTimeout {
 			options.LockTimeoutMS = lockTimeout
 		}
@@ -471,6 +474,7 @@ func main() {
 			Limit:     limit,
 			RoleLease: lease,
 		}, options)
+		grantquota.CloseSharedRuntime(flags["grant-state-dir"], flags["broker-id"], now)
 	case "grant-report":
 		result, grantErr = grantquota.Report(flags["grant-state-dir"], now)
 	case "grant-show":

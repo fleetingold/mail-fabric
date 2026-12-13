@@ -26,15 +26,27 @@
 
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import { checkQuota } from "./quota.mjs";
+import {
+  checkSharedGrantQuota,
+  initSharedStore,
+  reportSharedGrantQuota,
+  showSharedGrantQuota,
+  verifySharedGrantQuota,
+} from "./grant-quota-shared.mjs";
 
 export const GRANT_QUOTA_FORMAT = "mf-grant-quota/1";
 export const GRANT_CONFIG_FORMAT = "mf-grant-quota-config/1";
+export const GRANT_SHARED_FORMAT = "mf-grant-quota-shared/1";
+export const GRANT_SHARD_FORMAT = "mf-grant-quota-shard/1";
+export const GRANT_LEASE_FORMAT = "mf-grant-quota-lease/1";
 export const GRANT_STATE_FILE = "grant-quota.json";
 export const GRANT_CONFIG_FILE = "grant-quota-config.json";
 export const GRANT_LOCK_FILE = "grant-quota.lock";
+export const GRANT_SHARED_DIR = "shared";
 
 export const GRANT_WINDOW_MS = 60_000;
 export const GRANT_MIN_LIMIT = 1;
@@ -51,6 +63,9 @@ export const GRANT_LIMITS = Object.freeze({
   role_lease_retry_ms: 1_000,
   max_retry_after_ms: GRANT_WINDOW_MS,
   min_retry_after_ms: 100,
+  shared_reservation_ring: 64,
+  shared_max_shards: 256,
+  shared_max_reserve_block: 256,
 });
 
 const MODE_SET = new Set(GRANT_MODES);
@@ -58,11 +73,15 @@ const ABSENT_SET = new Set(GRANT_ABSENT_POLICIES);
 const GRANT_RE = /^grant-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ROLE_RE = /^[a-z][a-z0-9-]{1,31}$/;
 const LEASE_RE = /^lease-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const BROKER_RE = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$/;
+const BOOT_RE = /^[A-Za-z0-9-]{8,64}$/;
 const TIMESTAMP_IN_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?:Z|[+-]\d{2}:\d{2})$/;
 const TIMESTAMP_CANONICAL_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 const CONFIG_KEYS = ["format", "mode", "window_ms", "absent", "default_limit", "store", "metrics"];
+const CONFIG_OPTIONAL_KEYS = ["shared"];
 const STORE_KEYS = ["kind"];
+const SHARED_KEYS = ["shard_count", "lease_ttl_ms", "renew_ms", "reserve_block", "lock_timeout_ms"];
 const METRICS_KEYS = ["enabled"];
 const STATE_KEYS = ["format", "realm", "updated_at", "buckets", "counters", "audit"];
 const BUCKET_KEYS = [
@@ -94,6 +113,40 @@ const AUDIT_KEYS = [
 ];
 const REQUEST_KEYS = ["grant_id", "limit", "role_lease"];
 const ROLE_LEASE_KEYS = ["role", "role_epoch", "lease_id", "fence", "expires_at"];
+const MANIFEST_KEYS = ["format", "shard_count", "window_ms", "realm", "created_at", "updated_at"];
+const SHARD_KEYS = [
+  "format",
+  "shard",
+  "shard_count",
+  "epoch",
+  "seq",
+  "updated_at",
+  "buckets",
+  "recent_reservations",
+  "counters",
+];
+const SHARD_BUCKET_KEYS = ["window_start_ms", "limit", "used", "remaining"];
+const RESERVATION_KEYS = ["reservation_id", "key", "window_start_ms", "count", "epoch"];
+const SHARD_COUNTER_KEYS = [
+  "rejected",
+  "would_deny",
+  "unavailable",
+  "clock_rollback",
+  "reserved_waste",
+  "reservations",
+  "by_code",
+];
+const LEASE_KEYS = [
+  "format",
+  "shard",
+  "owner",
+  "owner_boot",
+  "epoch",
+  "acquired_at",
+  "renewed_at",
+  "expires_at",
+  "ttl_ms",
+];
 
 const sleepBuffer = new Int32Array(new SharedArrayBuffer(4));
 
@@ -160,8 +213,8 @@ function assertExactKeys(object, allowed, label) {
   }
 }
 
-function assertConfigExactKeys(object, allowed, label) {
-  const allowedSet = new Set(allowed);
+function assertConfigExactKeys(object, allowed, label, optional = []) {
+  const allowedSet = new Set([...allowed, ...optional]);
   for (const key of Object.keys(object)) {
     if (!allowedSet.has(key)) invalidConfig(`${label} has unknown field ${JSON.stringify(key)}`);
   }
@@ -176,7 +229,7 @@ function isSafeInteger(value) {
   return typeof value === "number" && Number.isSafeInteger(value);
 }
 
-function canonicalTimestamp(ms) {
+export function canonicalTimestamp(ms) {
   return new Date(ms).toISOString();
 }
 
@@ -195,12 +248,12 @@ export function normalizeTimestamp(value, label = "now") {
   return { ms, iso };
 }
 
-function normalizeNow(now) {
+export function normalizeNow(now) {
   if (now instanceof Date) return normalizeTimestamp(now.toISOString());
   return normalizeTimestamp(now);
 }
 
-function stateTimestamp(value, label) {
+export function stateTimestamp(value, label) {
   if (typeof value !== "string" || !TIMESTAMP_CANONICAL_RE.test(value)) {
     corruptState(`${label} is not canonical`);
   }
@@ -211,14 +264,14 @@ function stateTimestamp(value, label) {
   return value;
 }
 
-function stateInteger(value, label, min, max = Number.MAX_SAFE_INTEGER) {
+export function stateInteger(value, label, min, max = Number.MAX_SAFE_INTEGER) {
   if (!isSafeInteger(value) || value < min || value > max) {
     corruptState(`${label} must be an integer in [${min}, ${max}]`);
   }
   return value;
 }
 
-function clampRetryAfter(value) {
+export function clampRetryAfter(value) {
   if (!Number.isFinite(value)) return GRANT_LIMITS.role_lease_retry_ms;
   return Math.min(
     GRANT_LIMITS.max_retry_after_ms,
@@ -232,7 +285,7 @@ function clampRetryAfter(value) {
 
 export function normalizeConfig(raw) {
   if (!isObject(raw)) invalidConfig("config must be an object");
-  assertConfigExactKeys(raw, CONFIG_KEYS, "config");
+  assertConfigExactKeys(raw, CONFIG_KEYS, "config", CONFIG_OPTIONAL_KEYS);
   if (raw.format !== GRANT_CONFIG_FORMAT) {
     invalidConfig(`config.format must be ${GRANT_CONFIG_FORMAT}`);
   }
@@ -256,15 +309,19 @@ export function normalizeConfig(raw) {
   }
   if (!isObject(raw.store)) invalidConfig("config.store must be an object");
   assertConfigExactKeys(raw.store, STORE_KEYS, "config.store");
-  if (raw.store.kind !== "local") {
-    if (raw.store.kind === "shared") {
-      fail(
-        "E_POLICY",
-        "grant_quota_shared_not_implemented",
-        "grant quota Shape A supports only the local store; shared shards are Shape B (not implemented)"
-      );
+  let store;
+  if (raw.store.kind === "local") {
+    if (raw.shared !== undefined && raw.shared !== null) {
+      invalidConfig("config.shared must be absent/null when store.kind=local");
     }
-    invalidConfig("config.store.kind must be local");
+    store = { kind: "local" };
+  } else if (raw.store.kind === "shared") {
+    if (!isObject(raw.shared)) {
+      invalidConfig("config.shared is required when store.kind=shared");
+    }
+    store = { kind: "shared" };
+  } else {
+    invalidConfig("config.store.kind must be local or shared");
   }
   if (!isObject(raw.metrics)) invalidConfig("config.metrics must be an object");
   assertConfigExactKeys(raw.metrics, METRICS_KEYS, "config.metrics");
@@ -275,8 +332,47 @@ export function normalizeConfig(raw) {
     window_ms: GRANT_WINDOW_MS,
     absent: raw.absent,
     default_limit: defaultLimit,
-    store: { kind: "local" },
+    store,
+    shared: store.kind === "shared" ? normalizeSharedConfig(raw.shared) : null,
     metrics: { enabled: raw.metrics.enabled },
+  };
+}
+
+function normalizeSharedConfig(raw) {
+  if (!isObject(raw)) invalidConfig("config.shared must be an object");
+  assertConfigExactKeys(raw, SHARED_KEYS, "config.shared");
+  const shardCount = raw.shard_count;
+  if (!isSafeInteger(shardCount) || shardCount < 1 || shardCount > GRANT_LIMITS.shared_max_shards) {
+    invalidConfig(`config.shared.shard_count must be an integer in [1, ${GRANT_LIMITS.shared_max_shards}]`);
+  }
+  const leaseTtl = raw.lease_ttl_ms;
+  if (!isSafeInteger(leaseTtl) || leaseTtl < 1_000 || leaseTtl > GRANT_WINDOW_MS) {
+    invalidConfig(`config.shared.lease_ttl_ms must be an integer in [1000, ${GRANT_WINDOW_MS}]`);
+  }
+  const renew = raw.renew_ms;
+  if (!isSafeInteger(renew) || renew < 100 || renew > Math.floor(leaseTtl / 2)) {
+    invalidConfig("config.shared.renew_ms must be an integer in [100, lease_ttl_ms/2]");
+  }
+  const reserveBlock = raw.reserve_block;
+  if (
+    !isSafeInteger(reserveBlock) ||
+    reserveBlock < 0 ||
+    reserveBlock > GRANT_LIMITS.shared_max_reserve_block
+  ) {
+    invalidConfig(
+      `config.shared.reserve_block must be an integer in [0, ${GRANT_LIMITS.shared_max_reserve_block}]`
+    );
+  }
+  const lockTimeout = raw.lock_timeout_ms;
+  if (!isSafeInteger(lockTimeout) || lockTimeout < 1 || lockTimeout > 30_000) {
+    invalidConfig("config.shared.lock_timeout_ms must be an integer in [1, 30000]");
+  }
+  return {
+    shard_count: shardCount,
+    lease_ttl_ms: leaseTtl,
+    renew_ms: renew,
+    reserve_block: reserveBlock,
+    lock_timeout_ms: lockTimeout,
   };
 }
 
@@ -292,16 +388,45 @@ export function defaultConfig({ mode = "off" } = {}) {
   });
 }
 
+export function defaultSharedConfig({ mode = "off", shardCount = 16 } = {}) {
+  return normalizeConfig({
+    format: GRANT_CONFIG_FORMAT,
+    mode,
+    window_ms: GRANT_WINDOW_MS,
+    absent: "unlimited",
+    default_limit: null,
+    store: { kind: "shared" },
+    shared: {
+      shard_count: shardCount,
+      lease_ttl_ms: 5_000,
+      renew_ms: 1_000,
+      reserve_block: 0,
+      lock_timeout_ms: GRANT_LIMITS.default_lock_timeout_ms,
+    },
+    metrics: { enabled: true },
+  });
+}
+
 export function serializeConfig(config) {
-  return {
+  const out = {
     format: GRANT_CONFIG_FORMAT,
     mode: config.mode,
     window_ms: GRANT_WINDOW_MS,
     absent: config.absent,
     default_limit: config.default_limit,
-    store: { kind: "local" },
-    metrics: { enabled: config.metrics.enabled },
+    store: { kind: config.store.kind },
   };
+  if (config.store.kind === "shared") {
+    out.shared = {
+      shard_count: config.shared.shard_count,
+      lease_ttl_ms: config.shared.lease_ttl_ms,
+      renew_ms: config.shared.renew_ms,
+      reserve_block: config.shared.reserve_block,
+      lock_timeout_ms: config.shared.lock_timeout_ms,
+    };
+  }
+  out.metrics = { enabled: config.metrics.enabled };
+  return out;
 }
 
 export function grantQuotaPath(stateDir) {
@@ -314,6 +439,49 @@ export function grantConfigPath(stateDir) {
 
 export function grantLockPath(stateDir) {
   return path.join(stateDir, GRANT_LOCK_FILE);
+}
+
+export function sharedDirPath(stateDir) {
+  return path.join(stateDir, GRANT_SHARED_DIR);
+}
+
+export function sharedManifestPath(stateDir) {
+  return path.join(sharedDirPath(stateDir), "manifest.json");
+}
+
+export function shardPath(stateDir, shard) {
+  return path.join(sharedDirPath(stateDir), `shard-${String(shard).padStart(2, "0")}.json`);
+}
+
+export function shardLockPath(stateDir, shard) {
+  return path.join(sharedDirPath(stateDir), `shard-${String(shard).padStart(2, "0")}.lock`);
+}
+
+export function shardLeasePath(stateDir, shard) {
+  return path.join(sharedDirPath(stateDir), `shard-${String(shard).padStart(2, "0")}.lease`);
+}
+
+/** FNV-1a-64 over the UTF-8 bytes of `text`. */
+export function fnv1a64(text) {
+  if (typeof text !== "string" || text.length === 0) {
+    fail("E_PROTO", "invalid_hash_input", "FNV-1a input must be a non-empty string");
+  }
+  let hash = 0xcbf29ce484222325n;
+  const prime = 0x100000001b3n;
+  const mask = 0xffffffffffffffffn;
+  for (const byte of Buffer.from(text, "utf8")) {
+    hash ^= BigInt(byte);
+    hash = (hash * prime) & mask;
+  }
+  return hash;
+}
+
+/** The shard index for a grant key, using the design's FNV-1a-64 modulus. */
+export function grantShard(grantId, shardCount) {
+  if (!isSafeInteger(shardCount) || shardCount < 1) {
+    invalidConfig("shared shard count is invalid");
+  }
+  return Number(fnv1a64(`grant:${grantId}`) % BigInt(shardCount));
 }
 
 function fsyncDirBestEffort(dir) {
@@ -361,7 +529,7 @@ export function atomicWriteJson(file, value) {
   }
 }
 
-function readJsonFile(file, missingReason, label) {
+export function readJsonFile(file, missingReason, label) {
   let raw;
   try {
     raw = fs.readFileSync(file, "utf8");
@@ -534,16 +702,16 @@ export function saveGrantQuota(stateDir, store) {
   atomicWriteJson(grantQuotaPath(stateDir), validateState(store));
 }
 
-export function acquireGrantLock(
-  stateDir,
+export function acquireLockFile(
+  file,
   {
     timeoutMs = GRANT_LIMITS.default_lock_timeout_ms,
     staleMs = GRANT_LIMITS.default_lock_stale_ms,
     retryMs = GRANT_LIMITS.lock_retry_ms,
     now = () => Date.now(),
+    detail = null,
   } = {}
 ) {
-  const file = grantLockPath(stateDir);
   const started = now();
   const token = crypto.randomUUID();
   for (;;) {
@@ -577,14 +745,20 @@ export function acquireGrantLock(
         }
       }
       if (err.code !== "EEXIST") {
-        unavailable("grant_quota_lock_unavailable", "grant quota lock cannot be created", { path: file });
+        unavailable("grant_quota_lock_unavailable", "grant quota lock cannot be created", {
+          path: file,
+          ...(detail ?? {}),
+        });
       }
       let stat = null;
       try {
         stat = fs.statSync(file);
       } catch (statErr) {
         if (statErr.code === "ENOENT") continue;
-        unavailable("grant_quota_lock_unavailable", "grant quota lock cannot be inspected", { path: file });
+        unavailable("grant_quota_lock_unavailable", "grant quota lock cannot be inspected", {
+          path: file,
+          ...(detail ?? {}),
+        });
       }
       if (now() - stat.mtimeMs > staleMs) {
         try {
@@ -597,11 +771,16 @@ export function acquireGrantLock(
       if (now() - started >= timeoutMs) {
         unavailable("grant_quota_lock_timeout", "grant quota lock is held by another process", {
           retry_after_ms: 100,
+          ...(detail ?? {}),
         });
       }
       sleepSync(retryMs);
     }
   }
+}
+
+export function acquireGrantLock(stateDir, options = {}) {
+  return acquireLockFile(grantLockPath(stateDir), options);
 }
 
 // ---------------------------------------------------------------------------
@@ -684,7 +863,7 @@ function normalizeRequest(request) {
 // Decisions
 // ---------------------------------------------------------------------------
 
-function grantSummary(status, request, options) {
+export function grantSummary(status, request, options) {
   const summary = {
     status,
     grant_id: request?.grant_id ?? null,
@@ -716,7 +895,7 @@ function applyBucketToSummary(summary, bucket) {
   return summary;
 }
 
-function makeDecision({
+export function makeDecision({
   allowed,
   code = null,
   reason = null,
@@ -808,6 +987,10 @@ export function checkGrantQuota(stateDir, request, options = {}) {
       now: now.iso,
       summary: grantSummary("unlimited", req, options),
     });
+  }
+
+  if (config.store.kind === "shared") {
+    return checkSharedGrantQuota(stateDir, config, req, limit, now, options);
   }
 
   if (!fs.existsSync(stateDir)) {
@@ -1077,6 +1260,21 @@ export function initGrantQuota(
     saveConfig(stateDir, normalized);
     wroteConfig = true;
   }
+  if (normalized.store.kind === "shared") {
+    const manifest = initSharedStore(stateDir, normalized, { realm, now: at.iso });
+    return {
+      ok: true,
+      op: "grant.init",
+      realm,
+      mode: normalized.mode,
+      window_ms: GRANT_WINDOW_MS,
+      absent: normalized.absent,
+      default_limit: normalized.default_limit,
+      config_written: wroteConfig,
+      store: "shared",
+      shard_count: manifest.shard_count,
+    };
+  }
   const store = newState({ realm, now: at.iso });
   saveGrantQuota(stateDir, store);
   return {
@@ -1137,6 +1335,9 @@ function summarizeState(state) {
 export function reportGrantQuota(stateDir, { now = new Date().toISOString() } = {}) {
   const at = normalizeNow(now);
   const config = loadConfig(stateDir);
+  if (config.store.kind === "shared") {
+    return reportSharedGrantQuota(stateDir, config, { now: at.iso });
+  }
   const state = loadGrantQuota(stateDir);
   return {
     ok: true,
@@ -1155,6 +1356,9 @@ export function reportGrantQuota(stateDir, { now = new Date().toISOString() } = 
 export function showGrantQuota(stateDir, { now = new Date().toISOString() } = {}) {
   const at = normalizeNow(now);
   const config = loadConfig(stateDir);
+  if (config.store.kind === "shared") {
+    return showSharedGrantQuota(stateDir, config, { now: at.iso });
+  }
   const state = loadGrantQuota(stateDir);
   return {
     ok: true,
@@ -1166,6 +1370,9 @@ export function showGrantQuota(stateDir, { now = new Date().toISOString() } = {}
 
 export function verifyGrantQuota(stateDir) {
   const config = loadConfig(stateDir);
+  if (config.store.kind === "shared") {
+    return verifySharedGrantQuota(stateDir, config);
+  }
   const state = loadGrantQuota(stateDir);
   return {
     ok: true,

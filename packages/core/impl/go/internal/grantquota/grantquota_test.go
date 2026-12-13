@@ -119,8 +119,8 @@ func TestConfigValidation(t *testing.T) {
 			Store: &StoreConfig{Kind: "local"}, Metrics: &MetricsConfig{Enabled: &enabled}}, "grant_quota_config_invalid"},
 		{"default limit with unlimited", &Config{Format: ConfigFormat, Mode: "enforce", WindowMS: WindowMS, Absent: "unlimited",
 			DefaultLimit: &limit, Store: &StoreConfig{Kind: "local"}, Metrics: &MetricsConfig{Enabled: &enabled}}, "grant_quota_config_invalid"},
-		{"shared store", &Config{Format: ConfigFormat, Mode: "enforce", WindowMS: WindowMS, Absent: "unlimited",
-			Store: &StoreConfig{Kind: "shared"}, Metrics: &MetricsConfig{Enabled: &enabled}}, "grant_quota_shared_not_implemented"},
+		{"shared store without shared block", &Config{Format: ConfigFormat, Mode: "enforce", WindowMS: WindowMS, Absent: "unlimited",
+			Store: &StoreConfig{Kind: "shared"}, Metrics: &MetricsConfig{Enabled: &enabled}}, "grant_quota_config_invalid"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

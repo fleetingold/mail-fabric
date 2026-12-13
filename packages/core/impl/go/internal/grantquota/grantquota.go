@@ -122,10 +122,18 @@ func NormalizeTimestamp(value, label string) (string, time.Time, *Error) {
 	return iso, parsed, nil
 }
 
-// StoreConfig is the Shape A store selection. Shape B (shared shards) is
-// rejected explicitly.
+// StoreConfig is the store selection: local (Shape A) or shared (Shape B).
 type StoreConfig struct {
 	Kind string `json:"kind"`
+}
+
+// SharedConfig is the Shape B same-host shared-shard tuning block.
+type SharedConfig struct {
+	ShardCount    int   `json:"shard_count"`
+	LeaseTTLMS    int64 `json:"lease_ttl_ms"`
+	RenewMS       int64 `json:"renew_ms"`
+	ReserveBlock  int64 `json:"reserve_block"`
+	LockTimeoutMS int64 `json:"lock_timeout_ms"`
 }
 
 // MetricsConfig is part of the strict config shape.
@@ -141,6 +149,7 @@ type Config struct {
 	Absent       string         `json:"absent"`
 	DefaultLimit *int64         `json:"default_limit"`
 	Store        *StoreConfig   `json:"store"`
+	Shared       *SharedConfig  `json:"shared,omitempty"`
 	Metrics      *MetricsConfig `json:"metrics"`
 }
 
@@ -220,6 +229,11 @@ type Options struct {
 	DryRun        bool
 	LockTimeoutMS int64
 	LockStaleMS   int64
+	// BrokerID and BrokerBoot identify a shared-store writer. They are ignored
+	// by the local (Shape A) store. The CLI supplies BrokerID; BrokerBoot
+	// defaults to a random per-process nonce.
+	BrokerID   string
+	BrokerBoot string
 }
 
 func path(stateDir string) string       { return filepath.Join(stateDir, FileName) }
@@ -266,12 +280,31 @@ func NormalizeConfig(raw *Config) (*Config, *Error) {
 	} else if raw.DefaultLimit != nil {
 		return nil, invalidConfig("config.default_limit must be null when absent=unlimited")
 	}
-	if raw.Store == nil || raw.Store.Kind != "local" {
-		if raw.Store != nil && raw.Store.Kind == "shared" {
-			return nil, newError("E_POLICY", "grant_quota_shared_not_implemented",
-				"grant quota Shape A supports only the local store; shared shards are Shape B (not implemented)", false, nil)
+	if raw.Store == nil {
+		return nil, invalidConfig("config.store must be an object")
+	}
+	var store *StoreConfig
+	switch raw.Store.Kind {
+	case "local":
+		if raw.Shared != nil {
+			return nil, invalidConfig("config.shared must be absent/null when store.kind=local")
 		}
-		return nil, invalidConfig("config.store.kind must be local")
+		store = &StoreConfig{Kind: "local"}
+	case "shared":
+		if raw.Shared == nil {
+			return nil, invalidConfig("config.shared is required when store.kind=shared")
+		}
+		store = &StoreConfig{Kind: "shared"}
+	default:
+		return nil, invalidConfig("config.store.kind must be local or shared")
+	}
+	var shared *SharedConfig
+	if store.Kind == "shared" {
+		normalized, sharedErr := normalizeSharedConfig(raw.Shared)
+		if sharedErr != nil {
+			return nil, sharedErr
+		}
+		shared = normalized
 	}
 	if raw.Metrics == nil || raw.Metrics.Enabled == nil {
 		return nil, invalidConfig("config.metrics.enabled must be a boolean")
@@ -283,8 +316,34 @@ func NormalizeConfig(raw *Config) (*Config, *Error) {
 		WindowMS:     WindowMS,
 		Absent:       raw.Absent,
 		DefaultLimit: defaultLimit,
-		Store:        &StoreConfig{Kind: "local"},
+		Store:        store,
+		Shared:       shared,
 		Metrics:      &MetricsConfig{Enabled: &enabled},
+	}, nil
+}
+
+func normalizeSharedConfig(raw *SharedConfig) (*SharedConfig, *Error) {
+	if raw.ShardCount < 1 || raw.ShardCount > 256 {
+		return nil, invalidConfig(fmt.Sprintf("config.shared.shard_count must be an integer in [1, %d]", 256))
+	}
+	if raw.LeaseTTLMS < 1_000 || raw.LeaseTTLMS > WindowMS {
+		return nil, invalidConfig(fmt.Sprintf("config.shared.lease_ttl_ms must be an integer in [1000, %d]", WindowMS))
+	}
+	if raw.RenewMS < 100 || raw.RenewMS > raw.LeaseTTLMS/2 {
+		return nil, invalidConfig("config.shared.renew_ms must be an integer in [100, lease_ttl_ms/2]")
+	}
+	if raw.ReserveBlock < 0 || raw.ReserveBlock > 256 {
+		return nil, invalidConfig("config.shared.reserve_block must be an integer in [0, 256]")
+	}
+	if raw.LockTimeoutMS < 1 || raw.LockTimeoutMS > 30_000 {
+		return nil, invalidConfig("config.shared.lock_timeout_ms must be an integer in [1, 30000]")
+	}
+	return &SharedConfig{
+		ShardCount:    raw.ShardCount,
+		LeaseTTLMS:    raw.LeaseTTLMS,
+		RenewMS:       raw.RenewMS,
+		ReserveBlock:  raw.ReserveBlock,
+		LockTimeoutMS: raw.LockTimeoutMS,
 	}, nil
 }
 
@@ -582,7 +641,10 @@ type lockHandle struct {
 }
 
 func acquireLock(stateDir string, timeout, stale time.Duration) (*lockHandle, *Error) {
-	file := lockPath(stateDir)
+	return acquireLockFile(lockPath(stateDir), timeout, stale)
+}
+
+func acquireLockFile(file string, timeout, stale time.Duration) (*lockHandle, *Error) {
 	started := time.Now()
 	token := randomToken()
 	for {
@@ -839,6 +901,9 @@ func Check(stateDir string, request Request, options Options) (map[string]any, *
 	}
 	if limit == nil {
 		return decision(true, "", "", false, 0, nowISO, grantSummary("unlimited", req, options.DryRun)), nil
+	}
+	if config.Store.Kind == "shared" {
+		return checkShared(stateDir, config, req, *limit, nowISO, nowMS, options)
 	}
 
 	if _, statErr := os.Stat(stateDir); statErr != nil {
@@ -1103,6 +1168,28 @@ func Init(stateDir string, realm *string, now string, config *Config, mode strin
 		}
 		wroteConfig = true
 	}
+	if normalized.Store.Kind == "shared" {
+		manifest, initErr := initSharedStore(stateDir, normalized, realm, at)
+		if initErr != nil {
+			return nil, initErr
+		}
+		var defaultLimit any
+		if normalized.DefaultLimit != nil {
+			defaultLimit = *normalized.DefaultLimit
+		}
+		return map[string]any{
+			"ok":             true,
+			"op":             "grant.init",
+			"realm":          realm,
+			"mode":           normalized.Mode,
+			"window_ms":      WindowMS,
+			"absent":         normalized.Absent,
+			"default_limit":  defaultLimit,
+			"config_written": wroteConfig,
+			"store":          "shared",
+			"shard_count":    manifest.ShardCount,
+		}, nil
+	}
 	if saveErr := Save(stateDir, newState(realm, at)); saveErr != nil {
 		return nil, saveErr
 	}
@@ -1126,13 +1213,23 @@ func withMode(config *Config, mode string) (*Config, *Error) {
 	if !modeSet[mode] {
 		return nil, invalidConfig("config.mode must be off, observe or enforce")
 	}
+	var store *StoreConfig
+	var shared *SharedConfig
+	if config.Store != nil {
+		store = &StoreConfig{Kind: config.Store.Kind}
+	}
+	if config.Shared != nil {
+		copied := *config.Shared
+		shared = &copied
+	}
 	return NormalizeConfig(&Config{
 		Format:       ConfigFormat,
 		Mode:         mode,
 		WindowMS:     WindowMS,
 		Absent:       config.Absent,
 		DefaultLimit: config.DefaultLimit,
-		Store:        &StoreConfig{Kind: "local"},
+		Store:        store,
+		Shared:       shared,
 		Metrics:      &MetricsConfig{Enabled: config.Metrics.Enabled},
 	})
 }
@@ -1194,14 +1291,32 @@ func configSummary(config *Config) map[string]any {
 	if config.DefaultLimit != nil {
 		defaultLimit = *config.DefaultLimit
 	}
-	return map[string]any{
+	storeKind := "local"
+	if config.Store != nil {
+		storeKind = config.Store.Kind
+	}
+	result := map[string]any{
 		"format":        ConfigFormat,
 		"mode":          config.Mode,
 		"window_ms":     WindowMS,
 		"absent":        config.Absent,
 		"default_limit": defaultLimit,
-		"store":         map[string]any{"kind": "local"},
+		"store":         map[string]any{"kind": storeKind},
 		"metrics":       map[string]any{"enabled": config.Metrics.Enabled != nil && *config.Metrics.Enabled},
+	}
+	if config.Shared != nil {
+		result["shared"] = sharedConfigMap(config.Shared)
+	}
+	return result
+}
+
+func sharedConfigMap(shared *SharedConfig) map[string]any {
+	return map[string]any{
+		"shard_count":     shared.ShardCount,
+		"lease_ttl_ms":    shared.LeaseTTLMS,
+		"renew_ms":        shared.RenewMS,
+		"reserve_block":   shared.ReserveBlock,
+		"lock_timeout_ms": shared.LockTimeoutMS,
 	}
 }
 
@@ -1214,6 +1329,9 @@ func Report(stateDir, now string) (map[string]any, *Error) {
 	config, err := LoadConfig(stateDir)
 	if err != nil {
 		return nil, err
+	}
+	if config.Store != nil && config.Store.Kind == "shared" {
+		return reportShared(stateDir, config, at)
 	}
 	state, err := Load(stateDir)
 	if err != nil {
@@ -1246,6 +1364,9 @@ func Show(stateDir, now string) (map[string]any, *Error) {
 	if err != nil {
 		return nil, err
 	}
+	if config.Store != nil && config.Store.Kind == "shared" {
+		return showShared(stateDir, config, at)
+	}
 	state, err := Load(stateDir)
 	if err != nil {
 		return nil, err
@@ -1263,6 +1384,9 @@ func Verify(stateDir string) (map[string]any, *Error) {
 	config, err := LoadConfig(stateDir)
 	if err != nil {
 		return nil, err
+	}
+	if config.Store != nil && config.Store.Kind == "shared" {
+		return verifyShared(stateDir, config)
 	}
 	state, err := Load(stateDir)
 	if err != nil {

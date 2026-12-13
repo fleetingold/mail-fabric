@@ -127,7 +127,7 @@ fn set_dir_mode(dir: &Path) {
     }
 }
 
-fn atomic_write_json(file: &Path, value: &J) -> Result<(), QuotaError> {
+pub(crate) fn atomic_write_json(file: &Path, value: &J) -> Result<(), QuotaError> {
     let dir = match file.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
         _ => PathBuf::from("."),
@@ -247,14 +247,32 @@ pub fn acquire_lock(
     timeout_ms: i64,
     stale_ms: i64,
 ) -> Result<LockGuard, QuotaError> {
-    let file = lock_path(state_dir);
+    acquire_lock_at(
+        &lock_path(state_dir),
+        timeout_ms,
+        stale_ms,
+        "quota_lock_timeout",
+        "quota_lock_unavailable",
+    )
+}
+
+/// Acquire an arbitrary lock file with quota-style stale takeover. The caller
+/// supplies the frozen reason strings so the grant layer can keep its own
+/// `grant_quota_lock_*` vocabulary.
+pub(crate) fn acquire_lock_at(
+    file: &Path,
+    timeout_ms: i64,
+    stale_ms: i64,
+    timeout_reason: &'static str,
+    unavailable_reason: &'static str,
+) -> Result<LockGuard, QuotaError> {
     let started = Instant::now();
     let token = random_token()?;
     loop {
         match OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&file)
+            .open(file)
         {
             Ok(mut handle) => {
                 let payload = format!(
@@ -264,43 +282,46 @@ pub fn acquire_lock(
                     crate::quota::now_timestamp()
                 );
                 if handle.write_all(payload.as_bytes()).is_err() || handle.sync_all().is_err() {
-                    let _ = fs::remove_file(&file);
+                    let _ = fs::remove_file(file);
                     return Err(unavailable(
-                        "quota_lock_unavailable",
-                        "quota lock cannot be created",
+                        unavailable_reason,
+                        "lock cannot be created",
                         None,
                     ));
                 }
-                return Ok(LockGuard { file, token });
+                return Ok(LockGuard {
+                    file: file.to_path_buf(),
+                    token,
+                });
             }
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                let metadata = match fs::metadata(&file) {
+                let metadata = match fs::metadata(file) {
                     Ok(metadata) => metadata,
                     Err(error) if error.kind() == ErrorKind::NotFound => continue,
                     Err(_) => {
                         return Err(unavailable(
-                            "quota_lock_unavailable",
-                            "quota lock cannot be inspected",
+                            unavailable_reason,
+                            "lock cannot be inspected",
                             Some(path_detail(&file.to_string_lossy())),
                         ))
                     }
                 };
                 let Some(modified) = system_time_ms(metadata.modified()) else {
                     return Err(unavailable(
-                        "quota_lock_unavailable",
-                        "quota lock cannot be inspected",
+                        unavailable_reason,
+                        "lock cannot be inspected",
                         Some(path_detail(&file.to_string_lossy())),
                     ));
                 };
                 let now = crate::transport::json::now_ms();
                 if now - modified > stale_ms {
-                    let _ = fs::remove_file(&file);
+                    let _ = fs::remove_file(file);
                     continue;
                 }
                 if started.elapsed().as_millis() as i64 >= timeout_ms {
                     return Err(unavailable(
-                        "quota_lock_timeout",
-                        "quota lock is held by another process",
+                        timeout_reason,
+                        "lock is held by another process",
                         Some(retry_detail(100)),
                     ));
                 }
@@ -308,8 +329,8 @@ pub fn acquire_lock(
             }
             Err(_) => {
                 return Err(unavailable(
-                    "quota_lock_unavailable",
-                    "quota lock cannot be created",
+                    unavailable_reason,
+                    "lock cannot be created",
                     Some(path_detail(&file.to_string_lossy())),
                 ))
             }

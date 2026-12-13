@@ -27,6 +27,7 @@ import {
   checkGrantQuota,
   runGrantQuotaOp,
 } from "./grant-quota.mjs";
+import { closeSharedRuntime } from "./grant-quota-shared.mjs";
 import { loadRegistry, roleState } from "./registry.mjs";
 
 const GRANT_FLAGS = new Set([
@@ -35,6 +36,7 @@ const GRANT_FLAGS = new Set([
   "grant-limit",
   "grant-role",
   "registry-state-dir",
+  "broker-id",
 ]);
 
 const COMMANDS = {
@@ -54,6 +56,7 @@ const COMMANDS = {
       "grant-limit",
       "grant-role",
       "registry-state-dir",
+      "broker-id",
       "lock-timeout-ms",
       "lock-stale-ms",
     ],
@@ -73,6 +76,7 @@ const COMMANDS = {
       "grant-limit",
       "grant-role",
       "registry-state-dir",
+      "broker-id",
       "now",
       "dry-run",
       "lock-timeout-ms",
@@ -97,7 +101,8 @@ function usage() {
     "  grant-init --grant-state-dir <dir> [--realm <realm>] [--now] [--config <file>]",
     "             [--mode off|observe|enforce]",
     "  grant-check --grant-state-dir <dir> [--grant-id <id>] [--grant-limit <n>]",
-    "              [--grant-role <role>] [--registry-state-dir <dir>] [--now] [--dry-run]",
+    "              [--grant-role <role>] [--registry-state-dir <dir>] [--broker-id <id>]",
+    "              [--now] [--dry-run]",
     "  grant-report|grant-show --grant-state-dir <dir> [--now <RFC3339>]",
     "  grant-verify --grant-state-dir <dir>",
     "  --version",
@@ -231,41 +236,51 @@ function runCheck(flags, nowIso) {
     if (stale !== undefined) params.lock_stale_ms = stale;
     return runQuotaOp(flags["state-dir"], "check", params);
   }
-  return checkCombined(
-    flags["state-dir"],
-    flags["grant-state-dir"],
-    {
-      ...dimensions,
-      grant_id: flags["grant-id"] ?? null,
-      limit: parseGrantLimit(flags["grant-limit"]),
-      role_lease: resolveLease(flags, nowIso),
-    },
-    {
-      now: nowIso,
-      dryRun: flags["dry-run"] === true,
-      lockTimeoutMs: timeout ?? LIMITS.default_lock_timeout_ms,
-      lockStaleMs: stale ?? LIMITS.default_lock_stale_ms,
-    }
-  );
+  try {
+    return checkCombined(
+      flags["state-dir"],
+      flags["grant-state-dir"],
+      {
+        ...dimensions,
+        grant_id: flags["grant-id"] ?? null,
+        limit: parseGrantLimit(flags["grant-limit"]),
+        role_lease: resolveLease(flags, nowIso),
+      },
+      {
+        now: nowIso,
+        dryRun: flags["dry-run"] === true,
+        lockTimeoutMs: timeout ?? LIMITS.default_lock_timeout_ms,
+        lockStaleMs: stale ?? LIMITS.default_lock_stale_ms,
+        brokerId: flags["broker-id"] ?? null,
+      }
+    );
+  } finally {
+    closeSharedRuntime(flags["grant-state-dir"], { now: nowIso, brokerId: flags["broker-id"] ?? null });
+  }
 }
 
 function runGrantCheck(flags, nowIso) {
   const timeout = parseMaxFlag("lock-timeout-ms", flags["lock-timeout-ms"]);
   const stale = parseMaxFlag("lock-stale-ms", flags["lock-stale-ms"]);
-  return checkGrantQuota(
-    flags["grant-state-dir"],
-    {
-      grant_id: flags["grant-id"] ?? null,
-      limit: parseGrantLimit(flags["grant-limit"]),
-      role_lease: resolveLease(flags, nowIso),
-    },
-    {
-      now: nowIso,
-      dryRun: flags["dry-run"] === true,
-      lockTimeoutMs: timeout ?? GRANT_LIMITS.default_lock_timeout_ms,
-      lockStaleMs: stale ?? GRANT_LIMITS.default_lock_stale_ms,
-    }
-  );
+  try {
+    return checkGrantQuota(
+      flags["grant-state-dir"],
+      {
+        grant_id: flags["grant-id"] ?? null,
+        limit: parseGrantLimit(flags["grant-limit"]),
+        role_lease: resolveLease(flags, nowIso),
+      },
+      {
+        now: nowIso,
+        dryRun: flags["dry-run"] === true,
+        lockTimeoutMs: timeout ?? GRANT_LIMITS.default_lock_timeout_ms,
+        lockStaleMs: stale ?? GRANT_LIMITS.default_lock_stale_ms,
+        brokerId: flags["broker-id"] ?? null,
+      }
+    );
+  } finally {
+    closeSharedRuntime(flags["grant-state-dir"], { now: nowIso, brokerId: flags["broker-id"] ?? null });
+  }
 }
 
 function validateGrantFlagUse(command, flags) {

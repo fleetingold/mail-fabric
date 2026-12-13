@@ -15,6 +15,10 @@ use std::io::Write;
 use serde_json::Value;
 
 use crate::quota::check::{check_quota, init_quota, report_quota, show_quota, verify_quota};
+use crate::quota::grant::{
+    check_grant, init_grant, report_grant, role_lease_from_registry, show_grant, verify_grant,
+    GrantCheckOptions, GrantCheckRequest,
+};
 use crate::quota::{
     policy, protocol, QuotaError, DEFAULT_LOCK_TIMEOUT_MS,
 };
@@ -57,6 +61,36 @@ fn spec(command: &str) -> Option<Spec> {
         "verify" => Spec {
             required: &["state-dir"],
             allowed: &["state-dir"],
+        },
+        "grant-init" => Spec {
+            required: &["grant-state-dir"],
+            allowed: &["grant-state-dir", "realm", "now", "config", "mode"],
+        },
+        "grant-check" => Spec {
+            required: &["grant-state-dir"],
+            allowed: &[
+                "grant-state-dir",
+                "grant-id",
+                "grant-limit",
+                "grant-role",
+                "registry-state-dir",
+                "now",
+                "dry-run",
+                "lock-timeout-ms",
+                "lock-stale-ms",
+            ],
+        },
+        "grant-report" => Spec {
+            required: &["grant-state-dir"],
+            allowed: &["grant-state-dir", "now"],
+        },
+        "grant-show" => Spec {
+            required: &["grant-state-dir"],
+            allowed: &["grant-state-dir", "now"],
+        },
+        "grant-verify" => Spec {
+            required: &["grant-state-dir"],
+            allowed: &["grant-state-dir"],
         },
         _ => return None,
     };
@@ -145,6 +179,12 @@ fn usage() {
         "        [--principal <v>] [--now <RFC3339>] [--dry-run]",
         "  report|show --state-dir <dir> [--now <RFC3339>]",
         "  verify --state-dir <dir>",
+        "  grant-init --grant-state-dir <dir> [--realm <realm>] [--now] [--config <file>]",
+        "             [--mode off|observe|enforce]",
+        "  grant-check --grant-state-dir <dir> [--grant-id <id>] [--grant-limit <n>]",
+        "              [--grant-role <role>] [--registry-state-dir <dir>] [--now] [--dry-run]",
+        "  grant-report|grant-show --grant-state-dir <dir> [--now <RFC3339>]",
+        "  grant-verify --grant-state-dir <dir>",
         "  --version",
         "",
         "  dimensions: peer, realm, role, topic, principal",
@@ -190,10 +230,132 @@ fn request_from_flags(flags: &BTreeMap<String, Option<String>>) -> crate::quota:
     }
 }
 
+fn load_grant_config_file(path: &str) -> Result<Value, QuotaError> {
+    let raw = fs::read(path).map_err(|error| {
+        policy(
+            "grant_quota_config_invalid",
+            format!("cannot read --config file: {error}"),
+        )
+    })?;
+    serde_json::from_slice(&raw).map_err(|error| {
+        policy(
+            "grant_quota_config_invalid",
+            format!("cannot parse --config file: {error}"),
+        )
+    })
+}
+
+fn parse_grant_limit(flags: &BTreeMap<String, Option<String>>) -> Result<Option<i64>, QuotaError> {
+    let Some(value) = raw_flag(flags, "grant-limit") else {
+        return Ok(None);
+    };
+    let parsed = value.parse::<i64>().map_err(|_| {
+        policy(
+            "grant_quota_invalid",
+            "grant quota limit must be an integer in [1, 60000]",
+        )
+    })?;
+    Ok(Some(parsed))
+}
+
+fn resolve_grant_lease(
+    flags: &BTreeMap<String, Option<String>>,
+    now: Option<&str>,
+) -> Result<Option<crate::quota::grant::RoleLease>, QuotaError> {
+    let role = raw_flag(flags, "grant-role");
+    let registry = raw_flag(flags, "registry-state-dir");
+    if role.is_some() != registry.is_some() {
+        return Err(protocol(
+            "invalid_grant_quota_request",
+            "--grant-role and --registry-state-dir must be supplied together",
+        ));
+    }
+    let Some(role) = role else {
+        return Ok(None);
+    };
+    let registry = registry.expect("checked together");
+    let now_value = now
+        .map(str::to_string)
+        .unwrap_or_else(crate::quota::now_timestamp);
+    let (_, now_ms) = crate::quota::normalize_now(&now_value)?;
+    role_lease_from_registry(registry, role, now_ms)
+}
+
+fn run_grant_operation(
+    command: &str,
+    flags: &BTreeMap<String, Option<String>>,
+) -> Result<J, QuotaError> {
+    let state_dir = required_flag(flags, "grant-state-dir")
+        .map_err(|message| protocol("invalid_state_dir", message))?;
+    let now = raw_flag(flags, "now").map(str::to_string);
+    match command {
+        "grant-init" => {
+            let config = match raw_flag(flags, "config") {
+                Some(path) => Some(load_grant_config_file(path)?),
+                None => None,
+            };
+            init_grant(
+                state_dir,
+                raw_flag(flags, "realm").map(str::to_string),
+                now,
+                config.as_ref(),
+                raw_flag(flags, "mode").map(str::to_string),
+            )
+        }
+        "grant-check" => {
+            let lease = resolve_grant_lease(flags, now.as_deref())?;
+            check_grant(
+                state_dir,
+                &GrantCheckRequest {
+                    grant_id: raw_flag(flags, "grant-id")
+                        .filter(|value| !value.is_empty())
+                        .map(str::to_string),
+                    limit: parse_grant_limit(flags)?,
+                    role_lease: lease,
+                },
+                &GrantCheckOptions {
+                    now,
+                    dry_run: flags.contains_key("dry-run"),
+                    lock_timeout_ms: raw_flag(flags, "lock-timeout-ms")
+                        .map(|value| {
+                            value.parse::<i64>().map_err(|_| {
+                                protocol(
+                                    "invalid_grant_quota_request",
+                                    "--lock-timeout-ms must be a non-negative integer",
+                                )
+                            })
+                        })
+                        .transpose()?,
+                    lock_stale_ms: raw_flag(flags, "lock-stale-ms")
+                        .map(|value| {
+                            value.parse::<i64>().map_err(|_| {
+                                protocol(
+                                    "invalid_grant_quota_request",
+                                    "--lock-stale-ms must be a non-negative integer",
+                                )
+                            })
+                        })
+                        .transpose()?,
+                },
+            )
+        }
+        "grant-report" => report_grant(state_dir, now),
+        "grant-show" => show_grant(state_dir, now),
+        "grant-verify" => verify_grant(state_dir),
+        _ => Err(protocol(
+            "unknown_op",
+            format!("unknown grant quota op: {command}"),
+        )),
+    }
+}
+
 fn run_operation(
     command: &str,
     flags: &BTreeMap<String, Option<String>>,
 ) -> Result<J, QuotaError> {
+    if command.starts_with("grant-") {
+        return run_grant_operation(command, flags);
+    }
     let state_dir = required_flag(flags, "state-dir")
         .map_err(|message| protocol("invalid_state_dir", message))?;
     let now = raw_flag(flags, "now").map(str::to_string);
