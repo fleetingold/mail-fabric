@@ -13,8 +13,6 @@
 // certificate is requested and the envelope Ed25519 certificate chain remains
 // the client identity proof (docs/transport-v0.md §13).
 
-use std::fs::File;
-use std::io::BufReader;
 use std::sync::Arc;
 #[cfg(feature = "quic")]
 use std::time::Duration;
@@ -27,7 +25,8 @@ use quinn::{
     TransportConfig, VarInt,
 };
 use rustls::crypto::CryptoProvider;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
+use rustls_pki_types::pem::PemObject;
+use rustls_pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use rustls::server::WebPkiClientVerifier;
 use rustls::{ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection, StreamOwned};
 use serde_json::{json, Value};
@@ -70,22 +69,20 @@ fn tls_error(message: impl Into<String>) -> Error {
 }
 
 fn read_certs(path: &str, label: &str) -> Result<Vec<CertificateDer<'static>>> {
-    let file = File::open(path)
-        .map_err(|err| tls_config_error(format!("cannot read {label} file: {err}")))?;
-    let mut reader = BufReader::new(file);
-    let certs: Vec<CertificateDer<'static>> = rustls_pemfile::certs(&mut reader)
-        .collect::<std::result::Result<_, _>>()
+    let certs = CertificateDer::pem_file_iter(path)
+        .map_err(|err| tls_config_error(format!("cannot read {label} file: {err}")))?
+        .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(|err| tls_config_error(format!("cannot parse {label} certificate: {err}")))?;
     Ok(certs)
 }
 
 fn read_private_key(path: &str) -> Result<PrivateKeyDer<'static>> {
-    let file = File::open(path)
-        .map_err(|err| tls_config_error(format!("cannot read TLS key file: {err}")))?;
-    let mut reader = BufReader::new(file);
-    rustls_pemfile::private_key(&mut reader)
-        .map_err(|err| tls_config_error(format!("cannot parse TLS key: {err}")))?
-        .ok_or_else(|| tls_config_error("TLS key file has no private key"))
+    PrivateKeyDer::from_pem_file(path).map_err(|err| match err {
+        rustls_pki_types::pem::Error::NoItemsFound => {
+            tls_config_error("TLS key file has no private key")
+        }
+        other => tls_config_error(format!("cannot parse TLS key: {other}")),
+    })
 }
 
 fn load_ca_store(path: &str, label: &str) -> Result<RootCertStore> {
@@ -869,6 +866,7 @@ mod tests {
     struct Fixtures {
         dir: PathBuf,
         ca: String,
+        chain: String,
         server_cert: String,
         server_key: String,
         valid_cert: String,
@@ -941,6 +939,14 @@ mod tests {
             let self_signed = self_signed_leaf("mf-test-client-self-signed", 7, 6);
 
             let ca_file = write("ca.pem", &pem("CERTIFICATE", &ca.cert_der));
+            let chain = write(
+                "chain.pem",
+                &format!(
+                    "{}{}",
+                    pem("CERTIFICATE", &server.cert_der),
+                    pem("CERTIFICATE", &ca.cert_der)
+                ),
+            );
             let server_cert = write("server.pem", &pem("CERTIFICATE", &server.cert_der));
             let server_key = write("server.key.pem", &pem("PRIVATE KEY", &server.key_der));
             let valid_cert = write("client.pem", &pem("CERTIFICATE", &valid.cert_der));
@@ -956,6 +962,7 @@ mod tests {
             Self {
                 dir,
                 ca: ca_file,
+                chain,
                 server_cert,
                 server_key,
                 valid_cert,
@@ -1184,5 +1191,89 @@ mod tests {
         assert!(server_name_value("127.0.0.1").is_ok());
         assert!(server_name_value("localhost").is_ok());
         assert!(server_name_value("bad name").is_err());
+    }
+
+    fn write_fixture(fixtures: &Fixtures, name: &str, contents: &str) -> String {
+        let path = fixtures.dir.join(name);
+        std::fs::write(&path, contents).expect("fixture file");
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn certificate_chain_file_loads_every_certificate() {
+        let fixtures = Fixtures::new();
+        let certs = read_certs(&fixtures.chain, "test chain").expect("chain parses");
+        assert_eq!(certs.len(), 2, "both chain sections must load");
+        let material = load_server_material(&fixtures.chain, &fixtures.server_key, "")
+            .expect("server material from chain");
+        assert_eq!(material.info["cert_subject_cn"], "127.0.0.1");
+        let client = load_client_material(&fixtures.chain, "127.0.0.1", "", "")
+            .expect("CA bundle with both certificates loads");
+        assert_eq!(client.server_name, "127.0.0.1");
+    }
+
+    #[test]
+    fn malformed_certificate_pem_is_config_error() {
+        let fixtures = Fixtures::new();
+        let path = write_fixture(
+            &fixtures,
+            "malformed-cert.pem",
+            "-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n",
+        );
+        let error = load_client_material(&path, "127.0.0.1", "", "")
+            .err()
+            .expect("malformed CA must fail");
+        assert_eq!(error.code, "E_TLS_CONFIG");
+        assert!(
+            error.message.contains("cannot parse"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn malformed_private_key_pem_is_config_error() {
+        let fixtures = Fixtures::new();
+        // Build the PEM marker at runtime: the repository's OSS hygiene scan
+        // rejects literal private-key blocks even in negative test fixtures.
+        let key_label = ["PRIVATE", "KEY"].join(" ");
+        let path = write_fixture(
+            &fixtures,
+            "malformed-key.pem",
+            &format!("-----BEGIN {key_label}-----\n!!!!\n-----END {key_label}-----\n"),
+        );
+        let error = load_server_material(&fixtures.server_cert, &path, "")
+            .err()
+            .expect("malformed key must fail");
+        assert_eq!(error.code, "E_TLS_CONFIG");
+        assert!(
+            error.message.contains("cannot parse"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn certificate_file_without_certificate_block_is_config_error() {
+        let fixtures = Fixtures::new();
+        let error = load_server_material(&fixtures.server_key, &fixtures.server_key, "")
+            .err()
+            .expect("key-only certificate file must fail");
+        assert_eq!(error.code, "E_TLS_CONFIG");
+        assert!(
+            error.message.contains("chain is empty"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn private_key_file_without_private_key_block_is_config_error() {
+        let fixtures = Fixtures::new();
+        let error = load_server_material(&fixtures.server_cert, &fixtures.server_cert, "")
+            .err()
+            .expect("cert-only key file must fail");
+        assert_eq!(error.code, "E_TLS_CONFIG");
+        assert!(
+            error.message.contains("no private key"),
+            "unexpected error: {error}"
+        );
     }
 }

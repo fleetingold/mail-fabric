@@ -16,7 +16,7 @@ ed25519-dalek = "3"
 getrandom = "0.2"
 quinn = { version = "0.11.12", optional = true, default-features = false, features = ["runtime-tokio", "rustls-ring", "log"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
-rustls-pemfile = "2"
+rustls-pki-types = "1"
 rustls-rustcrypto = "0.1.0-pre.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
