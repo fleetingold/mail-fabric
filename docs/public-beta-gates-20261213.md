@@ -15,6 +15,20 @@ Scope: internal alpha -> public beta. This is a checklist, not a release approva
 
 Current working name remains `mail-fabric`; no rename has been performed.
 
+## Recorded status (2026-12-13)
+
+```text
+name: keep mail-fabric (owner)
+Dependabot alerts + security updates: ENABLED
+release environment `release` with v* tag policy: CREATED
+required reviewer: BLOCKED by private free plan (422)
+branch protection: BLOCKED by private free plan (403)
+secret scanning / push protection: BLOCKED by private free plan (422)
+decision: accept limits for private phase; enable at public switch
+runbook: docs/public-beta-release-runbook-20261213.md
+```
+
+
 ## Repository gates
 
 ```text
