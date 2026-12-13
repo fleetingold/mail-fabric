@@ -274,7 +274,7 @@ The branch is local only. Remove the worktree and branch to restore the base
 tree; no pushed history, service, database, port or mailbox data is involved.
 
 ```powershell
-git worktree remove C:\Users\USER\source\repos\mail-fabric-m32-quic-bench
+git worktree remove <worktree: mail-fabric-m32-quic-bench>
 git branch -D feat/m32-quic-bench-20261214
 ```
 
