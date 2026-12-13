@@ -1,0 +1,4 @@
+# Build outputs and local toolchains must never enter the npm source tarball.
+impl/go/bin/
+impl/rust/target/
+*.log

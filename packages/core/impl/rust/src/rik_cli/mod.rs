@@ -290,7 +290,7 @@ pub fn run_cli(args: &[String]) -> i32 {
         return 0;
     }
     if args.iter().any(|arg| arg == "--version") {
-        println!("0.1.0-alpha.1");
+        println!("0.1.0-alpha.2");
         return 0;
     }
     let Some(command) = args.first().map(String::as_str) else {

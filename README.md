@@ -6,8 +6,9 @@
 delivery and routing across platforms, processes and networks. The protocol is frozen as
 `mf/1.0.0` (wire `mf/0`); the implementations are an early P2 skeleton.
 
-The current internal alpha is [`v0.1.0-alpha.1`](docs/releases/v0.1.0-alpha.1.md)
-(local tag only; not published).
+The current internal alpha is [`v0.1.0-alpha.2`](docs/releases/v0.1.0-alpha.2.md)
+(local tag only; not published). Release tooling and the release gate are documented in
+[`docs/release-engineering-20261213.md`](docs/release-engineering-20261213.md).
 
 > **Working name.** `mail-fabric` is an internal codename. No public product name, npm
 > scope, domain or trademark has been selected or verified. See

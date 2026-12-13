@@ -150,3 +150,37 @@ jobs:
             echo "default CI must not compile quinn or ring" >&2
             exit 1
           fi
+
+  release:
+    name: Release tooling
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Verify every version surface
+        run: node scripts/release/verify-version.mjs
+
+      - name: Guard the npm source tarball
+        run: node scripts/release/check-package.mjs
+
+      - name: Validate the required-check manifest
+        run: node scripts/release/required-checks.mjs
+
+      - name: Generate an SBOM
+        run: node scripts/release/sbom.mjs --out "$RUNNER_TEMP/sbom.spdx.json"
+
+      - name: Generate and verify artifact checksums
+        run: |
+          mkdir -p "$RUNNER_TEMP/release-smoke"
+          cp "$RUNNER_TEMP/sbom.spdx.json" "$RUNNER_TEMP/release-smoke/"
+          node scripts/release/checksums.mjs --dir "$RUNNER_TEMP/release-smoke"
+          node scripts/release/checksums.mjs --dir "$RUNNER_TEMP/release-smoke" --verify
+
+      - name: Unit-test the release scripts
+        run: node --test scripts/release/test/*.test.mjs

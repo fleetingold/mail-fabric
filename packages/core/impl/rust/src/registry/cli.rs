@@ -417,7 +417,7 @@ pub fn run_cli(argv: &[String]) -> i32 {
             return 0;
         }
         Parsed::Version => {
-            println!("0.1.0-alpha.1");
+            println!("0.1.0-alpha.2");
             return 0;
         }
         Parsed::Error(message) => {

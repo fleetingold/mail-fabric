@@ -1,0 +1,126 @@
+name: dependency-scan
+
+# Advisory dependency and secret scanning. This workflow is not a required
+# check: a new upstream advisory must not block unrelated pull requests. The
+# release workflow re-runs the same blocking checks before artifacts are
+# considered a release.
+#
+# Run manually, weekly, on manifest changes, and after merges to master.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 3 * * 1"
+  pull_request:
+    paths:
+      - "package.json"
+      - "package-lock.json"
+      - "packages/core/impl/go/go.mod"
+      - "packages/core/impl/go/go.sum"
+      - "packages/core/impl/rust/Cargo.toml"
+      - "packages/core/impl/rust/Cargo.lock"
+      - "scripts/release/**"
+      - ".github/workflows/dependency-scan.yml"
+  push:
+    branches: [master]
+    paths:
+      - "package.json"
+      - "package-lock.json"
+      - "packages/core/impl/go/go.mod"
+      - "packages/core/impl/go/go.sum"
+      - "packages/core/impl/rust/Cargo.toml"
+      - "packages/core/impl/rust/Cargo.lock"
+      - "scripts/release/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-scan-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  npm-audit:
+    name: npm audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Audit the npm lockfile
+        run: npm audit --audit-level=high
+
+  osv:
+    name: OSV scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Scan npm, Go and Rust lockfiles through the OSV API
+        run: node scripts/release/osv-scan.mjs --out "$RUNNER_TEMP/osv-report.json"
+
+      - name: Upload the OSV report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: osv-report-${{ github.run_id }}
+          path: ${{ runner.temp }}/osv-report.json
+          retention-days: 30
+          if-no-files-found: warn
+
+  govulncheck:
+    name: Go vulnerability check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: packages/core/impl/go
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Go (stable, for govulncheck)
+        uses: actions/setup-go@v5
+        with:
+          go-version: "stable"
+          cache: false
+
+      # Reachability-aware check for the Go build graph. The tool version is
+      # pinned; update it together with a reviewed workflow change.
+      - name: Run govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      # Tracked-tree scan: private keys, provider tokens, credential files and
+      # private absolute paths. History scanning and push protection are GitHub
+      # repository settings, recorded in docs/branch-protection.md.
+      - name: Scan tracked files for credentials and sensitive filenames
+        run: npm run hygiene:check
+
+      - name: Test the secret scanner rules
+        run: npm run hygiene:test

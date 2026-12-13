@@ -12,6 +12,8 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [open-source-plan-20261211.md](./open-source-plan-20261211.md) | M0–M5 open-source readiness plan |
 | [roadmap-20261212.md](./roadmap-20261212.md) | Current roadmap and next slices |
 | [versioning-policy.md](./versioning-policy.md) | Package vs protocol versioning, tags and release gate |
+| [release-engineering-20261213.md](./release-engineering-20261213.md) | Release workflow, SBOM, checksums, dependency/secret scanning, evidence |
+| [branch-protection.md](./branch-protection.md) | Required checks and GitHub branch-protection plan (owner-applied) |
 | [naming-decision-20261211.md](./naming-decision-20261211.md) | Naming policy and not-selected candidates |
 | [m4-name-availability-20261212.md](./m4-name-availability-20261212.md) | Report-only name availability checks |
 
@@ -20,6 +22,7 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | Document | Purpose |
 |---|---|
 | [releases/v0.1.0-alpha.1.md](./releases/v0.1.0-alpha.1.md) | Internal alpha release notes: protocol, transports, gaps, verification |
+| [releases/v0.1.0-alpha.2.md](./releases/v0.1.0-alpha.2.md) | Internal alpha.2 release notes: security/transport/policy/identity slices |
 
 ## Delivery status
 
