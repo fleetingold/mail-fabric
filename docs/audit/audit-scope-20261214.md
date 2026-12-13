@@ -1,5 +1,10 @@
 # M4.2 audit scope — pre-public-beta
 
+> **M4.5 note (2026-12-14):** this scope was prepared at base `0c904df`. The current audit base is
+> `2566dbe`; before using this file, read
+> [third-party-audit-package-20261214.md](./third-party-audit-package-20261214.md) §5 for superseded
+> facts (envelope size admission, Rust pipe DACL, release key, public HEAD).
+
 Date: 2026-12-14. Status: **draft for auditor review**; not an audit result.
 
 ## 1. Purpose

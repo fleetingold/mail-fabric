@@ -1,5 +1,11 @@
 # Known limitations — M4.2 pre-public-beta
 
+> **M4.5 note (2026-12-14):** this list was prepared at base `0c904df`. The current audit base is
+> `2566dbe`; read
+> [third-party-audit-package-20261214.md](./third-party-audit-package-20261214.md) §5 and §6 for the
+> current limitation list. KL-08 (size admission), KL-15/17 (Rust pipe DACL), KL-26/KL-30 (release
+> key) and KL-28 (audit base) changed.
+
 Date: 2026-12-14. Base: `0c904df0e687c584c8ad52d74d2cbbec9d3b7707`.
 Status: **disclosure input**, not an audit result and not a vulnerability list. Each item is a documented
 limitation of the current implementation or release process; an auditor should confirm that the code

@@ -1,5 +1,11 @@
 # Security audit checklist — M4.2 pre-public-beta
 
+> **M4.5 note (2026-12-14):** this checklist was prepared at base `0c904df`. The current audit base is
+> `2566dbe`; read
+> [third-party-audit-package-20261214.md](./third-party-audit-package-20261214.md) §5 and §8 first.
+> Rows affected by later code: ENV size admission (partly fixed), ACL Rust pipe (fixed), REL release
+> key (provisioned), SUP settings (owner-verified only).
+
 Date: 2026-12-14. Base: `0c904df0e687c584c8ad52d74d2cbbec9d3b7707`.
 Status: **self-assessment input**, not an audit result. The third-party auditor must verify each row.
 
