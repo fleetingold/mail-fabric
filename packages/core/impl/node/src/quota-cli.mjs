@@ -237,6 +237,13 @@ function runCheck(flags, nowIso) {
     return runQuotaOp(flags["state-dir"], "check", params);
   }
   try {
+    const grantOptions = {
+      now: nowIso,
+      dryRun: flags["dry-run"] === true,
+      brokerId: flags["broker-id"] ?? null,
+    };
+    if (timeout !== undefined) grantOptions.lockTimeoutMs = timeout;
+    if (stale !== undefined) grantOptions.lockStaleMs = stale;
     return checkCombined(
       flags["state-dir"],
       flags["grant-state-dir"],
@@ -246,13 +253,7 @@ function runCheck(flags, nowIso) {
         limit: parseGrantLimit(flags["grant-limit"]),
         role_lease: resolveLease(flags, nowIso),
       },
-      {
-        now: nowIso,
-        dryRun: flags["dry-run"] === true,
-        lockTimeoutMs: timeout ?? LIMITS.default_lock_timeout_ms,
-        lockStaleMs: stale ?? LIMITS.default_lock_stale_ms,
-        brokerId: flags["broker-id"] ?? null,
-      }
+      grantOptions
     );
   } finally {
     closeSharedRuntime(flags["grant-state-dir"], { now: nowIso, brokerId: flags["broker-id"] ?? null });
@@ -263,6 +264,13 @@ function runGrantCheck(flags, nowIso) {
   const timeout = parseMaxFlag("lock-timeout-ms", flags["lock-timeout-ms"]);
   const stale = parseMaxFlag("lock-stale-ms", flags["lock-stale-ms"]);
   try {
+    const options = {
+      now: nowIso,
+      dryRun: flags["dry-run"] === true,
+      brokerId: flags["broker-id"] ?? null,
+    };
+    if (timeout !== undefined) options.lockTimeoutMs = timeout;
+    if (stale !== undefined) options.lockStaleMs = stale;
     return checkGrantQuota(
       flags["grant-state-dir"],
       {
@@ -270,13 +278,7 @@ function runGrantCheck(flags, nowIso) {
         limit: parseGrantLimit(flags["grant-limit"]),
         role_lease: resolveLease(flags, nowIso),
       },
-      {
-        now: nowIso,
-        dryRun: flags["dry-run"] === true,
-        lockTimeoutMs: timeout ?? GRANT_LIMITS.default_lock_timeout_ms,
-        lockStaleMs: stale ?? GRANT_LIMITS.default_lock_stale_ms,
-        brokerId: flags["broker-id"] ?? null,
-      }
+      options
     );
   } finally {
     closeSharedRuntime(flags["grant-state-dir"], { now: nowIso, brokerId: flags["broker-id"] ?? null });
