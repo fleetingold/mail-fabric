@@ -43,7 +43,8 @@ failover, replication, shared-volume support or a quorum.
 
 ## Measured run
 
-Default run (`--messages 7`), 2026-12-14 ~06:32 +08 on the test host:
+Default run (`--messages 7`), clean tree at commit `0945781`, 2026-12-14 ~06:40 +08 on the
+test host:
 
 | Fact | Value |
 |---|---|
@@ -53,11 +54,12 @@ Default run (`--messages 7`), 2026-12-14 ~06:32 +08 on the test host:
 | Standby before new sends | 7 records, identical segment inventory and spool digest |
 | Standby after new sends | 9 records (2 new accepted) |
 | Quota | 12 accepted decisions, 1 `E_RATE_LIMIT`, 0 extra records |
-| RTO (detect→verified) | **2,038 ms** (limit 30 min; earlier runs on the same host: 1.2–1.6 s) |
+| RTO (detect→verified) | **1,136 ms** (limit 30 min; earlier runs on the same host: 1.2–2.0 s) |
 | RPO | **0 lost**, **0 duplicate consumption** |
 | Cursor | prefix preserved; advanced by exactly 2; retry `duplicate` |
-| Run id | `m52b-20261214-standby-drill` |
-| Report SHA-256 | `b63a25d95aabc3576c2cdf4657606fadb7134ae4da755393b391a18be1ce720b` |
+| Run id | `m52b-20261214-standby-drill-committed` |
+| Commit | `0945781c447e6fe3f358aa5f502d5820a87596dc` |
+| Report SHA-256 | `4938e5c37e427766238f41bf09ca030a4c45d2aa30ac294cb890f82dcd0f8f87` |
 | Evidence | `%USERPROFILE%\obs\evidence\m52b-cold-standby-drill-20261214\<run-id>\` |
 | Run state | `%USERPROFILE%\AppData\Local\mf-cold-standby-drill\runs\<run-id>\` |
 
@@ -89,7 +91,7 @@ ACL-specific check can be run separately on the target host.
 | Boundary | `npm run boundary:check` | PASS |
 | OSS hygiene | `npm run hygiene:check` | PASS, 592 files, 0 findings |
 | Protocol/spec diff | `git diff --stat 2d0213c -- spec packages/core adapters` | empty |
-| Full drill | `node scripts/ops/cold-standby-drill.mjs` | 58/58 checks, 7/7 negatives, RTO 2,038 ms, RPO 0/0 |
+| Full drill | `node scripts/ops/cold-standby-drill.mjs` | 58/58 checks, 7/7 negatives, RTO 1,136 ms, RPO 0/0 |
 
 The slice changes only `scripts/ops/**`, `docs/**`, `package.json` and this status document.
 It does not touch `spec/`, `packages/core/**`, `adapters/**`, the broker runtime or any
