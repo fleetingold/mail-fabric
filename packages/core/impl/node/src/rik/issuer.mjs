@@ -12,7 +12,6 @@
 // local registry realm.
 
 import crypto from "node:crypto";
-import fs from "node:fs";
 
 import { loadRegistry, normalizeTopics } from "../registry.mjs";
 import { isRealm, isUuidV7 } from "../transport/trust.mjs";
@@ -26,6 +25,7 @@ import {
   signRecord,
   writeFileAtomic,
 } from "./announce.mjs";
+import { readSeedBytes } from "./key-provider.mjs";
 import { activeKeyIdFor } from "./keyring.mjs";
 
 const GRANT_ID = /^grant-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -69,32 +69,39 @@ function decodeSeed(text) {
 }
 
 /**
- * Load a 32-byte Ed25519 seed file. A malformed key never falls back to a
- * generated or zero key.
+ * Load a 32-byte Ed25519 seed through a key provider. A malformed key never
+ * falls back to a generated or zero key. `provider` selects how the seed-file
+ * bytes are obtained (`plaintext` default, or `dpapi`); the seed encoding and
+ * all key-id validation are provider independent.
  */
-export function loadRikKey(file, keyId) {
-  let raw;
-  try {
-    raw = fs.readFileSync(file);
-  } catch (err) {
-    throw proto("rik_key_unreadable", `cannot read RIK seed file: ${err.message}`);
-  }
-  if (raw.length > 4096) {
-    throw proto("rik_key_too_large", "RIK seed file is larger than 4096 bytes");
-  }
+export function loadRikKey(file, keyId, provider = "plaintext") {
+  const raw = readSeedBytes(file, provider);
   const seed = decodeSeed(raw.toString("utf8"));
+  raw.fill(0);
   if (seed === null) {
     throw proto("rik_key_invalid", "RIK seed must be 64 hex or 43 base64url characters");
   }
   if (typeof keyId !== "string" || keyId.length === 0 || keyId.length > 128) {
+    seed.fill(0);
     throw proto("rik_key_id_invalid", "RIK key id must be 1..=128 characters");
   }
-  const privateKey = crypto.createPrivateKey({
-    key: Buffer.concat([PKCS8_ED25519_PREFIX, seed]),
-    format: "der",
-    type: "pkcs8",
-  });
-  const publicKey = Buffer.from(crypto.createPublicKey(privateKey).export({ format: "jwk" }).x, "base64url");
+  const pkcs8 = Buffer.concat([PKCS8_ED25519_PREFIX, seed]);
+  seed.fill(0);
+  let privateKey;
+  let publicKey;
+  try {
+    privateKey = crypto.createPrivateKey({
+      key: pkcs8,
+      format: "der",
+      type: "pkcs8",
+    });
+    publicKey = Buffer.from(
+      crypto.createPublicKey(privateKey).export({ format: "jwk" }).x,
+      "base64url"
+    );
+  } finally {
+    pkcs8.fill(0);
+  }
   return { privateKey, publicKey, keyId };
 }
 

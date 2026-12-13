@@ -6,10 +6,11 @@
 //   grant-import | revoke-import  receiver side: signed bundle file -> store
 //   rotate | rollback             RIK key rotation record + keyring sidecar
 //
-// It reads/writes only `--state-dir`, `--trust`, an explicit RIK seed file and
-// the bundle/output path. No wire, mailbox, DSH state, credential or production
-// path is touched. Output is one line of JSON; exit codes: 0 ok, 2 domain
-// rejection, 3 usage error. Mirrors the Rust `mf-rik` CLI.
+// It reads/writes only `--state-dir`, `--trust`, an explicit RIK seed (plain
+// file or Windows DPAPI blob) and the bundle/output path. No wire, mailbox, DSH
+// state, credential or production path is touched. Output is one line of JSON;
+// exit codes: 0 ok, 2 domain rejection, 3 usage error. Mirrors the Rust
+// `mf-rik` CLI.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -42,6 +43,7 @@ const COMMON_SIGN = [
   "trust",
   "rik-key",
   "rik-key-id",
+  "rik-key-provider",
   "out",
   "now",
   "expires-at",
@@ -62,8 +64,10 @@ const ROTATE_FLAGS = [
   "keyring",
   "old-key",
   "old-key-id",
+  "old-key-provider",
   "new-key",
   "new-key-id",
+  "new-key-provider",
   "now",
   "overlap-seconds",
   "dry-run",
@@ -75,8 +79,10 @@ const ROLLBACK_FLAGS = [
   "keyring",
   "key",
   "key-id",
+  "key-provider",
   "to-key",
   "to-key-id",
+  "to-key-provider",
   "now",
   "overlap-seconds",
   "dry-run",
@@ -109,12 +115,14 @@ function usage() {
     "mf-rik (node) offline RIK grant/revoke bundle CLI",
     "  grant-sign --state-dir <registry-dir> --realm <issuer> --trust <file>",
     "             --rik-key <seed-file> --rik-key-id <id> --out <bundle>",
+    "             [--rik-key-provider plaintext|dpapi]",
     "             (--grant-id <id> | --from-role <role> --to-realm <realm>",
     "              --to-role <role> --topics a,b --valid-from <ts> --valid-until <ts>)",
     "             [--from-principal <p>] [--now <RFC3339>] [--expires-at <RFC3339>]",
     "             [--bundle-id bundle-<uuidv7>] [--rik-keyring <file>] [--dry-run]",
     "  revoke-sign --state-dir <registry-dir> --realm <issuer> --trust <file>",
     "              --rik-key <seed-file> --rik-key-id <id> --grant-id <id> --out <bundle>",
+    "              [--rik-key-provider plaintext|dpapi]",
     "              [--now <RFC3339>] [--expires-at <RFC3339>] [--bundle-id bundle-<uuidv7>]",
     "              [--rik-keyring <file>] [--dry-run]",
     "  grant-import --state-dir <dir> --realm <receiver> --trust <file> --bundle <file>",
@@ -122,9 +130,11 @@ function usage() {
     "  revoke-import ... (same as grant-import; revoke records)",
     "  rotate --state-dir <dir> --realm <issuer> --trust <file>",
     "         --old-key <seed> --old-key-id <id> --new-key <seed> --new-key-id <id>",
+    "         [--old-key-provider plaintext|dpapi] [--new-key-provider plaintext|dpapi]",
     "         [--keyring <file>] [--now <RFC3339>] [--overlap-seconds N] [--dry-run]",
     "  rollback --state-dir <dir> --realm <issuer> --trust <file>",
     "           --key <seed> --key-id <current> --to-key <seed> --to-key-id <prior>",
+    "           [--key-provider plaintext|dpapi] [--to-key-provider plaintext|dpapi]",
     "           [--keyring <file>] [--now <RFC3339>] [--overlap-seconds N] [--dry-run]",
     "  --version",
   ];
@@ -230,7 +240,11 @@ function runSign(command, argv) {
     parsed.values["rik-keyring"] === undefined
       ? null
       : loadKeyringFile(parsed.values["rik-keyring"], { trust, now });
-  const key = loadRikKey(parsed.values["rik-key"], parsed.values["rik-key-id"]);
+  const key = loadRikKey(
+    parsed.values["rik-key"],
+    parsed.values["rik-key-id"],
+    parsed.values["rik-key-provider"]
+  );
   const options = {
     stateDir: parsed.values["state-dir"],
     realm: parsed.values.realm,
@@ -320,8 +334,16 @@ function runRotate(argv) {
   const trust = loadTrustFile(parsed.values.trust);
   const file = keyringFile(parsed);
   const document = loadKeyringIfExists(file, { trust, now });
-  const oldKey = loadRikKey(parsed.values["old-key"], parsed.values["old-key-id"]);
-  const newKey = loadRikKey(parsed.values["new-key"], parsed.values["new-key-id"]);
+  const oldKey = loadRikKey(
+    parsed.values["old-key"],
+    parsed.values["old-key-id"],
+    parsed.values["old-key-provider"]
+  );
+  const newKey = loadRikKey(
+    parsed.values["new-key"],
+    parsed.values["new-key-id"],
+    parsed.values["new-key-provider"]
+  );
   const overlapUntil = new Date(Date.parse(now) + overlapSeconds(parsed) * 1000).toISOString();
   const { document: next, rotation } = rotateKeyring({
     document,
@@ -351,8 +373,16 @@ function runRollback(argv) {
   if (document === null) {
     throw new RikError("E_POLICY", "keyring_missing", "rollback requires an existing keyring");
   }
-  const currentKey = loadRikKey(parsed.values.key, parsed.values["key-id"]);
-  const targetKey = loadRikKey(parsed.values["to-key"], parsed.values["to-key-id"]);
+  const currentKey = loadRikKey(
+    parsed.values.key,
+    parsed.values["key-id"],
+    parsed.values["key-provider"]
+  );
+  const targetKey = loadRikKey(
+    parsed.values["to-key"],
+    parsed.values["to-key-id"],
+    parsed.values["to-key-provider"]
+  );
   const overlapUntil = new Date(Date.parse(now) + overlapSeconds(parsed) * 1000).toISOString();
   const { document: next, rotation } = rollbackKeyring({
     document,
