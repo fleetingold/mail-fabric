@@ -168,8 +168,9 @@ store if left behind. Do not push.
 
 ## 7. Limits / not done
 
-- No transport/hello advertisement or wire gate; callers must pass dimension
-  values explicitly (no automatic envelope extraction yet).
+- No hello advertisement or wire change; the transport wiring now exists in
+  Node/Go (`docs/quota-transport-20261213.md`) and still uses the frozen §9
+  error frame. Rust remains NOT_IMPLEMENTED.
 - No per-grant `max_msgs_per_min` accounting; that remains an open follow-up.
 - No Rust implementation.
 - Counters are local authority state; there is no cross-realm/cross-host counter

@@ -43,6 +43,17 @@ type ServerOptions struct {
 	PolicyStateDir string
 	// RequiredCapabilities are the pinned capabilities (R3) for peers.
 	RequiredCapabilities []string
+	// QuotaMode is the local quota/rate-limit gate: "off" (default) or
+	// "enforce". In enforce the local quota store is mandatory and any
+	// missing/corrupt/locked state fails closed as E_UNAVAILABLE.
+	QuotaMode string
+	// QuotaStateDir holds quota.json/quota-config.json (the same store the
+	// mf-quota CLI writes). It defaults to StateDir.
+	QuotaStateDir string
+	// QuotaLockTimeoutMS / QuotaLockStaleMS override the local file-lock
+	// defaults for this process.
+	QuotaLockTimeoutMS int64
+	QuotaLockStaleMS   int64
 	// TLSHandshakeError, when set, receives every failed inbound TLS handshake
 	// (for example an mTLS client rejected for an untrusted or expired
 	// certificate). mTLS rejections happen before the mf hello, so this hook is
@@ -68,6 +79,7 @@ type Server struct {
 	clientCA      *x509.CertPool
 	clientCACount int
 	gate          *mfpolicy.Gate
+	quotaGate     *QuotaGate
 }
 
 // StartServer opens the journal and starts the local listener. The returned
@@ -174,6 +186,23 @@ func StartServer(opts ServerOptions) (*Server, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	// Local quota/rate-limit gate. It reads the same store the mf-quota CLI
+	// writes; in off it is inert and v0 behaviour is unchanged.
+	quotaDir := opts.QuotaStateDir
+	if quotaDir == "" {
+		quotaDir = opts.StateDir
+	}
+	quotaGate, err := NewQuotaGate(QuotaGateOptions{
+		Mode:          opts.QuotaMode,
+		StateDir:      quotaDir,
+		Realm:         opts.Realm,
+		LockTimeoutMS: opts.QuotaLockTimeoutMS,
+		LockStaleMS:   opts.QuotaLockStaleMS,
+		Now:           gateNow,
+	})
+	if err != nil {
+		return nil, "", err
+	}
 	journal, err := OpenJournal(opts.StateDir, JournalOptions{
 		ReplayTTL:      time.Duration(opts.Trust.Defaults.ReplayTTLSeconds) * time.Second,
 		ReplayCapacity: opts.Trust.Defaults.ReplayCapacity,
@@ -225,6 +254,7 @@ func StartServer(opts ServerOptions) (*Server, string, error) {
 		clientCA:      clientCAPool,
 		clientCACount: clientCACount,
 		gate:          gate,
+		quotaGate:     quotaGate,
 	}
 	if material != nil && !info.QUIC {
 		// QUIC already completed TLS inside the QUIC handshake (see serveConn);
@@ -436,6 +466,22 @@ func (s *Server) handleEnvelope(conn net.Conn, raw json.RawMessage, cid string, 
 			return send(AckFrame(admission.MsgID, "rejected", code, s.opts.Realm, s.opts.Broker, streamID))
 		}
 	}
+	// Quota gate. Runs after signature/trust admission (and after the policy
+	// gate) and before the journal append: a rate-limited envelope is neither
+	// persisted nor delivered. The decision travels in the existing §9 error
+	// frame (retryable + retry_after_ms); the connection stays open so the
+	// sender can retry after the hint without a reconnect.
+	if s.quotaGate != nil && s.quotaGate.Mode() != QuotaModeOff {
+		decision := s.quotaGate.Evaluate(envelopeRaw, "receive", "")
+		if decision["allowed"] != true {
+			code, _ := decision["code"].(string)
+			if code == "" {
+				code = "E_UNAVAILABLE"
+			}
+			_ = send(ErrorFrameRetryAfter(code, quotaDecisionMessage(decision), cid, quotaRetryAfterPointer(decision)))
+			return true
+		}
+	}
 	if os.Getenv("MF_TRANSPORT_CRASH_BEFORE_APPEND") == "1" {
 		os.Exit(98)
 	}
@@ -561,4 +607,13 @@ func (s *Server) Policy() map[string]any {
 		mode = s.gate.Mode()
 	}
 	return map[string]any{"mode": mode, "capabilities": s.Capabilities()}
+}
+
+// Quota returns the effective quota mode and store directory for the ready line
+// and tests.
+func (s *Server) Quota() map[string]any {
+	if s.quotaGate == nil {
+		return map[string]any{"mode": QuotaModeOff, "state_dir": ""}
+	}
+	return map[string]any{"mode": s.quotaGate.Mode(), "state_dir": s.quotaGate.StateDir()}
 }

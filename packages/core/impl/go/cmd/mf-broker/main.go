@@ -23,10 +23,10 @@ func usage() {
   manifest
   conformance
   boundary-check --config <file>
-  transport-serve --listen tcp://127.0.0.1:<port>|tls://127.0.0.1:<port>|ws://127.0.0.1:<port>/mf|wss://127.0.0.1:<port>/mf|quic://127.0.0.1:<port>|pipe://<name>|unix://<path> --trust <file> --state-dir <dir> [--realm <realm>] [--policy-mode <off|observe|enforce>] [--tls --tls-cert <pem> --tls-key <pem> [--tls-client-ca <pem>]] [--journal-policy <file>]
+  transport-serve --listen tcp://127.0.0.1:<port>|tls://127.0.0.1:<port>|ws://127.0.0.1:<port>/mf|wss://127.0.0.1:<port>/mf|quic://127.0.0.1:<port>|pipe://<name>|unix://<path> --trust <file> --state-dir <dir> [--realm <realm>] [--policy-mode <off|observe|enforce>] [--quota-mode <off|enforce> [--quota-state-dir <dir>]] [--tls --tls-cert <pem> --tls-key <pem> [--tls-client-ca <pem>]] [--journal-policy <file>]
   transport-policy-mode --state-dir <dir> --realm <realm> --mode <off|observe|enforce> --actor <rik-key-id> [--trust <file>] [--policy-mode <default>] [--now <RFC3339>] [--apply]
-  transport-send --endpoint <endpoint> --envelope-file <file> [--handshake-only] [--state-dir <dir>] [--realm <realm>] [--policy-mode <off|observe|enforce>] [--tls] [--tls-ca <pem>] [--tls-server-name <name>] [--tls-client-cert <pem> --tls-client-key <pem>]
-  transport-deliver --endpoint <endpoint> --envelope-file <file> --state-dir <dir> [--realm <realm>] [--policy-mode <off|observe|enforce>] [--tls] [--tls-ca <pem>] [--tls-server-name <name>] [--tls-client-cert <pem> --tls-client-key <pem>]
+  transport-send --endpoint <endpoint> --envelope-file <file> [--handshake-only] [--state-dir <dir>] [--realm <realm>] [--policy-mode <off|observe|enforce>] [--quota-mode <off|enforce> [--quota-state-dir <dir>]] [--tls] [--tls-ca <pem>] [--tls-server-name <name>] [--tls-client-cert <pem> --tls-client-key <pem>]
+  transport-deliver --endpoint <endpoint> --envelope-file <file> --state-dir <dir> [--realm <realm>] [--policy-mode <off|observe|enforce>] [--quota-mode <off|enforce> [--quota-state-dir <dir>]] [--tls] [--tls-ca <pem>] [--tls-server-name <name>] [--tls-client-cert <pem> --tls-client-key <pem>]
   transport-outbox --state-dir <dir> [--id <envelope-id>]
   transport-receipt-apply --state-dir <dir> --trust <file> --receipt-file <file>
   transport-receipt-state --state-dir <dir> --msg-id <uuidv7>
@@ -64,6 +64,39 @@ func intValue(args []string, name string, fallback int) (int, error) {
 		return 0, fmt.Errorf("%s must be a positive integer", name)
 	}
 	return value, nil
+}
+
+// quotaGateFromArgs builds the local quota gate for serve/send/deliver. Mode off
+// returns nil; enforce requires an explicit store directory (--quota-state-dir or
+// the transport --state-dir) so a missing configuration fails closed instead of
+// being silently skipped.
+func quotaGateFromArgs(args []string, stateDir, realm string) (*transport.QuotaGate, error) {
+	mode := argValue(args, "--quota-mode", "off")
+	if mode != "off" && mode != "enforce" {
+		return nil, errors.New("--quota-mode must be off or enforce")
+	}
+	if mode == "off" {
+		return nil, nil
+	}
+	quotaDir := argValue(args, "--quota-state-dir", stateDir)
+	if quotaDir == "" {
+		return nil, errors.New("--quota-mode enforce requires --quota-state-dir <dir> (or --state-dir)")
+	}
+	lockTimeout, err := intValue(args, "--quota-lock-timeout-ms", 0)
+	if err != nil {
+		return nil, err
+	}
+	lockStale, err := intValue(args, "--quota-lock-stale-ms", 0)
+	if err != nil {
+		return nil, err
+	}
+	return transport.NewQuotaGate(transport.QuotaGateOptions{
+		Mode:          mode,
+		StateDir:      quotaDir,
+		Realm:         realm,
+		LockTimeoutMS: int64(lockTimeout),
+		LockStaleMS:   int64(lockStale),
+	})
 }
 
 func durationValue(args []string, name string, fallback time.Duration) (time.Duration, error) {
@@ -222,6 +255,11 @@ func serve(args []string) {
 		fmt.Fprintf(os.Stderr, "transport-serve: %v\n", err)
 		os.Exit(3)
 	}
+	quotaGate, err := quotaGateFromArgs(args, stateDir, realm)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "transport-serve: %v\n", err)
+		os.Exit(3)
+	}
 	// Record the mode this process actually ran with, so an enforced realm has an
 	// attributable start even when nobody switched it during the run (O10).
 	if err := mfpolicy.AppendAudit(stateDir, map[string]any{
@@ -236,17 +274,37 @@ func serve(args []string) {
 		fmt.Fprintf(os.Stderr, "transport-serve: %v\n", err)
 		os.Exit(3)
 	}
+	quotaMode := "off"
+	quotaDir := ""
+	if quotaGate != nil {
+		quotaMode = quotaGate.Mode()
+		quotaDir = quotaGate.StateDir()
+	}
+	quotaLockTimeout, err := intValue(args, "--quota-lock-timeout-ms", 0)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "transport-serve: %v\n", err)
+		os.Exit(3)
+	}
+	quotaLockStale, err := intValue(args, "--quota-lock-stale-ms", 0)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "transport-serve: %v\n", err)
+		os.Exit(3)
+	}
 	server, endpoint, err := transport.StartServer(transport.ServerOptions{
-		Listen:            argValue(args, "--listen", "tcp://127.0.0.1:0"),
-		TrustFile:         argValue(args, "--trust", ""),
-		StateDir:          stateDir,
-		Realm:             realm,
-		TLS:               hasFlag(args, "--tls"),
-		TLSCertFile:       argValue(args, "--tls-cert", ""),
-		TLSKeyFile:        argValue(args, "--tls-key", ""),
-		TLSClientCAFile:   argValue(args, "--tls-client-ca", ""),
-		JournalPolicyFile: argValue(args, "--journal-policy", ""),
-		PolicyMode:        resolved.Mode,
+		Listen:             argValue(args, "--listen", "tcp://127.0.0.1:0"),
+		TrustFile:          argValue(args, "--trust", ""),
+		StateDir:           stateDir,
+		Realm:              realm,
+		TLS:                hasFlag(args, "--tls"),
+		TLSCertFile:        argValue(args, "--tls-cert", ""),
+		TLSKeyFile:         argValue(args, "--tls-key", ""),
+		TLSClientCAFile:    argValue(args, "--tls-client-ca", ""),
+		JournalPolicyFile:  argValue(args, "--journal-policy", ""),
+		PolicyMode:         resolved.Mode,
+		QuotaMode:          quotaMode,
+		QuotaStateDir:      quotaDir,
+		QuotaLockTimeoutMS: int64(quotaLockTimeout),
+		QuotaLockStaleMS:   int64(quotaLockStale),
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "transport-serve: %v\n", err)
@@ -266,6 +324,7 @@ func serve(args []string) {
 		"trust":    map[string]any{"realms": server.TrustRealms()},
 		"journal":  journalSummary,
 		"policy":   map[string]any{"mode": resolved.Mode, "source": resolved.Source, "revision": resolved.Revision},
+		"quota":    map[string]any{"mode": quotaMode, "state_dir": quotaDir},
 	})
 	fmt.Printf("MF_TRANSPORT_READY %s\n", ready)
 	signals := make(chan os.Signal, 1)
@@ -307,6 +366,11 @@ func send(args []string) {
 		if err != nil {
 			fail(err)
 		}
+	}
+	quotaGate, err := quotaGateFromArgs(args, stateDir, realm)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "transport-send: %v\n", err)
+		os.Exit(3)
 	}
 	if hasFlag(args, "--tls") {
 		upgraded, err := transport.UpgradeTLSEndpoint(endpoint)
@@ -375,6 +439,35 @@ func send(args []string) {
 			os.Exit(2)
 		}
 	}
+	if quotaGate != nil {
+		helloRealm := ""
+		if value, ok := client.Hello["realm"].(string); ok {
+			helloRealm = value
+		}
+		decision := quotaGate.Evaluate(envelope, "send", helloRealm)
+		if decision["allowed"] != true {
+			code, _ := decision["code"].(string)
+			reason, _ := decision["reason"].(string)
+			if reason == "" {
+				reason = "quota"
+			}
+			printJSON(map[string]any{
+				"ok": false,
+				"quota": map[string]any{
+					"mode":           quotaGate.Mode(),
+					"decision":       decision["decision"],
+					"code":           code,
+					"reason":         reason,
+					"retry_after_ms": decision["retry_after_ms"],
+				},
+				"error": map[string]any{
+					"code":    code,
+					"message": "quota denied at send: " + reason,
+				},
+			})
+			os.Exit(2)
+		}
+	}
 	ack, err := client.SendEnvelope(envelope)
 	if err != nil {
 		printJSON(map[string]any{"ok": false, "error": map[string]any{"code": errorCode(err), "message": err.Error()}, "frame": ack})
@@ -413,6 +506,11 @@ func deliver(args []string) {
 		// A policy-enabled sender must declare policy/1 in its hello; otherwise a
 		// policy-enabled receiver correctly applies R2 and rejects the envelope.
 		capabilities = append(capabilities, "policy/1")
+	}
+	quotaGate, err := quotaGateFromArgs(args, stateDir, realm)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "transport-deliver: %v\n", err)
+		os.Exit(3)
 	}
 	if hasFlag(args, "--tls") {
 		upgraded, err := transport.UpgradeTLSEndpoint(endpoint)
@@ -457,6 +555,7 @@ func deliver(args []string) {
 		RetryWindow: retryWindow,
 		Backoff:     backoff,
 		PolicyGate:  gate,
+		QuotaGate:   quotaGate,
 		Connect: func(target string, connectTimeout time.Duration) (*transport.Client, error) {
 			return transport.ConnectClientOpts(transport.ClientOptions{
 				Endpoint:     target,

@@ -44,6 +44,7 @@ import { hardenNamedPipeAcl } from "./pipe-acl.mjs";
 import { acceptWebSocket } from "./websocket.mjs";
 import { createPolicyGate } from "./policy-gate.mjs";
 import { createInboundGrantVerifier } from "./peer-grants.mjs";
+import { createQuotaGate, quotaDecisionMessage, QUOTA_MODES } from "./quota-gate.mjs";
 import { POLICY_MODES } from "../policy.mjs";
 
 const HANDSHAKE_VERSION = { min: 0, max: 0 };
@@ -129,6 +130,13 @@ export async function startServer({
   policyMode = "off",
   policyStateDir = null,
   requiredCapabilities = [],
+  // Local quota/rate-limit gate. `off` keeps the v0 transport unchanged; in
+  // `enforce` the local quota store (quota.json/quota-config.json) is required
+  // and any missing/corrupt/unlocked state fails closed as E_UNAVAILABLE.
+  quotaMode = "off",
+  quotaStateDir = null,
+  quotaLockTimeoutMs = undefined,
+  quotaLockStaleMs = undefined,
   now = () => new Date(),
 } = {}) {
   if (binding !== null) {
@@ -146,6 +154,20 @@ export async function startServer({
   if (!POLICY_MODES.includes(policyMode)) {
     throw new Error(`--policy-mode must be ${POLICY_MODES.join(", ")}`);
   }
+  if (!QUOTA_MODES.includes(quotaMode)) {
+    throw new Error(`--quota-mode must be ${QUOTA_MODES.join(" or ")}`);
+  }
+  // The quota gate reads the same local store the `mf-quota`/`quota-cli` commands
+  // write, so an operator configures one directory. It is inert in `off`.
+  const quotaDir = quotaStateDir === null ? stateDir : quotaStateDir;
+  const quotaGate = createQuotaGate({
+    mode: quotaMode,
+    stateDir: quotaDir,
+    realm,
+    lockTimeoutMs: quotaLockTimeoutMs,
+    lockStaleMs: quotaLockStaleMs,
+    now,
+  });
   // The gate reads the realm registry from the same state directory and writes
   // the enforcement audit there. In `off` it is inert (the evaluator returns
   // before any registry read), so existing v0 deployments are unaffected.
@@ -327,6 +349,29 @@ export async function startServer({
           }
         }
 
+        // Quota gate. Runs after signature/trust admission (and after the policy
+        // gate) and before the journal append: a rate-limited envelope is neither
+        // persisted nor delivered, and the decision is reported in the existing
+        // §9 error frame (retryable + retry_after_ms). The connection stays open
+        // so the sender can retry after retry_after_ms without a reconnect.
+        if (quotaGate.mode !== "off") {
+          const decision = quotaGate.evaluate({
+            envelope: frame.envelope,
+            direction: "receive",
+            hello: { realm },
+          });
+          if (!decision.allowed) {
+            send(
+              errorFrame(decision.code, quotaDecisionMessage(decision), {
+                retryAfterMs: decision.retry_after_ms,
+                connectionId: cid,
+                now: at,
+              })
+            );
+            return;
+          }
+        }
+
         if (crashBeforeAppendEnabled()) {
           // Simulated crash after admission, before the journal append.
           process.exit(98);
@@ -454,6 +499,7 @@ export async function startServer({
     binding: parsed.binding,
     tls: material ? serverTlsInfo(material, { clientCaCount: clientCa?.count ?? 0 }) : { active: false },
     policy: { mode: policyMode, capabilities: advertisedCapabilities.slice() },
+    quota: { mode: quotaMode, state_dir: quotaDir },
     journal,
     trust,
     server,

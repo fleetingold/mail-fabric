@@ -10,6 +10,16 @@
 // cross-implementation QUIC number is claimed. Named pipe and Unix socket are
 // platform-aware: only the binding the runtime can actually open is reported
 // IMPLEMENTED.
+//
+// Local quota/rate-limit transport wiring (docs/quota-transport-20261213.md) is
+// NOT_IMPLEMENTED in Rust: the accept path, the one-shot send and the outbox do
+// not consult a quota store and never emit E_RATE_LIMIT/E_UNAVAILABLE from this
+// gate. The Node and Go implementations carry the wiring; Rust remains a
+// follow-up (same policy as the earlier quota CLI slice).
+
+/// Status of the Rust transport quota gate. Kept explicit so no caller or test
+/// can mistake the Rust transport for being quota-enforced.
+pub const QUOTA_GATE_STATUS: &str = "NOT_IMPLEMENTED";
 
 pub mod client;
 pub mod endpoint;

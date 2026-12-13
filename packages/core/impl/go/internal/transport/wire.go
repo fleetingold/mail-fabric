@@ -24,6 +24,7 @@ var errorTable = map[string]struct {
 	"E_REPLAY":          {2007, false},
 	"E_CLOCK":           {2008, false},
 	"E_POLICY":          {3000, false},
+	"E_RATE_LIMIT":      {3002, true},
 	"E_TTL_EXPIRED":     {3003, false},
 	"E_DELIVERY_FAILED": {4002, false},
 	"E_INTERNAL":        {5000, true},
@@ -98,10 +99,21 @@ func AckFrame(envelopeID, state, code, realm, broker string, streamID int) map[s
 
 // ErrorFrame builds the frozen §9 error frame with the table's num/retryable.
 func ErrorFrame(code, message, connectionID string) map[string]any {
+	return ErrorFrameRetryAfter(code, message, connectionID, nil)
+}
+
+// ErrorFrameRetryAfter builds an §9 error frame with an explicit
+// retry_after_ms. §9 only allows the field for retryable errors, so a
+// non-retryable code or a nil/negative hint still emits null.
+func ErrorFrameRetryAfter(code, message, connectionID string, retryAfterMS *int64) map[string]any {
 	meta, ok := errorTable[code]
 	if !ok {
 		code = "E_INTERNAL"
 		meta = errorTable[code]
+	}
+	var retryAfter any
+	if meta.Retryable && retryAfterMS != nil && *retryAfterMS >= 0 {
+		retryAfter = *retryAfterMS
 	}
 	return map[string]any{
 		"type": "error",
@@ -112,7 +124,7 @@ func ErrorFrame(code, message, connectionID string) map[string]any {
 			"num":            meta.Num,
 			"message":        message,
 			"retryable":      meta.Retryable,
-			"retry_after_ms": nil,
+			"retry_after_ms": retryAfter,
 			"detail":         nil,
 			"connection_id":  connectionID,
 		},

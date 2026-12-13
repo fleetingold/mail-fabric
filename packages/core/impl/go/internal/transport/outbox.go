@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"time"
 
 	mfpolicy "mailfabric.local/impl-go/internal/policy"
@@ -394,6 +395,11 @@ type DeliverOptions struct {
 	// PolicyGate, when non-nil and not in `off`, is applied after the target's
 	// hello and before the envelope is written (R4 send door).
 	PolicyGate *mfpolicy.Gate
+	// QuotaGate is the shared local quota gate used by the accept path and the
+	// one-shot send. It runs after hello and before the wire write, so a retry
+	// cannot bypass the local limit and a denied envelope is never lost: the
+	// record stays pending with the quota error for a retryable decision.
+	QuotaGate *QuotaGate
 }
 
 func (o *DeliverOptions) defaults() {
@@ -543,9 +549,46 @@ func Deliver(outbox *Outbox, envelope json.RawMessage, options DeliverOptions) (
 					return nil, policyDenial(decision)
 				}
 			}
+			if options.QuotaGate != nil && options.QuotaGate.Mode() != QuotaModeOff {
+				decision := options.QuotaGate.Evaluate(record.Envelope, "send", clientHelloRealm(client))
+				if decision["allowed"] != true {
+					return nil, quotaDenial(decision)
+				}
+			}
 			return client.SendEnvelope(record.Envelope)
 		}()
 		if sendErr != nil {
+			var quotaDenied *quotaDeniedError
+			if errors.As(sendErr, &quotaDenied) {
+				if !quotaDenied.Retryable {
+					return outbox.transition(record, "rejected", options.Now(), func(next *OutboxRecord) {
+						next.LastAckState = stringPtr("rejected")
+						next.LastAckCode = stringPtr(quotaDenied.Code)
+						next.LastError = &OutboxErrorInfo{Code: quotaDenied.Code, Message: quotaDenied.Message}
+					})
+				}
+				// Not silently dropped: stay retryable with the quota decision.
+				record, err = outbox.transition(record, "pending", options.Now(), func(next *OutboxRecord) {
+					next.LastAckState = nil
+					next.LastAckCode = nil
+					next.LastError = &OutboxErrorInfo{Code: quotaDenied.Code, Message: quotaDenied.Message}
+					next.NextAttemptAt = nil
+				})
+				if err != nil {
+					return nil, err
+				}
+				if attempt+1 < options.MaxAttempts {
+					wait := options.Backoff[len(options.Backoff)-1]
+					if attempt < len(options.Backoff) {
+						wait = options.Backoff[attempt]
+					}
+					if quotaDenied.RetryAfterMS > 0 {
+						wait = time.Duration(quotaDenied.RetryAfterMS) * time.Millisecond
+					}
+					options.Sleep(wait)
+				}
+				continue
+			}
 			var denied *policyDeniedError
 			if errors.As(sendErr, &denied) {
 				return outbox.transition(record, "rejected", options.Now(), func(next *OutboxRecord) {
@@ -628,6 +671,46 @@ func policyDenial(decision map[string]any) *policyDeniedError {
 		}
 	}
 	return &policyDeniedError{Code: code, Reason: reason, Message: "policy denied at send: " + reason}
+}
+
+// clientHelloRealm reads the target realm from the negotiated hello.
+func clientHelloRealm(client *Client) string {
+	if client == nil || client.Hello == nil {
+		return ""
+	}
+	realm, _ := client.Hello["realm"].(string)
+	return realm
+}
+
+// quotaDeniedError marks a local quota decision on the send path. Retryable
+// decisions keep the outbox record pending; a non-retryable one is terminal.
+type quotaDeniedError struct {
+	Code         string
+	Reason       string
+	Message      string
+	Retryable    bool
+	RetryAfterMS int64
+}
+
+func (e *quotaDeniedError) Error() string { return e.Message }
+
+func quotaDenial(decision map[string]any) *quotaDeniedError {
+	code, _ := decision["code"].(string)
+	if code == "" {
+		code = "E_UNAVAILABLE"
+	}
+	reason, _ := decision["reason"].(string)
+	if reason == "" {
+		reason = "quota"
+	}
+	retryable, _ := decision["retryable"].(bool)
+	message := "quota denied at send: " + reason
+	var retryAfter int64
+	if pointer := quotaRetryAfterPointer(decision); pointer != nil {
+		retryAfter = *pointer
+		message += " (retry_after_ms=" + strconv.FormatInt(retryAfter, 10) + ")"
+	}
+	return &quotaDeniedError{Code: code, Reason: reason, Message: message, Retryable: retryable, RetryAfterMS: retryAfter}
 }
 
 func stringPtr(value string) *string {

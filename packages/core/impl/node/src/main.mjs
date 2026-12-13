@@ -13,9 +13,9 @@ function usage() {
   manifest
   conformance                 test-only JSON-lines control channel
   boundary-check --config <file>
-  transport-serve --listen tcp://127.0.0.1:<port>|tls://127.0.0.1:<port>|ws://127.0.0.1:<port>/mf|wss://127.0.0.1:<port>/mf|pipe://<name>|unix://<path> --trust <file> --state-dir <dir> [--realm <realm>] [--policy-mode off|observe|enforce] [--tls --tls-cert <pem> --tls-key <pem>] [--journal-policy <file>]
-  transport-send --endpoint <endpoint> --envelope-file <file> [--handshake-only] [--state-dir <dir> --policy-mode off|observe|enforce --realm <realm>] [--tls] [--tls-ca <pem>] [--tls-server-name <name>]
-  transport-deliver --endpoint <endpoint> --envelope-file <file> --state-dir <dir> [--realm <realm>] [--policy-mode off|observe|enforce] [--tls] [--tls-ca <pem>] [--tls-server-name <name>]
+  transport-serve --listen tcp://127.0.0.1:<port>|tls://127.0.0.1:<port>|ws://127.0.0.1:<port>/mf|wss://127.0.0.1:<port>/mf|pipe://<name>|unix://<path> --trust <file> --state-dir <dir> [--realm <realm>] [--policy-mode off|observe|enforce] [--quota-mode off|enforce [--quota-state-dir <dir>]] [--tls --tls-cert <pem> --tls-key <pem>] [--journal-policy <file>]
+  transport-send --endpoint <endpoint> --envelope-file <file> [--handshake-only] [--state-dir <dir> --policy-mode off|observe|enforce --realm <realm>] [--quota-mode off|enforce --quota-state-dir <dir>] [--tls] [--tls-ca <pem>] [--tls-server-name <name>]
+  transport-deliver --endpoint <endpoint> --envelope-file <file> --state-dir <dir> [--realm <realm>] [--policy-mode off|observe|enforce] [--quota-mode off|enforce] [--quota-state-dir <dir>] [--tls] [--tls-ca <pem>] [--tls-server-name <name>]
   transport-policy-mode --state-dir <dir> --realm <realm> --mode off|observe|enforce --actor <rik-key-id> --trust <file> [--apply]
   transport-outbox --state-dir <dir> [--id <envelope-id>]
   transport-receipt-apply --state-dir <dir> --trust <file> --receipt-file <file>

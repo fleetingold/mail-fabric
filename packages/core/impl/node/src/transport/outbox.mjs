@@ -289,6 +289,12 @@ export async function deliver(
     sleep = defaultSleep,
     connect = TransportClient.connect,
     policyGate = null,
+    // Shared local quota gate (the same instance/state the accept path and the
+    // one-shot send use). It runs after hello and before the wire write, so a
+    // retry cannot bypass the local limit and a denied envelope is never lost:
+    // the record stays `pending` with the quota error, or becomes terminal only
+    // for a non-retryable quota config error.
+    quotaGate = null,
   } = {}
 ) {
   if (!endpoint) throw new OutboxError("deliver requires an endpoint", "E_PROTO");
@@ -353,6 +359,40 @@ export async function deliver(
                   code: decision.code,
                   message: `policy denied at send: ${decision.detail ? decision.detail.reason : "policy"}`,
                 },
+              },
+            });
+          }
+        }
+        if (quotaGate !== null && quotaGate.mode !== "off") {
+          const decision = quotaGate.evaluate({
+            envelope: record.envelope,
+            direction: "send",
+            hello: client.hello,
+          });
+          if (!decision.allowed) {
+            const lastError = {
+              code: decision.code,
+              message: `quota denied at send: ${decision.reason ?? decision.code}`,
+            };
+            if (decision.retry_after_ms !== null) lastError.retry_after_ms = decision.retry_after_ms;
+            if (decision.retryable) {
+              // Not silently dropped: the record stays retryable with the quota
+              // decision recorded, then the normal backoff below applies.
+              record = outbox.transition(record, "pending", {
+                now: at,
+                patch: { last_ack_state: null, last_ack_code: null, last_error: lastError, next_attempt_at: null },
+              });
+              if (runAttempt + 1 < maxAttempts) {
+                await sleep(backoffMs[Math.min(runAttempt, backoffMs.length - 1)]);
+              }
+              continue;
+            }
+            return outbox.transition(record, "rejected", {
+              now: at,
+              patch: {
+                last_ack_state: "rejected",
+                last_ack_code: decision.code,
+                last_error: lastError,
               },
             });
           }

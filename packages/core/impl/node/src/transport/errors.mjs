@@ -16,6 +16,7 @@ export const ERROR_TABLE = {
   E_REPLAY: { num: 2007, retryable: false },
   E_CLOCK: { num: 2008, retryable: false },
   E_POLICY: { num: 3000, retryable: false },
+  E_RATE_LIMIT: { num: 3002, retryable: true },
   E_TTL_EXPIRED: { num: 3003, retryable: false },
   E_DELIVERY_FAILED: { num: 4002, retryable: false },
   E_INTERNAL: { num: 5000, retryable: true },
@@ -33,9 +34,15 @@ export function timestamp(now = new Date()) {
   return now.toISOString();
 }
 
-export function errorFrame(code, message, { detail = null, connectionId = null, now = new Date() } = {}) {
+export function errorFrame(
+  code,
+  message,
+  { detail = null, connectionId = null, retryAfterMs = null, now = new Date() } = {}
+) {
   const meta = ERROR_TABLE[code] ?? ERROR_TABLE.E_INTERNAL;
   const actualCode = ERROR_TABLE[code] ? code : "E_INTERNAL";
+  // §9: retry_after_ms is only valid for retryable errors.
+  const retryAfter = meta.retryable && Number.isSafeInteger(retryAfterMs) && retryAfterMs >= 0 ? retryAfterMs : null;
   return {
     type: "error",
     v: 0,
@@ -45,7 +52,7 @@ export function errorFrame(code, message, { detail = null, connectionId = null, 
       num: meta.num,
       message,
       retryable: meta.retryable,
-      retry_after_ms: null,
+      retry_after_ms: retryAfter,
       detail,
       connection_id: connectionId,
     },

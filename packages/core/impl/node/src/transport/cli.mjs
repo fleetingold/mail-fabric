@@ -16,6 +16,7 @@ import { Outbox, OutboxError, deliver, summarize } from "./outbox.mjs";
 import { ReceiptStore, ReceiptError } from "./receipt.mjs";
 import { parseStrictJson } from "./strict-json.mjs";
 import { createPolicyGate } from "./policy-gate.mjs";
+import { createQuotaGate, quotaDecisionMessage, QUOTA_MODES } from "./quota-gate.mjs";
 import { POLICY_MODES } from "../policy.mjs";
 import { appendAudit, loadPolicyMode, setPolicyMode, PolicyStateError } from "../policy-state.mjs";
 
@@ -92,6 +93,25 @@ function upgradedEndpoint(endpoint) {
   throw new TransportConfigError(`TLS is not defined over ${endpoint.split("://")[0]}://; use tls:// or wss://`);
 }
 
+// Local quota gate options. `off` (default) keeps the v0 transport unchanged; in
+// `enforce` the quota store is mandatory and unavailable state fails closed.
+function quotaGateFromArgs(args, { stateDir, realm }) {
+  const mode = option(args, "--quota-mode", "off");
+  if (!QUOTA_MODES.includes(mode)) throw new Error(`--quota-mode must be ${QUOTA_MODES.join(" or ")}`);
+  if (mode === "off") return null;
+  const quotaDir = option(args, "--quota-state-dir", stateDir);
+  if (!quotaDir) {
+    throw new Error("--quota-mode enforce requires --quota-state-dir <dir> (or --state-dir)");
+  }
+  return createQuotaGate({
+    mode,
+    stateDir: quotaDir,
+    realm,
+    lockTimeoutMs: integerOption(args, "--quota-lock-timeout-ms", undefined),
+    lockStaleMs: integerOption(args, "--quota-lock-stale-ms", undefined),
+  });
+}
+
 async function serve(args) {
   const listen = option(args, "--listen", null);
   const trustFile = option(args, "--trust");
@@ -110,6 +130,7 @@ async function serve(args) {
   if (!stateDir) throw new Error("transport-serve requires --state-dir <dir>");
   const trust = loadTrustFile(trustFile);
   const resolved = resolvePolicyMode(args, stateDir, "off");
+  const quotaGate = quotaGateFromArgs(args, { stateDir, realm });
   // Record which mode this process actually ran with, so an enforced realm has
   // an attributable start even when nobody switched it during the run.
   appendAudit(stateDir, {
@@ -132,6 +153,10 @@ async function serve(args) {
     tlsClientCa,
     journalPolicyFile,
     policyMode: resolved.mode,
+    quotaMode: quotaGate === null ? "off" : quotaGate.mode,
+    quotaStateDir: quotaGate === null ? null : quotaGate.stateDir,
+    quotaLockTimeoutMs: integerOption(args, "--quota-lock-timeout-ms", undefined),
+    quotaLockStaleMs: integerOption(args, "--quota-lock-stale-ms", undefined),
   });
   process.stdout.write(
     `MF_TRANSPORT_READY ${JSON.stringify({
@@ -143,6 +168,7 @@ async function serve(args) {
       trust: trust.status(),
       journal: instance.journal.summary(),
       policy: { mode: resolved.mode, source: resolved.source, revision: resolved.revision },
+      quota: { mode: quotaGate === null ? "off" : quotaGate.mode, state_dir: instance.quota?.state_dir ?? null },
     })}\n`
   );
   await new Promise((resolve) => {
@@ -174,6 +200,9 @@ async function send(args) {
   }
   const policyGate =
     resolved.mode === "off" ? null : createPolicyGate({ mode: resolved.mode, realm, stateDir });
+  // The one-shot send seam: the local quota gate runs after hello and before the
+  // envelope is written to the wire, using the same store as serve/outbox.
+  const quotaGate = quotaGateFromArgs(args, { stateDir, realm });
   let envelope = null;
   if (!hasFlag(args, "--handshake-only")) {
     if (!envelopeFile) throw new Error("transport-send requires --envelope-file or --handshake-only");
@@ -216,6 +245,27 @@ async function send(args) {
         return 2;
       }
     }
+    if (quotaGate !== null) {
+      const decision = quotaGate.evaluate({ envelope, direction: "send", hello: client.hello });
+      if (!decision.allowed) {
+        writeJson({
+          ok: false,
+          quota: {
+            mode: quotaGate.mode,
+            decision: decision.decision,
+            code: decision.code,
+            reason: decision.reason,
+            retry_after_ms: decision.retry_after_ms,
+          },
+          error: {
+            code: decision.code,
+            message: quotaDecisionMessage(decision),
+            retry_after_ms: decision.retry_after_ms,
+          },
+        });
+        return 2;
+      }
+    }
     const ack = await client.sendEnvelope(envelope);
     writeJson({ ok: true, hello: client.hello, tls: client.tlsInfo, ack });
     return 0;
@@ -246,6 +296,7 @@ async function deliverCommand(args) {
   // A policy-enabled sender must declare policy/1 in its hello; otherwise a
   // policy-enabled receiver correctly applies R2 and rejects the envelope.
   const capabilities = policyGate === null ? undefined : ["ack", "dedup", "policy/1"];
+  const quotaGate = quotaGateFromArgs(args, { stateDir, realm: option(args, "--realm", "local") });
   const record = await deliver(outbox, envelope, {
     endpoint,
     timeoutMs: integerOption(args, "--timeout-ms", 10000),
@@ -253,6 +304,7 @@ async function deliverCommand(args) {
     retryWindowMs: integerOption(args, "--retry-window-ms", 3600000),
     backoffMs: backoffOption(args),
     policyGate,
+    quotaGate,
     connect: ({ endpoint: target, timeoutMs }) =>
       TransportClient.connect({
         endpoint: target,
