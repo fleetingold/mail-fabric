@@ -59,6 +59,7 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [rust-transport-20261211.md](./rust-transport-20261211.md) | Rust transport slice |
 | [rust-transport-parity-20261213.md](./rust-transport-parity-20261213.md) | Rust named-pipe/unix/outbox/receipt parity slice |
 | [quic-spike-20261213.md](./quic-spike-20261213.md) | Rust QUIC spike (quinn/rustls, pinned CA, acceptance and limits); historical, superseded by the Go slice for Go interop |
+| [rust-quic-supply-chain-review-20261213.md](./rust-quic-supply-chain-review-20261213.md) | Rust QUIC supply-chain review (keep opt-in; versions/licences/OSV, feature isolation, patch policy) |
 | [go-quic-20261213.md](./go-quic-20261213.md) | Go QUIC first slice (quic-go, ALPN mf/0, pinned CA, Go↔Rust accepted/duplicate/replay, tests and limits) |
 | [transport-l3-20261211.md](./transport-l3-20261211.md) | Transport L3 result |
 | [transport-l3-round2-20261211.md](./transport-l3-round2-20261211.md) | Transport L3 round 2 |

@@ -89,6 +89,28 @@ you to understand and resolve the issue. This is not a waiver of any third party
 - Do not run volumetric or destructive denial-of-service tests, and do not test against
   other users' deployments.
 
+## Rust QUIC (opt-in)
+
+QUIC is not part of the default Rust build. It is compiled only with
+`cargo build --features quic` and adds `quinn 0.11.12`, `quinn-proto 0.11.19`,
+`rustls 0.23.48`, `ring 0.17.14` and `tokio 1.54.2` (plus their closure). The
+default build keeps the pure-Rust RustCrypto TLS provider and needs no C
+toolchain. See `docs/rust-quic-supply-chain-review-20261213.md`.
+
+Patch policy:
+
+- `Cargo.lock` is authoritative and all CI/feature builds use `--locked`; no
+  git or path dependencies are accepted for the QUIC closure.
+- Update `quinn` within 0.11, `rustls` within 0.23, `tokio` within 1 and `ring`
+  within 0.17 by a reviewed `cargo update -p <crate> --precise <version>`,
+  followed by the full default and `--features quic` test runs.
+- Check OSV/RUSTSEC before each release and when an advisory is published. A
+  reachable high/critical advisory blocks release of a feature build until it
+  is patched or the feature is disabled; an unreachable advisory is recorded
+  with its reachability rationale.
+- The feature is experimental and non-default; it makes no production,
+  cross-implementation or audited-cryptography claim.
+
 ## Known security limitations
 
 These are documented limitations, not vulnerabilities by themselves:
@@ -98,7 +120,10 @@ These are documented limitations, not vulnerabilities by themselves:
   without it, envelope signatures are the client identity proof. Rust TLS is
   server-authenticated only.
 - Servers bind loopback only; public/wildcard binds are refused.
-- QUIC is `NOT_IMPLEMENTED` and `quic://` fails closed.
+- Rust QUIC is opt-in (`--features quic`): the default build compiles no
+  quinn/ring and `quic://` fails closed. The feature build is an experimental,
+  loopback-only Rust spike (quinn/rustls/ring); Node QUIC remains
+  `NOT_IMPLEMENTED` and Go QUIC is a separate quic-go slice.
 - Node and Go create Windows named pipes with a protected DACL for the current user and
   LOCAL SYSTEM, with Everyone/ANONYMOUS LOGON absent; the live DACL is read back and checked
   (`docs/pipe-acl-20261213.md`). Node applies it after `listen()`, so a short pre-DACL window
