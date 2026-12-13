@@ -1,0 +1,150 @@
+name: quic-optional
+
+# Optional, experimental Go and Rust QUIC coverage. This workflow is
+# deliberately separate from `ci.yml` and is not a required check:
+#   * it runs only on explicit workflow_dispatch or a pull request labelled
+#     `quic-ci`;
+#   * every job is `continue-on-error: true`, so a QUIC failure never blocks
+#     the default pipeline;
+#   * Node QUIC was removed from master 240d868 after the supply-chain review;
+#     only the Go quic-go binding and the Rust `quic` feature are exercised.
+#
+# The Rust quic feature runs on Windows GNU with MinGW (the local verification
+# target) and uses the real Go/Rust interop harness.
+
+on:
+  workflow_dispatch:
+    inputs:
+      interop:
+        description: "Also run the Go <-> Rust QUIC interop harness"
+        type: boolean
+        default: true
+  pull_request:
+    types: [opened, reopened, synchronize, labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quic-optional-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  go-quic:
+    name: Go quic-go (optional, non-blocking)
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'quic-ci')
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: packages/core/impl/go
+    env:
+      # quic-go is pure Go; prove the binding needs no cgo/C toolchain.
+      CGO_ENABLED: "0"
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: packages/core/impl/go/go.mod
+          cache: false
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: QUIC tests
+        run: go test -count=1 -run 'QUIC' -v ./internal/transport/
+
+      - name: Full test suite without cgo
+        run: go test -count=1 ./...
+
+      - name: Build
+        run: go build -trimpath ./...
+
+  rust-quic-mingw:
+    name: Rust QUIC + MinGW (optional, non-blocking)
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'quic-ci')
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: packages/core/impl/rust
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install Rust (Windows GNU host toolchain)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable-x86_64-pc-windows-gnu
+
+      - name: Install MinGW-w64 (MSYS2)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc
+
+      - name: Put MinGW on PATH and verify the toolchain
+        shell: pwsh
+        run: |
+          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+          "C:\msys64\mingw64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          gcc --version
+          dlltool --version
+          rustc -Vv
+          cargo -V
+
+      - name: Cache cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            packages/core/impl/rust/target
+          key: quic-mingw-${{ runner.os }}-${{ hashFiles('packages/core/impl/rust/Cargo.lock') }}
+          restore-keys: |
+            quic-mingw-${{ runner.os }}-
+
+      - name: Test with the quic feature
+        run: cargo test --locked --features quic
+
+      - name: Build the release feature binary
+        run: cargo build --release --locked --features quic
+
+      - name: Set up Node.js for the interop harness
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Set up Go for the interop harness
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: packages/core/impl/go/go.mod
+          cache: false
+
+      - name: Build the Go interop peer
+        working-directory: packages/core/impl/go
+        run: go build -trimpath -o bin/mf-broker.exe ./cmd/mf-broker
+
+      - name: Rust <-> Go QUIC interop
+        if: github.event_name == 'pull_request' || inputs.interop
+        working-directory: .
+        env:
+          MF_RUST_QUIC_BIN: ${{ github.workspace }}\packages\core\impl\rust\target\release\mf-broker.exe
+        run: node packages/core/impl/go/tests/quic-interop.mjs --out "$env:RUNNER_TEMP/quic-go-rust.json"
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quic-rust-${{ github.run_id }}
+          path: ${{ runner.temp }}/quic-go-rust.json
+          if-no-files-found: warn

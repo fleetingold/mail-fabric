@@ -1,5 +1,11 @@
 name: ci
 
+# Default, required CI. Node QUIC was removed after the 2026-12-13
+# supply-chain review (master 240d868), so this workflow must stay green
+# without any @matrixai/quic package and without Rust `--features quic`.
+# Optional Go quic-go and Rust QUIC coverage lives in `quic-optional.yml` and
+# is never required.
+
 on:
   push:
   pull_request:
@@ -73,6 +79,20 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
+      - name: Install without the optional native QUIC package
+        run: npm ci --omit=optional
+
+      - name: Assert the removed Node QUIC package stays absent
+        run: |
+          if [ -e node_modules/@matrixai/quic ]; then
+            echo "default CI must not install @matrixai/quic" >&2
+            exit 1
+          fi
+          if grep -q '@matrixai/quic' package.json package-lock.json; then
+            echo "the @matrixai/quic dependency must stay removed" >&2
+            exit 1
+          fi
+
       - name: Unit, boundary and hygiene tests
         run: npm test
 
@@ -122,3 +142,11 @@ jobs:
 
       - name: Release build
         run: cargo build --release --locked
+
+      - name: Assert the quic feature is not compiled
+        run: |
+          tree="$(cargo tree --locked --edges normal --prefix none)"
+          if printf '%s\n' "$tree" | grep -q '^quinn '; then
+            echo "default CI must not compile the quic feature" >&2
+            exit 1
+          fi
