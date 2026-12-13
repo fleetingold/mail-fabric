@@ -151,12 +151,16 @@ function decodeHelperPlaintext(result) {
     );
   }
   const plain = Buffer.from(text, "base64");
-  if (plain.length === 0 || plain.length > MAX_SEED_FILE_BYTES) {
+  if (plain.length === 0) {
     plain.fill(0);
     throw proto(
       "rik_dpapi_unprotect_failed",
       "the DPAPI blob could not be decrypted for the current user"
     );
+  }
+  if (plain.length > MAX_SEED_FILE_BYTES) {
+    plain.fill(0);
+    throw proto("rik_key_too_large", "RIK seed file is larger than 4096 bytes");
   }
   return plain;
 }
