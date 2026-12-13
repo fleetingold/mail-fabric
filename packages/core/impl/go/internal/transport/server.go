@@ -18,9 +18,9 @@ import (
 // tls://, ws://, wss://, quic://, pipe:// (Windows) and unix:// endpoints. TLS
 // material is required for tls://, wss:// and quic:// (QUIC has no plaintext
 // mode). TLSClientCAFile opts into mTLS: a currently valid client certificate
-// chained to that CA becomes mandatory during the TLS handshake; on quic:// this
-// is wired through the QUIC TLS config but is not part of the Rust interop
-// target.
+// chained to that CA becomes mandatory during the TLS handshake. On quic:// the
+// verification is part of the QUIC TLS 1.3 handshake; Go<->Rust mTLS cases are
+// covered by tests/quic-interop.mjs.
 type ServerOptions struct {
 	Listen            string
 	TrustFile         string

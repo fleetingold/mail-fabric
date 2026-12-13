@@ -452,14 +452,19 @@ is the only writer; stop the server before applying maintenance against a live d
   (`--tls-client-ca` plus `--tls-client-cert`/`--tls-client-key`): a client certificate
   chained to the pinned client CA and currently valid is mandatory. Without mTLS the
   envelope Ed25519 certificate/SAK chain remains the client identity proof; TLS is channel
-  protection, not authorization. Rust supports the same opt-in mTLS material; mTLS is not
-  defined over `quic://` and is rejected with `E_UNSUPPORTED` rather than silently downgraded.
+  protection, not authorization. Rust supports the same opt-in mTLS material. mTLS is also
+  defined over `quic://` (M3.1): with `--tls-client-ca` the server requests and verifies a
+  client certificate during the QUIC TLS 1.3 handshake, and the client presents
+  `--tls-client-cert`/`--tls-client-key`; see `docs/quic-mtls-20261214.md`.
 - QUIC is implemented in Go over quic-go (§17) and in Rust behind `--features quic` (§16);
   Node `quic://` remains `NOT_IMPLEMENTED` and fails closed. Go↔Rust QUIC interop passed
   accepted + duplicate + replay in both directions on 2026-12-13 (11/11,
-  `impl/go/tests/quic-interop.mjs`), with the client pinning one CA and ALPN `mf/0`. No
-  Node QUIC, 0-RTT, migration, datagram, multi-stream or QUIC throughput claim is made. The
-  Go module now requires Go 1.24+ because quic-go v0.59.1 does; the dependency is pure Go.
+  `impl/go/tests/quic-interop.mjs`), with the client pinning one CA and ALPN `mf/0`. The
+  M3.1 slice added mTLS in both directions plus no-cert, unknown-CA, expired and self-signed
+  negatives (23/23, 2026-12-14). Go↔Go single-stream throughput is measured by
+  `BenchmarkQUICStream` (same doc); no Node QUIC, 0-RTT, migration, datagram, multi-stream,
+  Rust or cross-implementation throughput claim is made. The Go module now requires Go 1.24+
+  because quic-go v0.59.1 does; the dependency is pure Go.
 - The Rust slice implements loopback IPC/TLS/ws/wss, the Windows named pipe, the POSIX Unix
   socket, the sender outbox/receipt state machine (round 5) and the feature-gated QUIC spike
   (Windows runtime verified). The Rust Unix socket is Linux-target type-checked but its
@@ -679,12 +684,16 @@ admission, replay cache and one-fsync journal are reused unchanged. TLS 1.3 only
 - Go client→Rust `--features quic` server and Rust client→Go server: accepted, duplicate,
   `E_REPLAY`, wrong-CA fail-closed; 11/11 interop checks passed with both journals retaining
   one record (`impl/go/tests/quic-interop.mjs`).
+- M3.1 mTLS (2026-12-14): `TestQUICMTLS` covers a valid client plus no-cert, unknown-CA,
+  expired and self-signed rejections on the Go runtime; `quic-interop.mjs` passed 23/23 with
+  mTLS in both directions, the same four negatives against both servers, and both journals
+  still holding exactly the one accepted record after the rejected handshakes.
 - Go L2 11/11; L3 228/228 (Go QUIC is now `IMPLEMENTED`; Node QUIC remains the explicit
   `NOT_IMPLEMENTED` skeleton). `transport-status` and `l2.transport.info` report Go quic
   `IMPLEMENTED`, `skeleton=false`.
 
 **Limits**: one client-opened stream per connection and no multiplexing (the CLI sends one
 envelope per connection; the server can read further frames on that same stream); no 0-RTT,
-connection migration, datagrams or multiple streams; no QUIC mTLS interop (Go↔Go mTLS is
-wired through the QUIC TLS config but not part of the interop target); no outbox delivery or
-throughput/RSS benchmark over QUIC; no Linux runtime run. Node does not claim QUIC.
+connection migration, datagrams or multiple streams; no outbox delivery or Rust/cross-
+implementation throughput/RSS benchmark over QUIC; the Go↔Go single-stream bench is a
+loopback probe, not a capacity claim; no Linux runtime run. Node does not claim QUIC.

@@ -1,4 +1,4 @@
-// QUIC binding (first Rust spike) for the frozen mf/0 transport.
+// QUIC binding for the frozen mf/0 transport.
 //
 // quinn carries one bidirectional QUIC stream per connection; that byte stream
 // is the same length-prefixed mf/0 frame stream used by tcp://, so the frame
@@ -7,9 +7,16 @@
 // there is no plaintext mode. The client pins the server CA through --tls-ca
 // and records the peer leaf fingerprint in the hello/transport facts.
 //
-// Scope of this spike: one stream per connection, handshakes are accepted one
+// mTLS reuses the tls:// / wss:// semantics: --tls-client-ca makes a currently
+// valid client certificate chained to that CA mandatory on the server, and
+// --tls-client-cert/--tls-client-key presents one on the client. rustls
+// verifies the peer certificate during the QUIC TLS 1.3 handshake; a rejected
+// client is scoped to its connection and does not stop the listener.
+//
+// Scope of this slice: one stream per connection, handshakes are accepted one
 // at a time, no 0-RTT, no connection migration, no datagrams, no multi-stream
-// multiplexing. Node/Go remain NOT_IMPLEMENTED.
+// multiplexing. Go implements quic:// with quic-go; Node QUIC was removed and
+// remains NOT_IMPLEMENTED.
 
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -60,6 +67,8 @@ pub fn connection_facts(connection: &Connection) -> Value {
         "min_version": "TLSv1.3",
         "alpn": Value::Null,
         "server_name": Value::Null,
+        "authorized": false,
+        "peer_cert_present": false,
         "peer_fingerprint": Value::Null,
         "peer_subject_cn": Value::Null,
         "cert_pin": "pinned-ca",
@@ -77,6 +86,14 @@ pub fn connection_facts(connection: &Connection) -> Value {
     if let Some(identity) = connection.peer_identity() {
         if let Ok(certs) = identity.downcast::<Vec<rustls::pki_types::CertificateDer<'static>>>() {
             if let Some(leaf) = certs.first() {
+                // A completed QUIC handshake has already verified the peer
+                // certificate against the configured roots (server certificate
+                // on the client, client certificate on an mTLS server), so a
+                // present peer certificate is an authorized one here. The
+                // absent case is the non-mTLS server path and stays false, the
+                // same as the tls:// facts.
+                facts["authorized"] = json!(true);
+                facts["peer_cert_present"] = json!(true);
                 merge_facts(&mut facts, tls::peer_facts(leaf));
             }
         }
@@ -223,8 +240,12 @@ impl QuicListener {
                     .ok_or_else(|| Error::new("E_UNAVAILABLE", "QUIC endpoint closed"))?;
                 let connection = match timeout(HANDSHAKE_TIMEOUT, incoming).await {
                     Ok(Ok(connection)) => connection,
-                    Ok(Err(err)) => {
-                        return Err(Error::new("E_TLS", format!("QUIC handshake failed: {err}")))
+                    Ok(Err(_err)) => {
+                        // A failed QUIC handshake (for example an mTLS client
+                        // certificate rejected during TLS 1.3) is scoped to that
+                        // connection. Returning it from accept() would stop the
+                        // listener loop, so keep accepting the next peer.
+                        continue;
                     }
                     Err(_) => continue,
                 };

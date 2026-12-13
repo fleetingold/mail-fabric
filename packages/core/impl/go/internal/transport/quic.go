@@ -18,7 +18,7 @@ import (
 	"github.com/quic-go/quic-go"
 )
 
-// QUIC binding (first Go slice) for the frozen mf/0 transport.
+// QUIC binding for the frozen mf/0 transport.
 //
 // One client-opened bidirectional QUIC stream carries the unchanged
 // length-prefixed mf/0 frame stream. The stream is adapted to net.Conn, so
@@ -27,6 +27,13 @@ import (
 // binding. QUIC is always TLS 1.3 with ALPN "mf/0"; there is no plaintext mode.
 // The client pins the server CA through --tls-ca and records the peer leaf
 // fingerprint in the hello/transport facts.
+//
+// mTLS reuses the tls:// / wss:// semantics: --tls-client-ca on the listener
+// makes a currently valid client certificate chained to that CA mandatory
+// (quicServerConfig), and --tls-client-cert/--tls-client-key on the client
+// presents one (clientTLSConfig). TLS 1.3 can reject a client certificate
+// after the client Finished; that post-handshake alert is classified as E_TLS
+// before any mf/0 frame (isQUICTLSError/quicChannelError).
 //
 // Scope: one stream per connection, one envelope request/response per stream,
 // no 0-RTT, no connection migration, no datagrams, no multi-stream
@@ -179,7 +186,7 @@ func connectQUIC(opts ClientOptions, info endpointInfo) (net.Conn, map[string]an
 	conn, err := quic.DialAddr(ctx, addr, config, quicConfig())
 	if err != nil {
 		code := "E_UNAVAILABLE"
-		if strings.Contains(err.Error(), "tls:") || strings.Contains(err.Error(), "application protocol") {
+		if isQUICTLSError(err) {
 			code = "E_TLS"
 		}
 		return nil, nil, &Error{Code: code, Message: "QUIC handshake failed: " + err.Error()}
@@ -187,6 +194,9 @@ func connectQUIC(opts ClientOptions, info endpointInfo) (net.Conn, map[string]an
 	stream, err := conn.OpenStreamSync(ctx)
 	if err != nil {
 		_ = conn.CloseWithError(quic.ApplicationErrorCode(0), "no stream")
+		if isQUICTLSError(err) {
+			return nil, nil, quicChannelError(err)
+		}
 		return nil, nil, &Error{Code: "E_UNAVAILABLE", Message: "QUIC stream open failed: " + err.Error()}
 	}
 	state := conn.ConnectionState()
@@ -202,6 +212,27 @@ func connectQUIC(opts ClientOptions, info endpointInfo) (net.Conn, map[string]an
 		tlsInfo[key] = value
 	}
 	return newQUICStreamConn(conn, stream), tlsInfo, nil
+}
+
+// isQUICTLSError reports whether err is a TLS-layer rejection carried over
+// QUIC (handshake alert or a post-handshake certificate alert). TLS 1.3 servers
+// can reject a client certificate after the client has already sent Finished,
+// so this can surface on the first stream write/read rather than in DialAddr.
+func isQUICTLSError(err error) bool {
+	text := err.Error()
+	return strings.Contains(text, "tls:") ||
+		strings.Contains(text, "CRYPTO_ERROR") ||
+		strings.Contains(text, "application protocol")
+}
+
+// quicChannelError classifies a post-handshake QUIC failure. A TLS alert is an
+// E_TLS rejection; anything else is returned unchanged so callers keep the
+// transport error they had.
+func quicChannelError(err error) error {
+	if isQUICTLSError(err) {
+		return &Error{Code: "E_TLS", Message: "QUIC TLS channel failed before hello: " + err.Error()}
+	}
+	return err
 }
 
 // quicTLSInfo reports the negotiated QUIC/TLS facts recorded in hello and the

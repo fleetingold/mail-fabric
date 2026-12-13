@@ -21,14 +21,14 @@ type testTLSMaterial struct {
 	keyFile  string
 }
 
-func writePEM(t *testing.T, file, blockType string, der []byte) {
+func writePEM(t testing.TB, file, blockType string, der []byte) {
 	t.Helper()
 	if err := os.WriteFile(file, pem.EncodeToMemory(&pem.Block{Type: blockType, Bytes: der}), 0o600); err != nil {
 		t.Fatalf("write %s: %v", file, err)
 	}
 }
 
-func newTestCA(t *testing.T, commonName string, notBefore, notAfter time.Time) (*x509.Certificate, *ecdsa.PrivateKey, string) {
+func newTestCA(t testing.TB, commonName string, notBefore, notAfter time.Time) (*x509.Certificate, *ecdsa.PrivateKey, string) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -61,7 +61,7 @@ func newTestCA(t *testing.T, commonName string, notBefore, notAfter time.Time) (
 	return certificate, key, caFile
 }
 
-func newTestServerMaterial(t *testing.T, caCert *x509.Certificate, caKey *ecdsa.PrivateKey, notBefore, notAfter time.Time, ips []net.IP, dns []string) testTLSMaterial {
+func newTestServerMaterial(t testing.TB, caCert *x509.Certificate, caKey *ecdsa.PrivateKey, notBefore, notAfter time.Time, ips []net.IP, dns []string) testTLSMaterial {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -100,7 +100,7 @@ func newTestServerMaterial(t *testing.T, caCert *x509.Certificate, caKey *ecdsa.
 	return testTLSMaterial{caFile: caFile, certFile: certFile, keyFile: keyFile}
 }
 
-func newTestTLSMaterial(t *testing.T) testTLSMaterial {
+func newTestTLSMaterial(t testing.TB) testTLSMaterial {
 	t.Helper()
 	now := time.Now()
 	caCert, caKey, _ := newTestCA(t, "mf-test-ca", now.Add(-time.Hour), now.Add(30*24*time.Hour))
@@ -108,7 +108,7 @@ func newTestTLSMaterial(t *testing.T) testTLSMaterial {
 		[]net.IP{net.ParseIP("127.0.0.1")}, []string{"localhost"})
 }
 
-func newOtherTLSMaterial(t *testing.T) testTLSMaterial {
+func newOtherTLSMaterial(t testing.TB) testTLSMaterial {
 	t.Helper()
 	now := time.Now()
 	caCert, caKey, _ := newTestCA(t, "other-ca", now.Add(-time.Hour), now.Add(30*24*time.Hour))
@@ -116,7 +116,7 @@ func newOtherTLSMaterial(t *testing.T) testTLSMaterial {
 		[]net.IP{net.ParseIP("127.0.0.1")}, []string{"localhost"})
 }
 
-func newExpiredTLSMaterial(t *testing.T) testTLSMaterial {
+func newExpiredTLSMaterial(t testing.TB) testTLSMaterial {
 	t.Helper()
 	now := time.Now()
 	caCert, caKey, _ := newTestCA(t, "expired-ca", now.Add(-48*time.Hour), now.Add(30*24*time.Hour))

@@ -129,12 +129,18 @@ func ConnectClientOpts(opts ClientOptions) (*Client, error) {
 		if tlsOverlay {
 			return closeOnError(&Error{Code: "E_TLS", Message: "TLS channel failed before hello: " + err.Error()})
 		}
+		if info.QUIC {
+			return closeOnError(quicChannelError(err))
+		}
 		return closeOnError(err)
 	}
 	raw, err := ReadFrame(conn)
 	if err != nil {
 		if tlsOverlay {
 			return closeOnError(&Error{Code: "E_TLS", Message: "TLS channel failed before hello: " + err.Error()})
+		}
+		if info.QUIC {
+			return closeOnError(quicChannelError(err))
 		}
 		return closeOnError(err)
 	}

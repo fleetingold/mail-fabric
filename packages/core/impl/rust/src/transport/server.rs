@@ -193,12 +193,6 @@ pub fn serve(options: &ServerOptions) -> Result<()> {
             "TLS material was supplied but the endpoint is not TLS; use tls://, wss:// or quic://",
         ));
     }
-    if endpoint.kind == "quic" && !options.tls_client_ca.is_empty() {
-        return Err(Error::new(
-            "E_UNSUPPORTED",
-            "mTLS is not defined over quic in this Rust build",
-        ));
-    }
     if options.trust_file.is_empty() {
         return Err(Error::proto(
             "--trust <file> is required (certificate/SAK chain trust store)",
@@ -246,6 +240,7 @@ pub fn serve(options: &ServerOptions) -> Result<()> {
         Some(tls::load_quic_server_material(
             &options.tls_cert,
             &options.tls_key,
+            &options.tls_client_ca,
         )?)
     } else {
         None

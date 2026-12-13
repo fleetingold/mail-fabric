@@ -35,7 +35,7 @@ type testIdentity struct {
 	fingerprint string
 }
 
-func newTestRik(t *testing.T, realm, keyID string) *testRik {
+func newTestRik(t testing.TB, realm, keyID string) *testRik {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -54,7 +54,7 @@ type testIdentityOptions struct {
 	validUntil      time.Time
 }
 
-func newTestIdentity(t *testing.T, rik *testRik, subjectID string, options testIdentityOptions) *testIdentity {
+func newTestIdentity(t testing.TB, rik *testRik, subjectID string, options testIdentityOptions) *testIdentity {
 	t.Helper()
 	sakPub, sakPriv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -132,7 +132,7 @@ func testTrustDocument(riks ...*testRik) TrustDocument {
 	return TrustDocument{V: 0, Realms: realms}
 }
 
-func testTrust(t *testing.T, riks ...*testRik) *TrustStore {
+func testTrust(t testing.TB, riks ...*testRik) *TrustStore {
 	t.Helper()
 	trust, err := NewTrustStore(testTrustDocument(riks...))
 	if err != nil {
@@ -175,7 +175,7 @@ func tamperTestEnvelopeBody(t *testing.T, raw json.RawMessage, body string) json
 	return tampered
 }
 
-func newTestEnvelope(t *testing.T, identity *testIdentity, overrides map[string]any, signer *testIdentity) json.RawMessage {
+func newTestEnvelope(t testing.TB, identity *testIdentity, overrides map[string]any, signer *testIdentity) json.RawMessage {
 	t.Helper()
 	now := time.Now().UTC()
 	envelope := map[string]any{
@@ -362,7 +362,7 @@ func TestJournalDedupReplayAndRecovery(t *testing.T) {
 	}
 }
 
-func makeTestEnvelopeWithID(t *testing.T, identity *testIdentity, id, nonce string) json.RawMessage {
+func makeTestEnvelopeWithID(t testing.TB, identity *testIdentity, id, nonce string) json.RawMessage {
 	t.Helper()
 	return newTestEnvelope(t, identity, map[string]any{"id": id, "nonce": nonce}, nil)
 }

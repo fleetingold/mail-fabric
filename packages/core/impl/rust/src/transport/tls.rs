@@ -353,7 +353,11 @@ pub struct QuicServerMaterial {
 }
 
 #[cfg(feature = "quic")]
-pub fn load_quic_server_material(cert_file: &str, key_file: &str) -> Result<QuicServerMaterial> {
+pub fn load_quic_server_material(
+    cert_file: &str,
+    key_file: &str,
+    client_ca_file: &str,
+) -> Result<QuicServerMaterial> {
     if cert_file.is_empty() || key_file.is_empty() {
         return Err(tls_config_error(
             "QUIC requires --tls-cert <pem> and --tls-key <pem>; the quic:// binding is never plaintext",
@@ -371,10 +375,36 @@ pub fn load_quic_server_material(cert_file: &str, key_file: &str) -> Result<Quic
         object.insert("alpn".to_string(), json!("mf/0"));
         object.insert("cert_pin".to_string(), json!("QUIC client root store = pinned --tls-ca"));
     }
-    let mut config = ServerConfig::builder_with_provider(quic_provider())
+    let provider = quic_provider();
+    let builder = ServerConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])
-        .map_err(|err| tls_config_error(format!("QUIC TLS 1.3 configuration failed: {err}")))?
-        .with_no_client_auth()
+        .map_err(|err| tls_config_error(format!("QUIC TLS 1.3 configuration failed: {err}")))?;
+    // mTLS reuses the same opt-in rule as tls:// and wss://: an empty
+    // --tls-client-ca means no client certificate is requested; a non-empty one
+    // makes a currently valid certificate chained to that CA mandatory during
+    // the QUIC TLS 1.3 handshake, before any mf/0 frame.
+    let (builder, client_cert_required, client_ca_count) = if client_ca_file.is_empty() {
+        (builder.with_no_client_auth(), false, 0)
+    } else {
+        let roots = load_ca_store(client_ca_file, "QUIC TLS client CA")?;
+        let count = roots.len();
+        let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider)
+            .build()
+            .map_err(|err| {
+                tls_config_error(format!(
+                    "cannot configure QUIC mTLS client verification: {err}"
+                ))
+            })?;
+        (builder.with_client_cert_verifier(verifier), true, count)
+    };
+    if let Some(object) = info.as_object_mut() {
+        object.insert(
+            "client_cert_required".to_string(),
+            json!(client_cert_required),
+        );
+        object.insert("client_ca_count".to_string(), json!(client_ca_count));
+    }
+    let mut config = builder
         .with_single_cert(certs, key)
         .map_err(|err| tls_config_error(format!("cannot load QUIC TLS certificate/key pair: {err}")))?;
     config.alpn_protocols = vec![QUIC_ALPN.to_vec()];
@@ -396,10 +426,22 @@ pub struct QuicClientMaterial {
 }
 
 #[cfg(feature = "quic")]
-pub fn load_quic_client_material(ca_file: &str, server_name: &str) -> Result<QuicClientMaterial> {
+pub fn load_quic_client_material(
+    ca_file: &str,
+    server_name: &str,
+    client_cert_file: &str,
+    client_key_file: &str,
+) -> Result<QuicClientMaterial> {
     if ca_file.is_empty() {
         return Err(tls_config_error(
             "--tls-ca <pem> is required for quic://; the binding never sends plaintext",
+        ));
+    }
+    let has_cert = !client_cert_file.is_empty();
+    let has_key = !client_key_file.is_empty();
+    if has_cert != has_key {
+        return Err(tls_config_error(
+            "mTLS requires both --tls-client-cert <pem> and --tls-client-key <pem>",
         ));
     }
     let certs = read_certs(ca_file, "QUIC TLS CA")?;
@@ -417,26 +459,51 @@ pub fn load_quic_client_material(ca_file: &str, server_name: &str) -> Result<Qui
     } else {
         server_name.to_string()
     };
-    let mut config = ClientConfig::builder_with_provider(quic_provider())
+    let builder = ClientConfig::builder_with_provider(quic_provider())
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|err| tls_config_error(format!("QUIC TLS 1.3 configuration failed: {err}")))?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+        .with_root_certificates(roots);
+    let (mut config, identity) = if has_cert {
+        let certs = read_certs(client_cert_file, "QUIC TLS client certificate")?;
+        if certs.is_empty() {
+            return Err(tls_config_error(
+                "QUIC TLS client certificate chain is empty",
+            ));
+        }
+        let key = read_private_key(client_key_file)?;
+        let identity = client_identity_facts(&certs[0]);
+        let config = builder
+            .with_client_auth_cert(certs, key)
+            .map_err(|err| {
+                tls_config_error(format!(
+                    "cannot load QUIC TLS client certificate/key: {err}"
+                ))
+            })?;
+        (config, Some(identity))
+    } else {
+        (builder.with_no_client_auth(), None)
+    };
     config.alpn_protocols = vec![QUIC_ALPN.to_vec()];
     let quic = QuicClientConfig::try_from(config)
         .map_err(|err| tls_config_error(format!("QUIC TLS 1.3 provider is not usable: {err:?}")))?;
     let mut client = QuinnClientConfig::new(Arc::new(quic));
     client.transport_config(quic_transport_config());
+    let mut info = json!({
+        "active": true,
+        "transport": "quic",
+        "min_version": "TLSv1.3",
+        "alpn": "mf/0",
+        "cert_pin": "pinned CA file (--tls-ca)",
+    });
+    if let (Some(Value::Object(identity)), Value::Object(target)) = (identity, &mut info) {
+        for (key, value) in identity {
+            target.insert(key, value);
+        }
+    }
     Ok(QuicClientMaterial {
         config: client,
         server_name,
-        info: json!({
-            "active": true,
-            "transport": "quic",
-            "min_version": "TLSv1.3",
-            "alpn": "mf/0",
-            "cert_pin": "pinned CA file (--tls-ca)",
-        }),
+        info,
     })
 }
 
@@ -1275,5 +1342,62 @@ mod tests {
             error.message.contains("no private key"),
             "unexpected error: {error}"
         );
+    }
+
+    #[cfg(feature = "quic")]
+    #[test]
+    fn quic_mtls_server_material_requires_and_counts_client_ca() {
+        let fixtures = Fixtures::new();
+        let material =
+            load_quic_server_material(&fixtures.server_cert, &fixtures.server_key, &fixtures.ca)
+                .expect("QUIC mTLS server material");
+        assert_eq!(material.info["client_cert_required"], true);
+        assert_eq!(material.info["client_ca_count"], 1);
+        assert_eq!(material.info["transport"], "quic");
+        assert_eq!(material.info["alpn"], "mf/0");
+        assert_eq!(material.info["min_version"], "TLSv1.3");
+
+        let plain = load_quic_server_material(&fixtures.server_cert, &fixtures.server_key, "")
+            .expect("QUIC server material without mTLS");
+        assert_eq!(plain.info["client_cert_required"], false);
+        assert_eq!(plain.info["client_ca_count"], 0);
+    }
+
+    #[cfg(feature = "quic")]
+    #[test]
+    fn quic_mtls_client_material_records_identity_and_rejects_half_pair() {
+        let fixtures = Fixtures::new();
+        let material = load_quic_client_material(
+            &fixtures.ca,
+            "127.0.0.1",
+            &fixtures.valid_cert,
+            &fixtures.valid_key,
+        )
+        .expect("QUIC mTLS client material");
+        assert_eq!(material.info["client_cert_subject_cn"], "mf-test-client");
+        assert_eq!(material.info["client_cert_issuer_cn"], "mf-test-ca");
+        assert!(material.info["client_cert_fingerprint"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("SHA256:"));
+
+        for (cert, key) in [
+            (fixtures.valid_cert.as_str(), ""),
+            ("", fixtures.valid_key.as_str()),
+        ] {
+            let error = load_quic_client_material(&fixtures.ca, "127.0.0.1", cert, key)
+                .err()
+                .expect("half client certificate pair must fail");
+            assert_eq!(error.code, "E_TLS_CONFIG");
+        }
+    }
+
+    #[cfg(feature = "quic")]
+    #[test]
+    fn quic_client_without_ca_is_config_error() {
+        let error = load_quic_client_material("", "127.0.0.1", "", "")
+            .err()
+            .expect("missing CA must fail");
+        assert_eq!(error.code, "E_TLS_CONFIG");
     }
 }

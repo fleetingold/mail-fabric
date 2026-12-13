@@ -1,10 +1,13 @@
 #!/usr/bin/env node
-// Go QUIC <-> Rust QUIC interop acceptance harness (first slice).
+// Go QUIC <-> Rust QUIC interop acceptance harness.
 //
 // It exercises the real CLI binaries, not a mocked transport:
 //   - Go client -> Rust `quic` feature server: accepted, duplicate, replay;
 //   - Rust client -> Go server: accepted, duplicate, replay;
-//   - pinned-CA failure (wrong CA) and the Go/Node status matrix.
+//   - pinned-CA failure (wrong CA) and the Go/Node status matrix;
+//   - mTLS in both directions (valid client certificate) plus the no-cert,
+//     wrong/forged CA, expired and self-signed negative cases. The client
+//     certificate is verified during the QUIC TLS 1.3 handshake, before mf/0.
 //
 // The Rust binary must be a `cargo build --release --features quic` build. When
 // it is missing this harness records NOT_RUN instead of inferring interop.
@@ -22,7 +25,12 @@ import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 
 import { makeRik, makeIdentity, makeEnvelope, writeTrustFile, SESSION_ID } from "../../../conformance/l3/fixtures.mjs";
-import { makeTestCa, writeTlsMaterial } from "../../../conformance/l3/tls-fixtures.mjs";
+import {
+  makeTestCa,
+  writeTlsMaterial,
+  issueClientCert,
+  writeClientMaterial,
+} from "../../../conformance/l3/tls-fixtures.mjs";
 
 const goDir = path.resolve(import.meta.dirname, "..");
 const repoRoot = path.resolve(goDir, "..", "..", "..", "..");
@@ -175,9 +183,11 @@ function envelopeFile(dir, envelope, tag) {
   return file;
 }
 
-async function sendGo(endpoint, envelope, dir, tls, tag) {
+async function sendGo(endpoint, envelope, dir, tls, tag, { client = null } = {}) {
   const file = envelopeFile(dir, envelope, tag);
-  const result = await run(goBin, ["transport-send", "--endpoint", endpoint, "--envelope-file", file, "--tls-ca", tls.caFile], {
+  const args = ["transport-send", "--endpoint", endpoint, "--envelope-file", file, "--tls-ca", tls.caFile];
+  if (client) args.push("--tls-client-cert", client.certFile, "--tls-client-key", client.keyFile);
+  const result = await run(goBin, args, {
     cwd: goDir,
     timeoutMs: 30000,
   });
@@ -187,17 +197,40 @@ async function sendGo(endpoint, envelope, dir, tls, tag) {
   return result.json;
 }
 
-async function sendRust(endpoint, envelope, dir, tls, tag) {
+async function sendRust(endpoint, envelope, dir, tls, tag, { client = null } = {}) {
   const file = envelopeFile(dir, envelope, tag);
-  const result = await run(
-    rustBin,
-    ["transport-send", "--endpoint", endpoint, "--envelope-file", file, "--tls-ca", tls.caFile],
-    { cwd: rustDir, timeoutMs: 30000 }
-  );
+  const args = ["transport-send", "--endpoint", endpoint, "--envelope-file", file, "--tls-ca", tls.caFile];
+  if (client) args.push("--tls-client-cert", client.certFile, "--tls-client-key", client.keyFile);
+  const result = await run(rustBin, args, { cwd: rustDir, timeoutMs: 30000 });
   if (result.code !== 0 || !result.json?.ok) {
     throw new Error(`Rust QUIC client failed: ${JSON.stringify(result)}`);
   }
   return result.json;
+}
+
+function writeCaFile(dir, ca, prefix) {
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${prefix}-ca.pem`);
+  fs.writeFileSync(file, ca.certPem, "utf8");
+  return file;
+}
+
+// Drives one client that must be rejected during the QUIC TLS 1.3 handshake.
+// The server never sees an mf/0 frame, so the only observable is the client's
+// E_TLS failure; a success would prove the negative case is not enforced.
+async function expectClientRejected({ bin, cwd, endpoint, envelope, dir, tls, tag, client = null }) {
+  const file = envelopeFile(dir, envelope, tag);
+  const args = ["transport-send", "--endpoint", endpoint, "--envelope-file", file, "--tls-ca", tls.caFile];
+  if (client) args.push("--tls-client-cert", client.certFile, "--tls-client-key", client.keyFile);
+  const result = await run(bin, args, { cwd, timeoutMs: 30000 });
+  assert.notEqual(result.code, 0, `${tag}: rejected client unexpectedly succeeded`);
+  assert.equal(result.json?.ok, false, `${tag}: rejected client reported ok: ${JSON.stringify(result)}`);
+  assert.equal(
+    result.json?.error?.code,
+    "E_TLS",
+    `${tag}: expected E_TLS, got ${JSON.stringify(result.json?.error ?? result)}`
+  );
+  return result.json.error.code;
 }
 
 async function spool(bin, cwd, stateDir) {
@@ -258,9 +291,45 @@ async function main() {
   const trustFile = writeTrustFile(worldDir, [rik]);
   const tls = writeTlsMaterial(path.join(worldDir, "tls"), { ca: makeTestCa(), prefix: "quic" });
   const otherTls = writeTlsMaterial(path.join(worldDir, "other"), { ca: makeTestCa(), prefix: "other" });
+  const clientCa = makeTestCa({ commonName: "mf-quic-mtls-client-ca" });
+  const clientCaFile = writeCaFile(path.join(worldDir, "client-ca"), clientCa, "mtls-client");
+  const validClient = writeClientMaterial(path.join(worldDir, "client-valid"), {
+    ca: clientCa,
+    client: issueClientCert(clientCa, { commonName: "mf-quic-client" }),
+    prefix: "client",
+  });
+  // A different CA with the trusted CA's distinguished name: both TLS clients
+  // can match the server's acceptable-CA hint, so the certificate is actually
+  // offered and the server verifies (and rejects) the chain.
+  const forgedCa = makeTestCa({ commonName: "mf-quic-mtls-client-ca" });
+  const unknownClient = writeClientMaterial(path.join(worldDir, "client-unknown"), {
+    ca: forgedCa,
+    client: issueClientCert(forgedCa, { commonName: "mf-quic-unknown-client" }),
+    prefix: "unknown",
+  });
+  const expiredClient = writeClientMaterial(path.join(worldDir, "client-expired"), {
+    ca: clientCa,
+    client: issueClientCert(clientCa, {
+      commonName: "mf-quic-expired-client",
+      notBefore: new Date("2020-01-01T00:00:00Z"),
+      notAfter: new Date("2021-01-01T00:00:00Z"),
+    }),
+    prefix: "expired",
+  });
+  const selfSignedClient = writeClientMaterial(path.join(worldDir, "client-self"), {
+    ca: null,
+    prefix: "self",
+  });
   const nonce = "AAAAAAAAAAAAAAAAAAAAAA";
   const first = makeEnvelope(identity, { body: "go quic first", nonce });
   const second = makeEnvelope(identity, { body: "go quic replay", nonce });
+  const mtlsEnvelope = makeEnvelope(identity, { body: "go quic mtls", nonce: "BBBBBBBBBBBBBBBBBBBBBB" });
+  const mtlsNegatives = [
+    ["no-cert", null],
+    ["unknown-ca", unknownClient],
+    ["expired", expiredClient],
+    ["self-signed", selfSignedClient],
+  ];
 
   try {
     await check("status.go.quic", async () => {
@@ -391,6 +460,112 @@ async function main() {
       assert.equal(spooled.journal.records, 1);
       return "Go journal kept 1 record after accepted+duplicate+replay";
     });
+
+    // mTLS: Go client -> Rust mTLS QUIC server. The Rust server requests and
+    // verifies a client certificate against the pinned client CA during the
+    // QUIC TLS 1.3 handshake; the rejected clients never reach mf/0.
+    const goMtlsDir = tempDir("go-mtls-client");
+    const goMtlsState = path.join(goMtlsDir, "state");
+    const rustMtlsServer = startServer({
+      bin: rustBin,
+      cwd: rustDir,
+      listen: "quic://127.0.0.1:0",
+      trustFile,
+      stateDir: goMtlsState,
+      tls,
+      extraArgs: ["--tls-client-ca", clientCaFile],
+    });
+    try {
+      const ready = await rustMtlsServer.ready;
+      assert.equal(ready.tls.client_cert_required, true, "Rust QUIC server did not require a client certificate");
+      assert.equal(ready.tls.client_ca_count, 1);
+      assert.equal(ready.tls.transport, "quic");
+
+      await check("go-client->rust-server.mtls.valid", async () => {
+        const sent = await sendGo(ready.endpoint, mtlsEnvelope, goMtlsDir, tls, "mtls", { client: validClient });
+        assertAck(sent.ack, mtlsEnvelope.id, "accepted");
+        assert.equal(sent.binding, "quic");
+        assert.equal(sent.tls.transport, "quic");
+        assert.equal(sent.tls.client_cert_subject_cn, "mf-quic-client");
+        return `accepted; client=${sent.tls.client_cert_subject_cn}; peer=${sent.tls.peer_fingerprint}`;
+      });
+
+      for (const [name, client] of mtlsNegatives) {
+        await check(`go-client->rust-server.mtls.${name}`, async () => {
+          const code = await expectClientRejected({
+            bin: goBin,
+            cwd: goDir,
+            endpoint: ready.endpoint,
+            envelope: mtlsEnvelope,
+            dir: goMtlsDir,
+            tls,
+            tag: `go-mtls-${name}`,
+            client,
+          });
+          return `rejected ${code}`;
+        });
+      }
+    } finally {
+      await stopServer(rustMtlsServer);
+    }
+    await check("go-client->rust-server.mtls.journal", async () => {
+      const spooled = await spool(rustBin, rustDir, goMtlsState);
+      assert.equal(spooled.items.length, 1);
+      assert.equal(spooled.journal.records, 1);
+      return "Rust mTLS journal kept 1 record after accepted + 4 rejected clients";
+    });
+
+    // mTLS: Rust client -> Go mTLS QUIC server, the opposite verifier.
+    const rustMtlsDir = tempDir("rust-mtls-client");
+    const rustMtlsState = path.join(rustMtlsDir, "state");
+    const goMtlsServer = startServer({
+      bin: goBin,
+      cwd: goDir,
+      listen: "quic://127.0.0.1:0",
+      trustFile,
+      stateDir: rustMtlsState,
+      tls,
+      extraArgs: ["--tls-client-ca", clientCaFile],
+    });
+    try {
+      const ready = await goMtlsServer.ready;
+      assert.equal(ready.tls.client_cert_required, true, "Go QUIC server did not require a client certificate");
+      assert.equal(ready.tls.client_ca_count, 1);
+      assert.equal(ready.tls.transport, "quic");
+
+      await check("rust-client->go-server.mtls.valid", async () => {
+        const sent = await sendRust(ready.endpoint, mtlsEnvelope, rustMtlsDir, tls, "mtls", { client: validClient });
+        assertAck(sent.ack, mtlsEnvelope.id, "accepted");
+        assert.equal(sent.binding, "quic");
+        assert.equal(sent.tls.transport, "quic");
+        assert.equal(sent.tls.client_cert_subject_cn, "mf-quic-client");
+        return `accepted; client=${sent.tls.client_cert_subject_cn}; peer=${sent.tls.peer_fingerprint}`;
+      });
+
+      for (const [name, client] of mtlsNegatives) {
+        await check(`rust-client->go-server.mtls.${name}`, async () => {
+          const code = await expectClientRejected({
+            bin: rustBin,
+            cwd: rustDir,
+            endpoint: ready.endpoint,
+            envelope: mtlsEnvelope,
+            dir: rustMtlsDir,
+            tls,
+            tag: `rust-mtls-${name}`,
+            client,
+          });
+          return `rejected ${code}`;
+        });
+      }
+    } finally {
+      await stopServer(goMtlsServer);
+    }
+    await check("rust-client->go-server.mtls.journal", async () => {
+      const spooled = await spool(goBin, goDir, rustMtlsState);
+      assert.equal(spooled.items.length, 1);
+      assert.equal(spooled.journal.records, 1);
+      return "Go mTLS journal kept 1 record after accepted + 4 rejected clients";
+    });
   } finally {
     cleanup(worldDir);
   }
@@ -407,7 +582,7 @@ async function main() {
     limits: [
       "one client-opened bidirectional stream per connection; one envelope request/response",
       "no 0-RTT, connection migration, datagrams or stream multiplexing",
-      "no mTLS/client-certificate QUIC interop",
+      "mTLS: both servers request a client certificate when --tls-client-ca is set and verify it during the QUIC TLS 1.3 handshake; rejected clients are no-cert, unknown/forged CA, expired and self-signed",
       "no outbox delivery over QUIC (send + server journal only)",
     ],
   };

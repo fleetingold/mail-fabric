@@ -441,15 +441,7 @@ pub fn connect_conn(
     if (!client_cert_file.is_empty() || !client_key_file.is_empty()) && !endpoint.secure {
         return Err(Error::new(
             "E_TLS_CONFIG",
-            "client certificate material requires tls:// or wss://",
-        ));
-    }
-    if endpoint.kind == "quic"
-        && (!client_cert_file.is_empty() || !client_key_file.is_empty())
-    {
-        return Err(Error::new(
-            "E_UNSUPPORTED",
-            "mTLS is not defined over quic in this Rust build",
+            "client certificate material requires tls://, wss:// or quic://",
         ));
     }
     match endpoint.kind {
@@ -463,7 +455,12 @@ pub fn connect_conn(
         ),
         #[cfg(feature = "quic")]
         "quic" => {
-            let material = tls::load_quic_client_material(ca_file, server_name)?;
+            let material = tls::load_quic_client_material(
+                ca_file,
+                server_name,
+                client_cert_file,
+                client_key_file,
+            )?;
             quic::connect(endpoint, material, timeout)
         }
         #[cfg(not(feature = "quic"))]
