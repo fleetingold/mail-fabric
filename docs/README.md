@@ -23,6 +23,16 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [naming-decision-20261211.md](./naming-decision-20261211.md) | Naming policy and not-selected candidates |
 | [m4-name-availability-20261212.md](./m4-name-availability-20261212.md) | Report-only name availability checks |
 
+## Audit preparation (M4.2, pre-public-beta)
+
+| Document | Purpose |
+|---|---|
+| [audit/README.md](./audit/README.md) | Audit package status, base commit, evidence rules, non-claims |
+| [audit/audit-scope-20261214.md](./audit/audit-scope-20261214.md) | Third-party scope, trust boundaries, evidence index, logistics |
+| [audit/threat-model-update-20261214.md](./audit/threat-model-update-20261214.md) | STRIDE delta against the P0 model for the current code |
+| [audit/security-audit-checklist-20261214.md](./audit/security-audit-checklist-20261214.md) | 8-domain auditor checklist with code/spec/test anchors |
+| [audit/self-audit-findings-20261214.md](./audit/self-audit-findings-20261214.md) | Negative checklist, findings, P0/P1 ranking, known limitations |
+
 ## Releases
 
 | Document | Purpose |
