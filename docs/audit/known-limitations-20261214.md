@@ -54,8 +54,8 @@ and the public-beta notes state the same thing.
 
 | ID | Limitation | Anchor | Public-beta position |
 |---|---|---|---|
-| KL-26 | A tag release can succeed unsigned unless `MF_REQUIRE_SIGNED_RELEASE=true`; the policy says public releases require a signature. | `release.yml:208-245`; F-03 | **P0 owner action** |
-| KL-27 | The beta.1 release workflow ran successfully, but that run predates the M4.1 provenance/signing steps; the current signed-release path has not executed on GitHub. | run `49119908882`; `docs/m4.1-release-security` §7 | run the current workflow on a real tag before public release |
+| KL-26 | **CLOSED IN CODE (2026-12-14):** the release workflow no longer has an unsigned success path. It requires `RELEASE_PROVENANCE_KEY`, a committed public key and a valid signature; missing/unsigned fails closed. | `03daf60`; `release.yml:105-135,237-290`; `docs/m4.4-signed-release-20261214.md`; F-03 | owner must commit the public key and set the `release` secret; first signed tag run pending |
+| KL-27 | The beta.1 release workflow ran successfully, but that run predates the M4.1/M4.4 provenance/signing steps; the current signed-release path has not executed on GitHub. | run `49119908882`; `docs/m4.4-signed-release` §6 | run the current workflow on a real tag before public release |
 | KL-28 | The audit base `0c904df` is local-only; public `master` is `e32479a` (16 local commits ahead, intentionally unpushed at preparation time). | F-05; public refs API | name the audit SHA and publish it after the audit |
 | KL-29 | GitHub Actions are pinned to mutable tags (`@v4`, `@v5`, `@stable`); no SHA pinning. | F-02 | P1 fix before public |
 | KL-30 | Branch protection (7 required checks), secret scanning/push protection and Dependabot are enabled per owner remote verify; the unauthenticated API returns 401 for them. | owner remote verify 2026-12-14 02:35; `environments/release` API; F-04 (closed) | re-verify with an authenticated token and archive |

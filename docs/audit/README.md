@@ -40,8 +40,10 @@ The audit code base is still `0c904df`; that commit is **not** on the public rem
 and the public base must be reconciled before the engagement starts (see F-05).
 
 Outcome of the correction: **F-04 closed** (settings enabled; owner evidence), **F-05 narrowed** to
-the local-only audit base / unexecuted current workflow, and the only remaining **P0 is F-03**
-(unsigned public release).
+the local-only audit base / unexecuted current workflow, and **F-03 closed in code** on
+2026-12-14 (signed release is fail-closed; owner key provisioning and the first signed tag
+run remain the operational follow-up, see
+[`docs/m4.4-signed-release-20261214.md`](../m4.4-signed-release-20261214.md)).
 
 ## Deliverables
 

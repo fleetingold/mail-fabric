@@ -71,7 +71,7 @@ Legend: `held` = control exists and has an anchor; `weakened` = control is parti
 | TM-R1 | sender repudiation | envelope signature + journal | held |
 | TM-R2 | receiver repudiation | signed receipt + audit | held |
 | TM-R3 | role transfer dispute | epoch/audit/CAS | weakened: no production audit anchor |
-| **TM-R4** | **unsigned release passed off as official** | **UNSIGNED marker, `provenance.verify.json`, policy `requiredForPublicRelease`** | **weakened: workflow does not hard-fail unless the repo variable is set; see F-03** |
+| **TM-R4** | **unsigned release passed off as official** | **workflow requires `RELEASE_PROVENANCE_KEY` + committed public key + valid DSSE; `provenance.verify.json` asserted before upload** | **held in code (`03daf60`, 2026-12-14, F-03 closed in code); key provisioning + signed tag run pending** |
 | TM-I1 | broker/relay reads body | TLS; no E2E | residual (no E2E at base) |
 | TM-I2 | cross-realm misdelivery | default deny + grant + address realm | held; transport does not validate `to` schema (F-01) |
 | TM-I3 | logs/backups leak | no body logging by default; no backup implementation | weakened |
@@ -108,16 +108,16 @@ Legend: `held` = control exists and has an anchor; `weakened` = control is parti
 compromise a mutable action tag
   -> read repository/token or inject into build
   -> produce a release artifact with valid checksums
-  -> if signing key is absent, artifact is UNSIGNED but still uploaded
-  -> if MF_REQUIRE_SIGNED_RELEASE is unset, the workflow does not fail
-  -> a consumer treats the artifact as official
+  -> if signing key is absent, the release job fails at preflight (no unsigned artifact set)
+  -> if the signature or committed public key is missing, the job fails before checksums/upload
+  -> a consumer treats the artifact as official only after verifying the committed-key signature
 ```
 
-Controls today: `permissions: contents: read`, environment `release` with reviewer, optional DSSE,
-checksums, `UNSIGNED` summary, branch protection (7 checks), secret scanning/push protection and
-Dependabot (owner verify). Missing: SHA-pinned actions, mandatory signing for public tags,
-artifact attestation/transparency log. The current signed workflow has not been executed on GitHub;
-the beta.1 run predates the M4.1 steps.
+Controls today: `permissions: contents: read`, environment `release` with reviewer, mandatory DSSE
+Ed25519 signature verified against the committed public key, key-id pin, fail-closed preflight,
+checksums, `provenance.verify.json` assertion, branch protection (7 checks), secret
+scanning/push protection and Dependabot (owner verify). Remaining: SHA-pinned actions,
+first signed tag run, artifact attestation/transparency log.
 
 ### 5.2 Envelope admission gap
 
@@ -159,7 +159,7 @@ Documented; the public-beta operator must either keep retention >= max envelope 
 | RR10 | migration dual-write | no migration at base | OOS |
 | **RR11** | **no at-rest encryption** | **journal/quota/registry plaintext under 0700/ACL** | **must be explicit in beta docs** |
 | **RR12** | **no online revocation/KMS** | **static trust file + offline bundles** | **must be explicit** |
-| **RR13** | **unsigned internal release possible** | **UNSIGNED marker; public gate not hard-fail by default** | **P0 owner action** |
+| **RR13** | **unsigned internal release possible** | **removed: signed provenance required for public and candidate artifacts; missing secret/key/signature fails closed** | **closed in code 2026-12-14; owner key provisioning + signed tag run pending** |
 | **RR14** | **mutable CI actions** | **tags, not SHAs** | **P1 fix before public** |
 | **RR15** | **public settings are owner-verified only** | **branch protection/secret scanning/Dependabot API requires auth (401)** | **authenticated snapshot before audit** |
 

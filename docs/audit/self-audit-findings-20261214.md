@@ -58,7 +58,7 @@ Each row asks "what could go wrong, and what did the code actually do?".
 | N-18 | Can a quota rejection be silently dropped? | explicit `E_RATE_LIMIT`/`E_UNAVAILABLE`; retry_after_ms | no (per code) |
 | N-19 | Can a journal corruption be silently truncated? | incomplete active tail truncated; malformed sealed segment fails closed | no (per doc/code) |
 | N-20 | Can a release artifact be modified after signing? | subject digests recomputed; checksums cover statement/signature | no (per code) |
-| N-21 | Can a public release be produced unsigned? | workflow marks `UNSIGNED` and succeeds unless `MF_REQUIRE_SIGNED_RELEASE=true` | **yes → F-03 (P0)** |
+| N-21 | Can a public release be produced unsigned? | workflow now requires `RELEASE_PROVENANCE_KEY` and a committed public key; missing secret/key/signature fails the job | **no (fixed in code 2026-12-14; key provisioning + signed tag run pending)** |
 | N-22 | Can a compromised action tag inject into the release? | all actions use mutable tags; read-only token limits impact but not build tampering | **yes → F-02 (P1)** |
 | N-23 | Can a force-push/secret leak reach the public repo? | branch protection (7 checks), secret scanning + push protection, release reviewer and Dependabot enabled per owner remote verify; unauthenticated API cannot read them | no (owner evidence; auth-only re-verify) |
 | N-24 | Does the reviewed local commit equal the public remote? | public `master` is `e32479a`; local `master` is 16 commits ahead; `0c904df` is unpushed (not a remote defect) | **no → F-05 (P1)** |
@@ -110,24 +110,39 @@ a correctly checksummed, signed artifact from unmodified repository source.
 Dependabot for GitHub Actions, and add a policy check that rejects non-SHA `uses:` on the release
 workflow. Prefer a hardened runner/attestation only after the basics.
 
-### F-03 — P0 — a public release can be produced unsigned without failing
+### F-03 — CLOSED IN CODE (2026-12-14) — a public release can no longer be produced unsigned
 
-**Evidence.** `scripts/release/policies/artifact-provenance.json` says
-`signature.requiredForPublicRelease: true`, but `.github/workflows/release.yml:208-245` only fails
-when the repository variable `MF_REQUIRE_SIGNED_RELEASE=true` is set; otherwise it removes
-`provenance.dsse.json`, verifies unsigned, and records `UNSIGNED: internal candidate only` in the
-summary. The release gate does not fail on `UNSIGNED`.
+**Status.** The fail-open workflow branch is removed on branch
+`release/m4.4-signed-release-20261214` (implementation commit `03daf60`). The
+remaining operational owner actions are key provisioning and the first signed
+tag run; see
+[`docs/m4.4-signed-release-20261214.md`](../m4.4-signed-release-20261214.md).
 
-**Impact.** A tag push without the secret and without the variable produces an artifact set that a
-consumer could mistake for an official release. The text says "internal candidate", but nothing
-cryptographically distinguishes it.
+**Evidence (code).**
 
-**Recommendation (owner action).** For a public release, provision `RELEASE_PROVENANCE_KEY`, set
-`MF_REQUIRE_SIGNED_RELEASE=true`, publish the verification public key, and make the workflow fail
-closed for `v*` tag pushes whenever the signature is absent. Keep the unsigned path only for an
-explicitly named internal candidate (e.g. a separate workflow/input), not for tag releases. Also
-decide whether the solo-owner release environment (`can_admins_bypass:true`, self-review allowed) is
-acceptable; if not, add a second reviewer or a non-bypassable rule.
+- `.github/workflows/release.yml:105` preflight rejects an empty
+  `RELEASE_PROVENANCE_KEY`, a missing committed public key, or
+  `MF_REQUIRE_SIGNED_RELEASE` other than unset/`true`;
+- `.github/workflows/release.yml:237` writes the secret with `umask 077`, signs,
+  verifies with `--public-release`, and removes the key by trap;
+- `.github/workflows/release.yml:284` asserts
+  `dist/provenance.verify.json` has `result: pass` and
+  `signature.verified: true` before checksums/upload;
+- the `UNSIGNED: internal candidate only` branch and its
+  `rm -f dist/provenance.dsse.json` fallback are gone;
+- `scripts/release/policies/artifact-provenance.json` sets
+  `requiredForPublicRelease`, `requiredForInternalCandidate` and
+  `verification.requireSignatureForPublicRelease` to true; the script rejects a
+  policy that disables them;
+- `scripts/release/test/signed-release.test.mjs` covers unsigned, missing
+  public key, key-id mismatch and the workflow-text regression guard. Local
+  `npm run release:test` and `npm run check` pass.
+
+**Residual owner action.** Commit only the production public key at
+`scripts/release/keys/provenance-release.pub.pem`, set
+`RELEASE_PROVENANCE_KEY` in the `release` environment, and run the workflow on a
+real tag before the public release. Until then the workflow fails closed; that
+absence is not an unsigned release path.
 
 ### F-04 — CLOSED (2026-12-14) — public-repository security settings are enabled
 
@@ -260,7 +275,7 @@ matrix and document the numbers before claiming support.
 
 | Rank | ID | Risk | Why it is ranked here | Owner action |
 |---|---|---|---|---|
-| **P0** | F-03 | unsigned public release | release provenance is the trust root for consumers; the current workflow can succeed unsigned | provision key + hard gate; test tag run |
+| **CLOSED (code)** | F-03 | unsigned public release | release provenance is the trust root for consumers; the workflow no longer has an unsigned success path | provision key + committed public key; test tag run |
 | **P1** | F-01 | envelope schema/size gap | authenticated peer can violate frozen limits; memory/misroute; not unauthenticated | implement strict validator + negative tests before audit |
 | **P1** | F-02 | mutable action tags | release job is the highest-leverage supply-chain target | SHA-pin all actions; Dependabot |
 | **P1** | F-05 | audit base is local-only | evidence not reproducible from public `master`; current M4.1 workflow not run | name the audit SHA; publish after audit; run current workflow once |
@@ -295,7 +310,8 @@ matrix and document the numbers before claiming support.
 
 ## 6. What the owner must decide before the audit
 
-- [ ] accept F-03 as the remaining public-beta blocker and schedule the owner action;
+- [x] close F-03 in code (signed release fail-closed; 2026-12-14) and schedule the owner key/tag run;
+- [ ] confirm the F-03 owner actions (commit public key, set `release` secret) and record the first signed tag run;
 - [ ] whether F-01 is fixed before the audit or explicitly scoped as a known gap;
 - [ ] whether Rust Windows named pipe / Rust Unix are in the public-beta support matrix;
 - [ ] whether QUIC is in the public-beta support matrix (if yes, F-12 must close);
