@@ -146,7 +146,7 @@ jobs:
       - name: Assert the quic feature is not compiled
         run: |
           tree="$(cargo tree --locked --edges normal --prefix none)"
-          if printf '%s\n' "$tree" | grep -q '^quinn '; then
-            echo "default CI must not compile the quic feature" >&2
+          if printf '%s\n' "$tree" | grep -Eq '^(quinn|ring) '; then
+            echo "default CI must not compile quinn or ring" >&2
             exit 1
           fi
