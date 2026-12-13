@@ -1,0 +1,10 @@
+[package]
+name = "paste"
+version = "1.0.15"
+edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+description = "Local facade keeping the paste import path while expanding through the maintained pastey fork."
+
+[dependencies]
+pastey = "0.2"

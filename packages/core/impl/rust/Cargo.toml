@@ -28,3 +28,9 @@ x509-parser = "0.18"
 [[bin]]
 name = "mf-broker"
 path = "src/main.rs"
+
+# rustls-rustcrypto 0.1.0-pre.0 still imports the unmaintained `paste` macro
+# (RUSTSEC-2024-0436). Keep its import path but expand through the maintained
+# drop-in fork `pastey` (advisory-recommended); no paste code is compiled.
+[patch.crates-io]
+paste = { path = "vendor/paste" }
