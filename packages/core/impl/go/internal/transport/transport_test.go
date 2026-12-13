@@ -227,6 +227,26 @@ func newTestEnvelope(t testing.TB, identity *testIdentity, overrides map[string]
 	return raw
 }
 
+// sizedTestEnvelope builds a signed envelope whose JSON encoding is exactly
+// target bytes; the pad is a signed extension header so only size changes.
+func sizedTestEnvelope(t testing.TB, identity *testIdentity, target int) json.RawMessage {
+	t.Helper()
+	probe := newTestEnvelope(t, identity, map[string]any{
+		"headers": map[string]any{"classification": "internal", "x-pad": ""},
+	}, nil)
+	pad := target - len(probe)
+	if pad < 0 {
+		t.Fatalf("target %d is smaller than the envelope (%d)", target, len(probe))
+	}
+	raw := newTestEnvelope(t, identity, map[string]any{
+		"headers": map[string]any{"classification": "internal", "x-pad": strings.Repeat("a", pad)},
+	}, nil)
+	if len(raw) != target {
+		t.Fatalf("sized envelope is %d bytes, want %d", len(raw), target)
+	}
+	return raw
+}
+
 func startTestServer(t *testing.T, trust *TrustStore, stateDir string) (*Server, string) {
 	t.Helper()
 	server, endpoint, err := StartServer(ServerOptions{
@@ -269,6 +289,15 @@ func TestFrameRoundTripAndErrors(t *testing.T) {
 		t.Fatalf("frame type %q", FrameType(raw))
 	}
 
+	envelopeFrame := []byte(`{"type":"envelope","v":0,"stream_id":7,"envelope":{ "body": "x" }}`)
+	envelopeRaw, streamID, err := FrameEnvelope(envelopeFrame)
+	if err != nil {
+		t.Fatalf("frame envelope: %v", err)
+	}
+	if streamID != 7 || string(envelopeRaw) != `{ "body": "x" }` {
+		t.Fatalf("frame envelope bytes: %d %q", streamID, envelopeRaw)
+	}
+
 	zero := make([]byte, 4)
 	if _, err := ReadFrame(&sliceReader{data: zero}); err == nil || err.(*Error).Code != "E_PROTO" {
 		t.Fatalf("zero length: %v", err)
@@ -297,6 +326,109 @@ func TestFrameRoundTripAndErrors(t *testing.T) {
 	}
 	if err := ValidateStrictJSON([]byte(`{"a":1e400}`), MaxJSONDepth); err == nil {
 		t.Fatal("1e400 must be rejected")
+	}
+}
+
+func TestEnvelopeAdmissionSizeLimits(t *testing.T) {
+	rik := newTestRik(t, "win-a", "rik-win-a-1")
+	identity := newTestIdentity(t, rik, "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70", testIdentityOptions{})
+	trust := testTrust(t, rik)
+	now := time.Now().UTC()
+
+	bodyAtLimit := newTestEnvelope(t, identity, map[string]any{
+		"body": strings.Repeat("a", MaxBodyBytes),
+	}, nil)
+	if admission := ValidateEnvelopeChain(bodyAtLimit, trust, now); !admission.OK {
+		t.Fatalf("64 KiB body must be admitted: %+v", admission)
+	}
+
+	bodyOver := newTestEnvelope(t, identity, map[string]any{
+		"body": "TOPSECRET" + strings.Repeat("b", MaxBodyBytes),
+	}, nil)
+	admission := ValidateEnvelopeChain(bodyOver, trust, now)
+	if admission.OK || admission.Kind != "frame" || admission.Code != "E_PROTO" {
+		t.Fatalf("over-limit body must be frame E_PROTO: %+v", admission)
+	}
+	if !strings.Contains(admission.Message, "envelope.body is 65545 bytes") {
+		t.Fatalf("unexpected body-limit message: %q", admission.Message)
+	}
+	if strings.Contains(admission.Message, "TOPSECRET") {
+		t.Fatalf("body content leaked into message: %q", admission.Message)
+	}
+
+	bodyPlusOne := newTestEnvelope(t, identity, map[string]any{
+		"body": strings.Repeat("c", MaxBodyBytes+1),
+	}, nil)
+	admission = ValidateEnvelopeChain(bodyPlusOne, trust, now)
+	if !strings.Contains(admission.Message, "envelope.body is 65537 bytes") {
+		t.Fatalf("body +1 must report 65537 bytes: %+v", admission)
+	}
+
+	envAtLimit := sizedTestEnvelope(t, identity, MaxEnvelopeBytes)
+	if admission := ValidateEnvelopeChain(envAtLimit, trust, now); !admission.OK {
+		t.Fatalf("256 KiB envelope must be admitted: %+v", admission)
+	}
+
+	envOver := sizedTestEnvelope(t, identity, MaxEnvelopeBytes+1)
+	admission = ValidateEnvelopeChain(envOver, trust, now)
+	if admission.OK || admission.Kind != "frame" || admission.Code != "E_PROTO" {
+		t.Fatalf("over-limit envelope must be frame E_PROTO: %+v", admission)
+	}
+	if !strings.Contains(admission.Message, "envelope is 262145 bytes") {
+		t.Fatalf("unexpected envelope-limit message: %q", admission.Message)
+	}
+
+	// The raw-size bound is checked before any JSON parse, trust lookup or
+	// signature work.
+	unparsable := json.RawMessage(strings.Repeat("x", MaxEnvelopeBytes+1))
+	admission = ValidateEnvelopeChain(unparsable, trust, now)
+	if admission.Kind != "frame" || admission.Code != "E_PROTO" ||
+		!strings.Contains(admission.Message, "envelope is 262145 bytes") {
+		t.Fatalf("oversize must reject before parse: %+v", admission)
+	}
+}
+
+func TestServerRejectsOversizeBeforeJournal(t *testing.T) {
+	rik := newTestRik(t, "win-a", "rik-win-a-1")
+	identity := newTestIdentity(t, rik, "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70", testIdentityOptions{})
+	trust := testTrust(t, rik)
+	server, endpoint := startTestServer(t, trust, t.TempDir())
+	defer server.Close()
+
+	bodyOver := newTestEnvelope(t, identity, map[string]any{
+		"body": "TOPSECRET" + strings.Repeat("d", MaxBodyBytes),
+	}, nil)
+	client, err := ConnectClient(endpoint, 0, 0, 5*time.Second)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	frame, sendErr := client.SendEnvelope(bodyOver)
+	if sendErr == nil {
+		t.Fatalf("over-limit body was accepted: %v", frame)
+	}
+	code, message := frameError(frame)
+	if code != "E_PROTO" || !strings.Contains(message, "65545") || strings.Contains(message, "TOPSECRET") {
+		t.Fatalf("unexpected body rejection: %s %q", code, message)
+	}
+	_ = client.Close()
+
+	envOver := sizedTestEnvelope(t, identity, MaxEnvelopeBytes+1)
+	client, err = ConnectClient(endpoint, 0, 0, 5*time.Second)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	frame, sendErr = client.SendEnvelope(envOver)
+	if sendErr == nil {
+		t.Fatalf("over-limit envelope was accepted: %v", frame)
+	}
+	code, message = frameError(frame)
+	if code != "E_PROTO" || !strings.Contains(message, "262145") {
+		t.Fatalf("unexpected envelope rejection: %s %q", code, message)
+	}
+	_ = client.Close()
+
+	if server.journal.Len() != 0 {
+		t.Fatalf("journal len %d after rejected admission, want 0", server.journal.Len())
 	}
 }
 

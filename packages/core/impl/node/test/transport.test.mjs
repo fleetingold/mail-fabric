@@ -14,6 +14,11 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
 import { encodeFrame, FrameDecoder, MAX_FRAME_BYTES } from "../src/transport/frame.mjs";
+import {
+  admitEnvelope,
+  MAX_BODY_BYTES,
+  MAX_ENVELOPE_BYTES,
+} from "../src/transport/envelope.mjs";
 import { Journal, JournalError, JOURNAL_FILE } from "../src/transport/journal.mjs";
 import { startServer } from "../src/transport/server.mjs";
 import { createServer, TransportNotImplementedError } from "../src/transport/bindings.mjs";
@@ -75,6 +80,23 @@ function makeTrust(riks) {
   return new TrustStore(trustDocument(riks));
 }
 
+// Builds a signed envelope whose transmitted JSON is exactly `targetBytes`.
+// The pad lives in a whitelisted extension header so only the size changes.
+function makeSizedEnvelope(identity, targetBytes) {
+  const probe = makeEnvelope(identity, {
+    headers: { classification: "internal", "x-pad": "" },
+  });
+  const overhead = Buffer.byteLength(JSON.stringify(probe), "utf8");
+  const pad = targetBytes - overhead;
+  assert.ok(pad >= 0, `target ${targetBytes} is smaller than the envelope (${overhead})`);
+  const envelope = makeEnvelope(identity, {
+    headers: { classification: "internal", "x-pad": "a".repeat(pad) },
+  });
+  const bytes = Buffer.byteLength(JSON.stringify(envelope), "utf8");
+  assert.equal(bytes, targetBytes);
+  return { envelope, bytes };
+}
+
 function rawExchange(endpoint, chunks) {
   return new Promise((resolve, reject) => {
     const socket = net.createConnection({ host: "127.0.0.1", port: Number(new URL(endpoint).port) });
@@ -99,6 +121,39 @@ function rawExchange(endpoint, chunks) {
     socket.on("error", (err) => finish(err));
     socket.on("close", () => {
       if (!settled) finish(new Error("raw exchange closed without a frame"));
+    });
+  });
+}
+
+// Like rawExchange but collects `count` frames (hello then a rejection, etc.).
+function rawExchangeFrames(endpoint, chunks, count) {
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection({ host: "127.0.0.1", port: Number(new URL(endpoint).port) });
+    const frames = [];
+    let settled = false;
+    const timer = setTimeout(() => finish(new Error("raw exchange timeout")), 5000);
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      if (err) reject(err);
+      else resolve(value);
+    };
+    socket.on("connect", () => {
+      for (const chunk of chunks) socket.write(chunk);
+    });
+    const decoder = new FrameDecoder(
+      (frame) => {
+        frames.push(frame);
+        if (frames.length >= count) finish(null, frames);
+      },
+      (err) => finish(err)
+    );
+    socket.on("data", (chunk) => decoder.push(chunk));
+    socket.on("error", (err) => finish(err));
+    socket.on("close", () => {
+      if (!settled) finish(new Error(`raw exchange closed after ${frames.length}/${count} frames`));
     });
   });
 }
@@ -320,6 +375,130 @@ test("revocation list rejects a revoked key id, RIK and SAK public key", () => {
   const revokedSakPub = trustDocument([rik]);
   revokedSakPub.realms["win-a"].revoked_sak_pubs = [identity.sak.publicKeyB64];
   assert.equal(validateEnvelopeChain(envelope, new TrustStore(revokedSakPub)).code, "E_KEY_REVOKED");
+});
+
+test("admission enforces envelope/body byte limits before signature", () => {
+  const rik = makeRik("win-a", "rik-win-a-1");
+  const identity = makeIdentity({ rik, subject: { kind: "session", id: SESSION_ID } });
+  const trust = makeTrust([rik]);
+
+  // Inclusive boundaries: exactly 64 KiB body / 256 KiB envelope are admitted.
+  const bodyAtLimit = makeEnvelope(identity, { body: "a".repeat(MAX_BODY_BYTES) });
+  assert.equal(admitEnvelope(bodyAtLimit, trust).ok, true);
+
+  // One byte over the body limit. The signature is also tampered to prove the
+  // size rejection happens before signature verification.
+  const bodyOver = tamperSignature(
+    makeEnvelope(identity, { body: `TOPSECRET${"b".repeat(MAX_BODY_BYTES)}` })
+  );
+  const bodyReject = admitEnvelope(bodyOver, trust);
+  assert.equal(bodyReject.ok, false);
+  assert.equal(bodyReject.kind, "frame");
+  assert.equal(bodyReject.code, "E_PROTO");
+  assert.match(bodyReject.message, /envelope\.body is 65545 bytes, limit 65536/);
+  assert.ok(!bodyReject.message.includes("TOPSECRET"));
+
+  const bodyPlusOne = makeEnvelope(identity, { body: "c".repeat(MAX_BODY_BYTES + 1) });
+  assert.match(admitEnvelope(bodyPlusOne, trust).message, /envelope\.body is 65537 bytes/);
+
+  const atLimit = makeSizedEnvelope(identity, MAX_ENVELOPE_BYTES);
+  assert.equal(
+    admitEnvelope(atLimit.envelope, trust, { envelopeBytes: atLimit.bytes }).ok,
+    true
+  );
+  // The direct-chain caller falls back to the compact byte bound and still
+  // admits the exact boundary.
+  assert.equal(validateEnvelopeChain(atLimit.envelope, trust).ok, true);
+
+  const overLimit = makeSizedEnvelope(identity, MAX_ENVELOPE_BYTES + 1);
+  const envelopeReject = admitEnvelope(tamperSignature(overLimit.envelope), trust, {
+    envelopeBytes: overLimit.bytes,
+  });
+  assert.equal(envelopeReject.ok, false);
+  assert.equal(envelopeReject.kind, "frame");
+  assert.equal(envelopeReject.code, "E_PROTO");
+  assert.match(envelopeReject.message, /envelope is 262145 bytes, limit 262144/);
+  assert.ok(!envelopeReject.message.includes("x-pad"));
+});
+
+test("frame decoder reports exact envelope bytes and keeps the 1 MiB frame bound", () => {
+  let meta = null;
+  const decoder = new FrameDecoder(
+    (_frame, frameMeta) => {
+      meta = frameMeta;
+    },
+    (err) => assert.fail(`unexpected frame error: ${err.message}`)
+  );
+
+  const rawBody = Buffer.from(
+    '{"type":"envelope","v":0,"stream_id":3,"envelope":{ "body": "x" }}',
+    "utf8"
+  );
+  const header = Buffer.alloc(4);
+  header.writeUInt32BE(rawBody.length, 0);
+  decoder.push(Buffer.concat([header, rawBody]));
+  assert.equal(meta.capturedBytes.envelope, Buffer.byteLength('{ "body": "x" }', "utf8"));
+
+  const oversizedHeader = Buffer.alloc(4);
+  oversizedHeader.writeUInt32BE(MAX_FRAME_BYTES + 1, 0);
+  let error = null;
+  const oversized = new FrameDecoder(
+    () => assert.fail("oversized frame must not be accepted"),
+    (err) => {
+      error = err;
+    }
+  );
+  oversized.push(oversizedHeader);
+  assert.equal(error?.code, "E_TOO_LARGE");
+});
+
+test("server rejects over-limit envelope/body before the journal", async () => {
+  const rik = makeRik("win-a", "rik-win-a-1");
+  const identity = makeIdentity({ rik, subject: { kind: "session", id: SESSION_ID } });
+  const trust = makeTrust([rik]);
+  const dir = tempDir("admission");
+  const hello = encodeFrame({
+    type: "hello",
+    v: 0,
+    version: { min: 0, max: 0 },
+    impl: "test-client",
+    capabilities: [],
+  });
+  let server = null;
+  try {
+    server = await startServer({ stateDir: dir, trust, realm: "wsl-b" });
+    const before = fs.readdirSync(dir).sort();
+
+    const bodyOver = makeEnvelope(identity, {
+      body: `TOPSECRET${"d".repeat(MAX_BODY_BYTES)}`,
+    });
+    const bodyFrames = await rawExchangeFrames(
+      server.endpoint,
+      [hello, encodeFrame({ type: "envelope", v: 0, stream_id: 0, envelope: bodyOver })],
+      2
+    );
+    assert.equal(bodyFrames[0].type, "hello");
+    assert.equal(bodyFrames[1].type, "error");
+    assert.equal(bodyFrames[1].payload.code, "E_PROTO");
+    assert.match(bodyFrames[1].payload.message, /envelope\.body is 65545 bytes/);
+    assert.ok(!bodyFrames[1].payload.message.includes("TOPSECRET"));
+
+    const envelopeOver = makeSizedEnvelope(identity, MAX_ENVELOPE_BYTES + 1).envelope;
+    const envelopeFrames = await rawExchangeFrames(
+      server.endpoint,
+      [hello, encodeFrame({ type: "envelope", v: 0, stream_id: 0, envelope: envelopeOver })],
+      2
+    );
+    assert.equal(envelopeFrames[1].type, "error");
+    assert.equal(envelopeFrames[1].payload.code, "E_PROTO");
+    assert.match(envelopeFrames[1].payload.message, /envelope is 262145 bytes/);
+
+    assert.equal(server.journal.size, 0);
+    assert.deepEqual(fs.readdirSync(dir).sort(), before);
+  } finally {
+    if (server) await server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("server accepts, dedups and rejects a chain-invalid envelope", async () => {

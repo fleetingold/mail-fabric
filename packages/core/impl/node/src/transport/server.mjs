@@ -297,7 +297,7 @@ export async function startServer({
       socket.end();
     };
 
-    const onFrame = (frame) => {
+    const onFrame = (frame, meta = {}) => {
       try {
         if (stage === "hello") {
           if (frame.type !== "hello") {
@@ -336,7 +336,8 @@ export async function startServer({
         }
 
         const at = now();
-        const admitted = admitEnvelope(frame.envelope, trust, { now: at });
+        const envelopeBytes = meta.capturedBytes?.envelope ?? null;
+        const admitted = admitEnvelope(frame.envelope, trust, { now: at, envelopeBytes });
         if (!admitted.ok && admitted.kind === "frame") {
           send(errorFrame(admitted.code, admitted.message, { connectionId: cid }));
           close();

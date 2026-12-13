@@ -19,6 +19,12 @@ const (
 	defaultMaxTTLSeconds    = 30 * 24 * 60 * 60
 	defaultReplayTTLSeconds = 24 * 60 * 60
 	defaultReplayCapacity   = 10000
+
+	// MaxEnvelopeBytes and MaxBodyBytes are the frozen admission sizes from
+	// protocol §5.7 (default profile). They are checked before parsing/trust/
+	// signature work and before any journal/spool write.
+	MaxEnvelopeBytes = 262144
+	MaxBodyBytes     = 65536
 )
 
 var (
@@ -365,9 +371,20 @@ func certBody(cert *sakCert) map[string]any {
 // identity and the envelope signature. Replay-cache insertion itself happens
 // atomically in the journal.
 func ValidateEnvelopeChain(envelopeRaw json.RawMessage, trust *TrustStore, now time.Time) Admission {
+	// Size admission is first and raw-byte exact: it needs no JSON parse,
+	// signature, trust lookup or journal/spool write. Messages report lengths
+	// only, never body content.
+	if len(envelopeRaw) > MaxEnvelopeBytes {
+		return frameReject("E_PROTO", fmt.Sprintf(
+			"envelope is %d bytes, limit %d", len(envelopeRaw), MaxEnvelopeBytes))
+	}
 	envelope, err := DecodeStrictObject(envelopeRaw)
 	if err != nil {
 		return frameReject("E_PROTO", err.Error())
+	}
+	if body, ok := envelope["body"].(string); ok && len(body) > MaxBodyBytes {
+		return frameReject("E_PROTO", fmt.Sprintf(
+			"envelope.body is %d bytes, limit %d", len(body), MaxBodyBytes))
 	}
 	from, ok := envelope["from"].(map[string]any)
 	if !ok {

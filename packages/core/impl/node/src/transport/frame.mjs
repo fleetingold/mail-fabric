@@ -6,7 +6,7 @@
 // The body is parsed with the strict parser (protocol §4.2–4.4): duplicate
 // object keys, depth > 32, invalid UTF-8 and non-finite numbers are E_PROTO.
 
-import { parseStrictJson } from "./strict-json.mjs";
+import { parseStrictJsonWithMetadata } from "./strict-json.mjs";
 
 export const MAX_FRAME_BYTES = 1024 * 1024;
 
@@ -42,9 +42,11 @@ export function encodeFrame(value) {
   return Buffer.concat([header, json]);
 }
 
-// Incremental decoder. `onFrame` receives one parsed JSON object per call;
-// `onError` receives a FrameError and the decoder refuses further input. The
-// caller is responsible for closing the connection after onError.
+// Incremental decoder. `onFrame` receives one parsed JSON object per call plus
+// `{raw, capturedBytes}`: the raw frame body and the transmitted byte length of
+// the top-level `envelope` member when present. `onError` receives a FrameError
+// and the decoder refuses further input. The caller is responsible for closing
+// the connection after onError.
 export class FrameDecoder {
   constructor(onFrame, onError) {
     this.onFrame = onFrame;
@@ -69,14 +71,17 @@ export class FrameDecoder {
       if (this.buffer.length < 4 + length) return;
       const body = this.buffer.subarray(4, 4 + length);
       this.buffer = this.buffer.subarray(4 + length);
-      let value;
+      let parsed;
       try {
-        value = parseStrictJson(body, { requireObject: true });
+        parsed = parseStrictJsonWithMetadata(body, {
+          requireObject: true,
+          captureTopLevel: ["envelope"],
+        });
       } catch (err) {
         this.fail(proto(`frame body is not strict JSON: ${err.message}`));
         return;
       }
-      this.onFrame(value);
+      this.onFrame(parsed.value, { raw: body, capturedBytes: parsed.capturedBytes });
     }
   }
 

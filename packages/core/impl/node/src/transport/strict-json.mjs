@@ -40,11 +40,13 @@ function decodeUtf8(input) {
 const HEX = /^[0-9a-fA-F]{4}$/;
 
 class Parser {
-  constructor(text, maxDepth) {
+  constructor(text, maxDepth, captureTopLevel = null) {
     this.text = text;
     this.length = text.length;
     this.index = 0;
     this.maxDepth = maxDepth;
+    this.captureTopLevel = captureTopLevel ? new Set(captureTopLevel) : null;
+    this.capturedBytes = this.captureTopLevel ? {} : null;
   }
 
   error(message) {
@@ -202,7 +204,13 @@ class Parser {
       if (this.text[this.index] !== ":") this.error("expected ':' after object key");
       this.index++;
       this.skipWhitespace();
+      const capture =
+        this.captureTopLevel !== null && depth === 1 && this.captureTopLevel.has(key);
+      const start = this.index;
       const value = this.parseValue(depth, `${path}.${key}`);
+      if (capture) {
+        this.capturedBytes[key] = Buffer.byteLength(this.text.slice(start, this.index), "utf8");
+      }
       Object.defineProperty(object, key, {
         value,
         enumerable: true,
@@ -261,6 +269,22 @@ export function parseStrictJson(input, { requireObject = false, maxDepth = MAX_J
     throw new StrictJsonError("JSON value must be an object");
   }
   return value;
+}
+
+// Same parser, plus the transmitted UTF-8 byte length of selected top-level
+// members. The frame codec uses this to measure the `envelope` member exactly
+// as received, before admission, without a second serialization.
+export function parseStrictJsonWithMetadata(
+  input,
+  { requireObject = false, maxDepth = MAX_JSON_DEPTH, captureTopLevel = [] } = {}
+) {
+  const text = decodeUtf8(input);
+  const parser = new Parser(text, maxDepth, captureTopLevel);
+  const value = parser.parse();
+  if (requireObject && (!value || typeof value !== "object" || Array.isArray(value))) {
+    throw new StrictJsonError("JSON value must be an object");
+  }
+  return { value, capturedBytes: parser.capturedBytes ?? {} };
 }
 
 export function isStrictJsonError(err) {

@@ -19,6 +19,7 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import { canonicalizeBytes } from "../jcs.mjs";
 import { parseStrictJson } from "./strict-json.mjs";
+import { checkEnvelopeLimits } from "./limits.mjs";
 
 const REALM = /^[a-z][a-z0-9-]{2,31}$/;
 const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -338,10 +339,18 @@ function verifyEd25519(publicKeyBytes, message, signature) {
 // Validates one envelope against the trust store. Returns:
 //   {ok:true, msgId, originRealm, keyId, nonce, cert}
 //   {ok:false, code, message}  -> the caller sends ack.state=rejected
-export function validateEnvelopeChain(envelope, trust, { now = new Date() } = {}) {
+export function validateEnvelopeChain(
+  envelope,
+  trust,
+  { now = new Date(), envelopeBytes = null } = {}
+) {
   if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)) {
     return fail("E_PROTO", "envelope must be an object");
   }
+  // Same admission bound for direct callers (receipt verification) that do not
+  // pass through admitEnvelope. This still runs before trust/signature checks.
+  const limit = checkEnvelopeLimits(envelope, { envelopeBytes });
+  if (limit) return fail(limit.code, limit.message);
   const from = envelope.from;
   if (!from || typeof from !== "object" || Array.isArray(from)) {
     return fail("E_PROTO", "envelope.from must be an object");
