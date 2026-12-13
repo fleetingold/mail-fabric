@@ -147,6 +147,14 @@ Not executed on GitHub in this worktree (no push). Locally simulated: npm tarbal
 cross-built binaries, Rust release build, notes, SBOM and checksums all produced; checksums
 verify; actionlint v1.7.7 passes all four workflows.
 
+**Tag-push resolution fix (follow-up).** A tag-push checkout can leave
+`refs/tags/<tag>` as a local lightweight ref, while the original resolve step only
+re-fetched on the `workflow_dispatch` path. The step now drops the local ref, fetches
+`refs/tags/<tag>` from `origin` and checks it out detached on both paths; the regression
+test executes the workflow's actual `run:` block in a temporary repository. See
+[`docs/release-tag-resolve-fix-20261213.md`](./release-tag-resolve-fix-20261213.md)
+(fix commit `d8e056e`).
+
 ## 7. Dependency and security scanning
 
 Severity policy:
@@ -233,7 +241,7 @@ secret scanning, Dependabot, rollback) is in
 | `npm run check` | PASS — 204 tests pass / 1 skipped, Node L1 161 pass | `...\08-node-check.txt` |
 | Go `vet`/`test`/`build` | PASS (one quota-lock flake under parallel load; standalone and sequential reruns pass) | `...\09-go.txt` |
 | Rust `test --locked` / `build --release --locked` | PASS — 137 tests; release build | `...\10-rust.txt` |
-| Release-script tests | 6/6 pass | `...\11-release-tests.txt` |
+| Release-script tests | 6/6 pass at delivery; 9/9 after the tag-resolution follow-up | `...\11-release-tests.txt` |
 | Local artifact build + checksums | 10 files; `SHA256SUMS` verifies | `...\12-artifacts\` |
 
 Environment: Node 24.14.0, npm 11.9.0, Go 1.27.5, Rust/cargo 1.99.1, actionlint 1.7.7,
