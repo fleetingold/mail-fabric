@@ -13,6 +13,7 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [roadmap-20261212.md](./roadmap-20261212.md) | Current roadmap and next slices |
 | [versioning-policy.md](./versioning-policy.md) | Package vs protocol versioning, tags and release gate |
 | [release-engineering-20261213.md](./release-engineering-20261213.md) | Release workflow, SBOM, checksums, dependency/secret scanning, evidence |
+| [dependency-triage-20261213.md](./dependency-triage-20261213.md) | Go/Rust/npm advisory triage: upgrades, reachability, residual rationale |
 | [branch-protection.md](./branch-protection.md) | Required checks and GitHub branch-protection plan (owner-applied) |
 | [naming-decision-20261211.md](./naming-decision-20261211.md) | Naming policy and not-selected candidates |
 | [m4-name-availability-20261212.md](./m4-name-availability-20261212.md) | Report-only name availability checks |
