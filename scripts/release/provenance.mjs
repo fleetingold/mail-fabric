@@ -546,6 +546,7 @@ function exportPublicKey(options, loaded) {
   const privateKey = readPrivateKey(keyPath);
   const publicKey = crypto.createPublicKey(privateKey);
   const out = path.resolve(options.out);
+  let writesPolicyPath = false;
   if (isInside(REPO_ROOT, out)) {
     const rel = toPosix(path.relative(REPO_ROOT, out));
     if (rel !== loaded.releaseKey.publicKeyPath) {
@@ -553,9 +554,17 @@ function exportPublicKey(options, loaded) {
         `refusing to write a public key to ${rel}; policy expects ${loaded.releaseKey.publicKeyPath}`
       );
     }
+    writesPolicyPath = true;
   }
   const keyId = publicKeyId(publicKey, loaded.signature.keyIdPrefix);
-  if (loaded.releaseKey.keyId !== null && keyId !== loaded.releaseKey.keyId) {
+  // Pin the policy key id only when exporting the committed trust anchor. A
+  // disposable test key exported to a temporary path must still be usable for
+  // local verification even after the production key id is pinned.
+  if (
+    writesPolicyPath &&
+    loaded.releaseKey.keyId !== null &&
+    keyId !== loaded.releaseKey.keyId
+  ) {
     throw new Error(
       `public key id ${keyId} does not match policy releaseKey.keyId ${loaded.releaseKey.keyId}`
     );
