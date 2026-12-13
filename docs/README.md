@@ -46,6 +46,7 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [rust-policy-enforce-20261213.md](./rust-policy-enforce-20261213.md) | Rust policy/1 enforce wiring (off/observe/enforce, realm-authority mode file + audit, serve/send/outbox gates, registry fail-closed, R1-R4; inbound RIK deferred) |
 | [registry-grant-lease-20261213.md](./registry-grant-lease-20261213.md) | Local grant/lease/registry store + CLI (Node/Go; Rust parity) |
 | [rust-registry-grant-lease-20261213.md](./rust-registry-grant-lease-20261213.md) | Rust registry/grant/lease slice (store, CLI, Node↔Rust fixture parity; no transport enforce/RIK) |
+| [rust-rik-cli-20261213.md](./rust-rik-cli-20261213.md) | Rust offline RIK grant/revoke bundle CLI (JCS+Ed25519 bundle, strict import, dedupe/idempotency/epoch fence/sticky revoke, dry-run, atomic write + audit; no wire/protocol change) |
 | [toolchain-conformance-20261211.md](./toolchain-conformance-20261211.md) | Post-freeze toolchain conformance |
 | [l2-conformance-20261211.md](./l2-conformance-20261211.md) | L2 behavior slice |
 | [l3-close-20261211.md](./l3-close-20261211.md) | L3 security/state-machine close-out |
