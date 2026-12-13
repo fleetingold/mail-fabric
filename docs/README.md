@@ -9,6 +9,8 @@ frozen P0/P1 paths and scripts still reference their current locations.
 |---|---|
 | [architecture-boundary-20261211.md](./architecture-boundary-20261211.md) | Core vs DSH adapter boundary and hard rules |
 | [integration-boundary-20261213.md](./integration-boundary-20261213.md) | DSH × Mail-Fabric integration ADR (A/B/C, truth sources, identity, phases, failure modes) |
+| [integration-decisions-20261213.md](./integration-decisions-20261213.md) | Accepted Q1–Q6 addendum: realm/SAK/direction/inbound/role/state decisions and bridge defaults |
+| [max-hardening-roadmap-20261213.md](./max-hardening-roadmap-20261213.md) | M1–M5 maximal hardening roadmap: worktrees, dependencies, risks, acceptance, rollback |
 | [repository-strategy-20261211.md](./repository-strategy-20261211.md) | Independent monorepo target and layout |
 | [open-source-plan-20261211.md](./open-source-plan-20261211.md) | M0–M5 open-source readiness plan |
 | [roadmap-20261212.md](./roadmap-20261212.md) | Current roadmap and next slices |
