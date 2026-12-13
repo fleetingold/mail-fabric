@@ -26,6 +26,7 @@ import {
   signRecord,
   writeFileAtomic,
 } from "./announce.mjs";
+import { activeKeyIdFor } from "./keyring.mjs";
 
 const GRANT_ID = /^grant-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const PRINCIPAL = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -97,13 +98,25 @@ export function loadRikKey(file, keyId) {
   return { privateKey, publicKey, keyId };
 }
 
-function requirePinnedIssuer(trust, realm, key) {
+function requirePinnedIssuer(trust, realm, key, rikKeyring = null) {
   const pinned = trust.realm(realm);
   if (!pinned) {
     throw denied("bundle_signer_unpinned", "the signing realm is not pinned in the trust store");
   }
-  if (!pinned.rikPub.equals(key.publicKey) || pinned.rikKeyId !== key.keyId) {
-    throw denied("bundle_key_mismatch", "the RIK seed does not match the pinned RIK for the realm");
+  const keyringRealm = rikKeyring === null ? null : rikKeyring.realms.get(realm) ?? null;
+  if (keyringRealm === null) {
+    if (!pinned.rikPub.equals(key.publicKey) || pinned.rikKeyId !== key.keyId) {
+      throw denied("bundle_key_mismatch", "the RIK seed does not match the pinned RIK for the realm");
+    }
+    return pinned;
+  }
+  const activeKeyId = activeKeyIdFor({ keyring: rikKeyring, trust, realm });
+  const active = keyringRealm.keys.get(activeKeyId);
+  if (!active) {
+    throw denied("bundle_key_mismatch", "the active key is missing from the keyring");
+  }
+  if (activeKeyId !== key.keyId || !active.publicKey.equals(key.publicKey)) {
+    throw denied("bundle_key_mismatch", "the RIK seed does not match the active key in the keyring");
   }
   return pinned;
 }
@@ -258,7 +271,7 @@ function signOptions(options, kind) {
       "the local registry realm does not match --realm"
     );
   }
-  requirePinnedIssuer(trust, realm, key);  const grant = selectGrant(store, {
+  requirePinnedIssuer(trust, realm, key, options.rikKeyring ?? null);  const grant = selectGrant(store, {
     grantId: options.grantId,
     selector: options.selector,
   });

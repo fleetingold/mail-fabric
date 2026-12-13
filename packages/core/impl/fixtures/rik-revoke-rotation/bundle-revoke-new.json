@@ -1,0 +1,31 @@
+{
+  "bundle_id": "bundle-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6fa3",
+  "created_at": "2026-12-13T04:00:00.000Z",
+  "expires_at": "2027-01-11T04:00:00.000Z",
+  "format": "mf-rik-bundle/1",
+  "grants": [],
+  "realm": "win-b",
+  "revokes": [
+    {
+      "from_realm": "win-a",
+      "from_role": "main",
+      "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80",
+      "revoked_at": "2026-12-13T04:00:00.000Z",
+      "sig": {
+        "alg": "Ed25519",
+        "key_id": "rik-win-a-2",
+        "value": "Tymk1YdmOcWhMYlAuxpGl8je_iPl60KS5Fmt1piwlF1Ff4WJToo1dm18Y435o_L5mybMtQotJM1_L_asKhbuBA"
+      },
+      "to_realm": "win-b",
+      "to_role": "main",
+      "type": "role-grant-revoke",
+      "v": 0
+    }
+  ],
+  "sig": {
+    "alg": "Ed25519",
+    "key_id": "rik-win-a-2",
+    "value": "TkBEi2oxV4ih1aFxJE2JsKlPLo9GB86pW0dRquqjdecJZ2cq7FHcgwnMGVsV6-jse-0UFpr6W6ZATvrjh_QJDQ"
+  },
+  "signer_realm": "win-a"
+}

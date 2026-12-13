@@ -28,6 +28,10 @@ import {
   validateGrantRecord,
   validateRevokeRecord,
 } from "../transport/peer-grants.mjs";
+import { RikError } from "./errors.mjs";
+import { acceptedKeysFor, knownKeysFor } from "./keyring.mjs";
+
+export { RikError };
 
 export const BUNDLE_FORMAT = "mf-rik-bundle/1";
 export const PEER_GRANTS_FORMAT = "mf-peer-grants/1";
@@ -79,19 +83,6 @@ const REVOKE_BODY_KEYS = [
   "to_role",
   "revoked_at",
 ];
-
-export class RikError extends Error {
-  constructor(code, reason, message) {
-    super(message);
-    this.name = "RikError";
-    this.code = code;
-    this.reason = reason;
-  }
-
-  toJSON() {
-    return { code: this.code, reason: this.reason, message: this.message };
-  }
-}
 
 function proto(reason, message) {
   return new RikError("E_PROTO", reason, message);
@@ -146,14 +137,32 @@ function verifyDetached(publicKey, message, signature) {
   }
 }
 
-function verifyPinnedSignature(pinned, record, bodyKeys) {
-  if (!pinned || typeof pinned.rikKeyId !== "string") return false;
-  if (!record.sig || record.sig.key_id !== pinned.rikKeyId) return false;
-  return verifyDetached(
-    pinned.rikPub,
-    canonicalizeBytes(bodyOf(record, bodyKeys)),
-    record.sig.value
-  );
+function keyMaterial({ rikKeyring, trust, realm, now }) {
+  try {
+    return {
+      accepted: acceptedKeysFor({ keyring: rikKeyring, trust, realm, now }),
+      known: knownKeysFor({ keyring: rikKeyring, trust, realm }),
+    };
+  } catch (err) {
+    if (err instanceof RikError) {
+      if (err.reason === "keyring_realm_unpinned") throw err;
+      throw new RikError("E_UNAVAILABLE", "keyring_invalid", err.message);
+    }
+    throw err;
+  }
+}
+
+function acceptedKey(material, keyId, { missingReason, retiredReason, label }) {
+  const key = keyId === undefined ? null : material.accepted.get(keyId);
+  if (key !== undefined && key !== null) return key;
+  if (keyId !== undefined && material.known.has(keyId)) {
+    throw denied(retiredReason, `${label} was signed by a retired RIK key`);
+  }
+  throw denied(missingReason, `${label} is not signed by a trusted RIK key`);
+}
+
+function recordSignatureValid(key, record, bodyKeys) {
+  return verifyDetached(key.publicKey, canonicalizeBytes(bodyOf(record, bodyKeys)), record.sig.value);
 }
 
 function recordArray(root, key, maxRecords) {
@@ -182,6 +191,7 @@ function recordArray(root, key, maxRecords) {
  * @param {number} [options.maxBytes]  wire limit (defaults to 4 MiB)
  * @param {number} [options.maxRecords] wire limit (defaults to 1024)
  * @param {boolean} [options.requireSignerIssuer] wire W5: reject a relay bundle
+ * @param {object|null} [options.rikKeyring] validated `mf-rik-keyring/1` document
  * @returns {object} parsed bundle
  */
 export function parseBundle(
@@ -194,6 +204,7 @@ export function parseBundle(
     maxBytes = MAX_BUNDLE_BYTES,
     maxRecords = MAX_BUNDLE_RECORDS,
     requireSignerIssuer = false,
+    rikKeyring = null,
   }
 ) {
   const bytes = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
@@ -283,17 +294,23 @@ export function parseBundle(
   if (typeof root.sig.value !== "string") {
     throw proto("bundle_signature_shape", "bundle.sig.value is required");
   }
+  const keyCache = new Map();
+  const keysFor = (realm) => {
+    if (!keyCache.has(realm)) {
+      keyCache.set(realm, keyMaterial({ rikKeyring, trust, realm, now }));
+    }
+    return keyCache.get(realm);
+  };
   const signer = trust.realm(root.signer_realm);
   if (!signer) {
     throw denied("bundle_signer_unpinned", "bundle signer realm is not pinned in the trust store");
   }
-  if (root.sig.key_id !== signer.rikKeyId) {
-    throw denied(
-      "bundle_key_mismatch",
-      "bundle.sig.key_id is not the pinned RIK key id for the signer realm"
-    );
-  }
-  if (!verifyDetached(signer.rikPub, canonicalizeBytes(bodyOf(root, BUNDLE_BODY_KEYS)), root.sig.value)) {
+  const signerKey = acceptedKey(keysFor(root.signer_realm), root.sig.key_id, {
+    missingReason: "bundle_key_mismatch",
+    retiredReason: "bundle_key_retired",
+    label: "bundle signature",
+  });
+  if (!verifyDetached(signerKey.publicKey, canonicalizeBytes(bodyOf(root, BUNDLE_BODY_KEYS)), root.sig.value)) {
     throw denied("bundle_signature_invalid", "bundle Ed25519 signature verification failed");
   }
 
@@ -318,7 +335,12 @@ export function parseBundle(
     if (!issuer) {
       throw denied("grant_issuer_unpinned", "grant issuer realm is not pinned in the trust store");
     }
-    if (!verifyPinnedSignature(issuer, record, GRANT_BODY_KEYS)) {
+    const grantKey = acceptedKey(keysFor(record.from_realm), record.sig.key_id, {
+      missingReason: "grant_signature_invalid",
+      retiredReason: "grant_key_retired",
+      label: "grant record",
+    });
+    if (!recordSignatureValid(grantKey, record, GRANT_BODY_KEYS)) {
       throw denied("grant_signature_invalid", "grant record Ed25519 signature verification failed");
     }
     const validUntil = canonicalTimestampMs(record.valid_until);
@@ -365,7 +387,12 @@ export function parseBundle(
     if (!issuer) {
       throw denied("revoke_issuer_unpinned", "revoke issuer realm is not pinned in the trust store");
     }
-    if (!verifyPinnedSignature(issuer, record, REVOKE_BODY_KEYS)) {
+    const revokeKey = acceptedKey(keysFor(record.from_realm), record.sig.key_id, {
+      missingReason: "revoke_signature_invalid",
+      retiredReason: "revoke_key_retired",
+      label: "revoke record",
+    });
+    if (!recordSignatureValid(revokeKey, record, REVOKE_BODY_KEYS)) {
       throw denied("revoke_signature_invalid", "revoke record Ed25519 signature verification failed");
     }
     const revokedAt = canonicalTimestampMs(record.revoked_at);
@@ -444,9 +471,10 @@ function countsValue(counts) {
  * @param {Buffer|string} options.raw
  * @param {string} options.now
  * @param {boolean} [options.dryRun]
+ * @param {object|null} [options.rikKeyring]
  */
-export function importBundle({ stateDir, realm, trust, kind, raw, now, dryRun = false }) {
-  const planned = planBundle({ stateDir, realm, trust, kind, raw, now });
+export function importBundle({ stateDir, realm, trust, kind, raw, now, dryRun = false, rikKeyring = null }) {
+  const planned = planBundle({ stateDir, realm, trust, kind, raw, now, rikKeyring });
   const { bundle, store, counts, plan, changed } = planned;
   if (!dryRun) {
     if (changed) {
@@ -501,6 +529,7 @@ export function planBundle({
   maxRecords = MAX_BUNDLE_RECORDS,
   requireSignerIssuer = false,
   parsedBundle = null,
+  rikKeyring = null,
 }) {
   const bundle =
     parsedBundle ??
@@ -512,6 +541,7 @@ export function planBundle({
       maxBytes,
       maxRecords,
       requireSignerIssuer,
+      rikKeyring,
     });
   const loaded = loadPeerGrantStore(stateDir, realm);
   let store;

@@ -23,6 +23,8 @@ import path from "node:path";
 
 import { canonicalizeBytes } from "../jcs.mjs";
 import { isValidTopic, normalizeTimestamp } from "../registry.mjs";
+import { RikError } from "../rik/errors.mjs";
+import { acceptedKeysFor, knownKeysFor } from "../rik/keyring.mjs";
 import { isRealm } from "./trust.mjs";
 import { parseStrictJson } from "./strict-json.mjs";
 
@@ -160,19 +162,34 @@ function signedBody(record, keys) {
   return body;
 }
 
-function verifySignature(pinned, record, bodyKeys) {
-  if (!pinned || typeof pinned.rikKeyId !== "string") return false;
-  if (record.sig.key_id !== pinned.rikKeyId) return false;
+function keyMaterialFor({ rikKeyring, trust, realm, now }) {
+  return {
+    accepted: acceptedKeysFor({ keyring: rikKeyring, trust, realm, now }),
+    known: knownKeysFor({ keyring: rikKeyring, trust, realm }),
+  };
+}
+
+function signatureProblem(material, record, bodyKeys, { missingReason, retiredReason }) {
+  const keyId = record && record.sig ? record.sig.key_id : undefined;
+  const key = keyId === undefined ? null : material.accepted.get(keyId);
+  if (!key) {
+    if (keyId !== undefined && material.known.has(keyId)) return retiredReason;
+    return missingReason;
+  }
   const value = Buffer.from(record.sig.value, "base64url");
-  if (value.length !== 64 || !Buffer.isBuffer(pinned.rikPub) || pinned.rikPub.length !== 32) return false;
+  if (value.length !== 64 || !Buffer.isBuffer(key.publicKey) || key.publicKey.length !== 32) {
+    return missingReason;
+  }
   try {
-    const key = crypto.createPublicKey({
-      key: { kty: "OKP", crv: "Ed25519", x: pinned.rikPub.toString("base64url") },
+    const publicKey = crypto.createPublicKey({
+      key: { kty: "OKP", crv: "Ed25519", x: key.publicKey.toString("base64url") },
       format: "jwk",
     });
-    return crypto.verify(null, canonicalizeBytes(signedBody(record, bodyKeys)), key, value);
+    return crypto.verify(null, canonicalizeBytes(signedBody(record, bodyKeys)), publicKey, value)
+      ? null
+      : missingReason;
   } catch {
-    return false;
+    return missingReason;
   }
 }
 
@@ -248,11 +265,20 @@ function revokeBindsGrant(record, revoke) {
  * @param {import("./trust.mjs").TrustStore} opts.trust
  * @param {string} opts.localRealm
  * @param {string} opts.now              canonical UTC timestamp
+ * @param {object|null} [opts.rikKeyring] validated `mf-rik-keyring/1` document
  * @returns {{allowed: boolean, code?: string, reason?: string}|null}
  *   null means "no grant reference": the evaluator keeps its historical
  *   cross-realm default-deny reason.
  */
-export function verifyInboundGrant({ envelope, store, storeError = null, trust, localRealm, now }) {
+export function verifyInboundGrant({
+  envelope,
+  store,
+  storeError = null,
+  trust,
+  localRealm,
+  now,
+  rikKeyring = null,
+}) {
   const policy = isObject(envelope && envelope.policy) ? envelope.policy : null;
   if (policy === null) return null;
   const grantID = policy.grant_id;
@@ -267,12 +293,24 @@ export function verifyInboundGrant({ envelope, store, storeError = null, trust, 
   const from = isObject(envelope.from) ? envelope.from : {};
   const to = isObject(envelope.to) ? envelope.to : {};
   const pinned = typeof from.realm === "string" ? trust.realm(from.realm) : null;
+  if (pinned === null) return deny("E_REALM_DENIED", "grant_issuer_unpinned");
+  let material;
+  try {
+    material = keyMaterialFor({ rikKeyring, trust, realm: from.realm, now });
+  } catch (err) {
+    if (err instanceof RikError) return deny("E_REALM_DENIED", "keyring_invalid");
+    throw err;
+  }
 
   // Sticky revoke: a valid RIK-signed revoke beats any still-valid grant. A
   // revoke record that fails validation also denies (never ignored).
   const revoke = store.revokes.get(grantID) ?? null;
   if (revoke !== null) {
-    if (!revokeBindsGrant(record, revoke) || !verifySignature(pinned, revoke, REVOKE_BODY_KEYS)) {
+    const problem = signatureProblem(material, revoke, REVOKE_BODY_KEYS, {
+      missingReason: "grant_revoke_invalid",
+      retiredReason: "grant_revoke_invalid",
+    });
+    if (!revokeBindsGrant(record, revoke) || problem !== null) {
       return deny("E_REALM_DENIED", "grant_revoke_invalid");
     }
     return deny("E_REALM_DENIED", "grant_revoked");
@@ -284,9 +322,12 @@ export function verifyInboundGrant({ envelope, store, storeError = null, trust, 
   if (record.to_realm !== localRealm || to.realm !== localRealm) {
     return deny("E_REALM_DENIED", "grant_target_mismatch");
   }
-  if (pinned === null) return deny("E_REALM_DENIED", "grant_issuer_unpinned");
-  if (!verifySignature(pinned, record, GRANT_BODY_KEYS)) {
-    return deny("E_REALM_DENIED", "grant_signature_invalid");
+  const grantProblem = signatureProblem(material, record, GRANT_BODY_KEYS, {
+    missingReason: "grant_signature_invalid",
+    retiredReason: "grant_key_retired",
+  });
+  if (grantProblem !== null) {
+    return deny("E_REALM_DENIED", grantProblem);
   }
 
   // Role/principal binding: the claimed sending role must be the granted role,
@@ -330,7 +371,13 @@ export function verifyInboundGrant({ envelope, store, storeError = null, trust, 
  * Build the gate-side verifier. A missing/corrupt store is fail-closed: the
  * returned decision is a denial, never null-as-allow.
  */
-export function createInboundGrantVerifier({ stateDir, realm, trust, now = () => new Date() }) {
+export function createInboundGrantVerifier({
+  stateDir,
+  realm,
+  trust,
+  rikKeyring = null,
+  now = () => new Date(),
+}) {
   return function verify(envelope) {
     const at = now().toISOString();
     const { store, error } = loadPeerGrantStore(stateDir, realm);
@@ -341,6 +388,7 @@ export function createInboundGrantVerifier({ stateDir, realm, trust, now = () =>
       trust,
       localRealm: realm,
       now: at,
+      rikKeyring,
     });
   };
 }

@@ -1,4 +1,4 @@
-// RIK wire receive side: `topic=peer` announcements (observe only in this slice).
+// RIK wire receive side: `topic=peer` announcements (observe / enforce-revoke).
 //
 // A control message is a normal `mf/0` envelope whose `body` is the JSON text of
 // either `mf-rik-bundle/1` or `mf-rik-sync/1`. The envelope signature only proves
@@ -10,8 +10,13 @@
 //     (`peer-announce.json` seen_bundles) and record (confirmed store plan);
 //   - in observe mode writes only the sidecar and the audit line, never the
 //     confirmed `peer-grants.json`;
+//   - in enforce-revoke mode applies verified REVOKE records atomically to
+//     `peer-grants.json` + `local_denies`; grant bundles stay would-apply (the
+//     full enforce slice is deferred);
 //   - rejects relay bundles (signer_realm != record issuer) and every wire
 //     document over the 512 KiB / 256-record wire limits;
+//   - verifies RIK signatures against the trust pin plus the optional
+//     `mf-rik-keyring/1` rotation chain (old keys only inside their overlap);
 //   - handles the minimal `mf-rik-sync/1` digest/manifest/request/complete set:
 //     verify, compare `state_digest`, record the manifest difference in
 //     `pending_sets`.
@@ -29,12 +34,15 @@ import { parseStrictJson } from "../transport/strict-json.mjs";
 import { isRealm, isUuidV7 } from "../transport/trust.mjs";
 import {
   RikError,
+  appendAudit,
   parseBundle,
   planBundle,
+  savePeerGrantStore,
   storeStateDigestAt,
   writeFileAtomic,
   sortValue,
 } from "./announce.mjs";
+import { acceptedKeysFor, knownKeysFor } from "./keyring.mjs";
 
 export const ANNOUNCE_FORMAT = "mf-peer-announce/1";
 export const ANNOUNCE_FILE = "peer-announce.json";
@@ -43,7 +51,7 @@ export const SYNC_FORMAT = "mf-rik-sync/1";
 export const WIRE_MAX_BUNDLE_BYTES = 512 * 1024;
 export const WIRE_MAX_RECORDS = 256;
 export const AUTHORITY_ROLE = "mf-authority";
-export const ANNOUNCE_MODES = ["off", "observe"];
+export const ANNOUNCE_MODES = ["off", "observe", "enforce-revoke"];
 export const SEEN_BUNDLES_LIMIT = 100_000;
 
 const SYNC_OPS = ["digest", "manifest", "request", "complete"];
@@ -300,7 +308,7 @@ function verifyDetached(publicKey, message, signature) {
  * The caller dispatches on `format` and checks that the signer realm matches
  * the envelope `from.realm`.
  */
-export function parseSyncDocument(raw, { localRealm, trust, now }) {
+export function parseSyncDocument(raw, { localRealm, trust, now, rikKeyring = null }) {
   const bytes = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
   if (bytes.length > MAX_SYNC_BYTES) throw protoError("announce_too_large", "sync document is too large");
   let root;
@@ -369,12 +377,26 @@ export function parseSyncDocument(raw, { localRealm, trust, now }) {
   }
   const signer = trust.realm(root.signer_realm);
   if (!signer) throw deniedError("announce_signer_unpinned", "sync signer realm is not pinned");
-  if (root.sig.key_id !== signer.rikKeyId) {
-    throw deniedError("announce_signature_invalid", "sync sig.key_id is not the pinned RIK");
+  let accepted;
+  let known;
+  try {
+    accepted = acceptedKeysFor({ keyring: rikKeyring, trust, realm: root.signer_realm, now });
+    known = knownKeysFor({ keyring: rikKeyring, trust, realm: root.signer_realm });
+  } catch {
+    throw unavailableError("keyring_invalid", "the RIK keyring is invalid");
+  }
+  const signerKey = accepted.get(root.sig.key_id);
+  if (!signerKey) {
+    throw deniedError(
+      known.has(root.sig.key_id) ? "announce_key_retired" : "announce_signature_invalid",
+      known.has(root.sig.key_id)
+        ? "sync sig.key_id is a retired RIK"
+        : "sync sig.key_id is not a trusted RIK"
+    );
   }
   const body = {};
   for (const key of SYNC_BODY_KEYS) body[key] = root[key];
-  if (!verifyDetached(signer.rikPub, canonicalizeBytes(body), root.sig.value)) {
+  if (!verifyDetached(signerKey.publicKey, canonicalizeBytes(body), root.sig.value)) {
     throw deniedError("announce_signature_invalid", "sync Ed25519 signature verification failed");
   }
 
@@ -413,6 +435,7 @@ const SIGNATURE_REASONS = new Set([
   "bundle_signature_invalid",
   "grant_signature_invalid",
   "revoke_signature_invalid",
+  "rotation_signature_invalid",
 ]);
 const POLICY_REASONS = new Set([
   "bundle_expired",
@@ -430,12 +453,21 @@ const POLICY_REASONS = new Set([
 const DENIED_REASONS = new Set([
   "bundle_signer_unpinned",
   "bundle_key_mismatch",
+  "bundle_key_retired",
   "bundle_realm_mismatch",
   "grant_issuer_unpinned",
+  "grant_key_retired",
   "revoke_issuer_unpinned",
+  "revoke_key_retired",
   "grant_target_mismatch",
   "revoke_target_mismatch",
   "announce_signer_unpinned",
+  "announce_key_retired",
+  "announce_key_mismatch",
+  "keyring_pin_mismatch",
+  "keyring_chain_broken",
+  "keyring_active_mismatch",
+  "keyring_realm_unpinned",
 ]);
 
 function mapWireError(err) {
@@ -453,6 +485,7 @@ function mapWireError(err) {
   else if (POLICY_REASONS.has(err.reason)) code = "E_POLICY";
   else if (PROTO_REASONS.has(err.reason)) code = "E_PROTO";
   else if (err.reason === "peer_grant_store_invalid") code = "E_UNAVAILABLE";
+  else if (err.reason === "keyring_invalid" || err.reason === "keyring_unreadable") code = "E_UNAVAILABLE";
   return { code, reason, message: err.message };
 }
 
@@ -488,7 +521,18 @@ function auditRejected({ stateDir, realm, envelope, mode, now, result }) {
   }
 }
 
-function handleBundle({ envelope, bodyBytes: bytes, stateDir, realm, trust, mode, now, sidecar, sidecarError }) {
+function handleBundle({
+  envelope,
+  bodyBytes: bytes,
+  stateDir,
+  realm,
+  trust,
+  mode,
+  now,
+  sidecar,
+  sidecarError,
+  rikKeyring = null,
+}) {
   const sha256 = sha256Hex(bytes);
   const bundle = parseBundle(bytes, {
     localRealm: realm,
@@ -498,6 +542,7 @@ function handleBundle({ envelope, bodyBytes: bytes, stateDir, realm, trust, mode
     maxBytes: WIRE_MAX_BUNDLE_BYTES,
     maxRecords: WIRE_MAX_RECORDS,
     requireSignerIssuer: true,
+    rikKeyring,
   });
   if (bundle.signer_realm !== envelope.from.realm) {
     throw deniedError(
@@ -547,7 +592,43 @@ function handleBundle({ envelope, bodyBytes: bytes, stateDir, realm, trust, mode
     maxRecords: WIRE_MAX_RECORDS,
     requireSignerIssuer: true,
     parsedBundle: bundle,
+    rikKeyring,
   });
+  const counts = planned.counts;
+  const applyRevokes = mode === "enforce-revoke" && bundle.kind === "revoke";
+  if (applyRevokes) {
+    // Local propagation: one atomic store write, then the sidecar tombstone and
+    // the peer-grant audit line. The announcement sidecar itself is persisted
+    // by the caller after this handler returns.
+    if (planned.changed) {
+      savePeerGrantStore(stateDir, realm, planned.store, now);
+    }
+    for (const record of bundle.revokes) {
+      issuer.local_denies[record.grant_id] = { at: now, reason: "revoked" };
+    }
+    appendAudit(stateDir, {
+      at: now,
+      op: "peer-grants.revoke-import",
+      realm,
+      source: "wire",
+      bundle_id: bundle.bundle_id,
+      signer_realm: bundle.signer_realm,
+      bundle_created_at: bundle.created_at,
+      bundle_expires_at: bundle.expires_at,
+      dry_run: false,
+      changed: planned.changed,
+      counts: {
+        grants_added: counts.grants_added,
+        grants_updated: counts.grants_updated,
+        grants_unchanged: counts.grants_unchanged,
+        grants_duplicate: counts.grants_duplicate,
+        revokes_added: counts.revokes_added,
+        revokes_unchanged: counts.revokes_unchanged,
+        revokes_duplicate: counts.revokes_duplicate,
+      },
+      records: planned.plan,
+    });
+  }
   issuer.seen_bundles[bundle.bundle_id] = {
     at: now,
     expires_at: bundle.expires_at,
@@ -555,13 +636,13 @@ function handleBundle({ envelope, bodyBytes: bytes, stateDir, realm, trust, mode
     records: bundle.grants.length + bundle.revokes.length,
     sha256,
   };
-  const counts = planned.counts;
   return {
     state: "accepted",
     code: null,
     detail: {
       mode,
-      decision: "would-apply",
+      decision: applyRevokes ? "applied" : "would-apply",
+      ...(applyRevokes ? { applied: planned.changed } : {}),
       duplicate: false,
       bundle_id: bundle.bundle_id,
       signer_realm: bundle.signer_realm,
@@ -577,7 +658,8 @@ function handleBundle({ envelope, bodyBytes: bytes, stateDir, realm, trust, mode
       records: planned.plan,
     },
     audit: {
-      decision: "would-apply",
+      decision: applyRevokes ? "applied" : "would-apply",
+      ...(applyRevokes ? { applied: planned.changed } : {}),
       bundle_id: bundle.bundle_id,
       signer_realm: bundle.signer_realm,
       bundle_kind: bundle.kind,
@@ -697,8 +779,8 @@ function handleSync({ envelope, parsed, stateDir, realm, mode, now, sidecar, sid
 
 /**
  * Handle one announcement envelope. The caller has already admitted the
- * envelope and recorded its dedup key; this function does not write the
- * confirmed store in observe mode.
+ * envelope and recorded its dedup key; this function writes the confirmed
+ * store only for a revoke bundle in enforce-revoke mode.
  *
  * @returns {{state:"accepted"|"rejected", code:string|null, detail:object}}
  */
@@ -710,8 +792,14 @@ export function handleAnnounceEnvelope({
   trust,
   mode = "observe",
   now,
+  rikKeyring = null,
 }) {
   const at = now;
+  if (!ANNOUNCE_MODES.includes(mode)) {
+    const result = rejectResult("E_UNSUPPORTED", "announce_mode", "unknown announcement mode");
+    auditRejected({ stateDir: announceStateDir, realm, envelope, mode, now: at, result });
+    return { state: result.state, code: result.code, detail: result.detail };
+  }
   if (mode === "off") {
     const result = rejectResult("E_UNSUPPORTED", "announce_disabled", "announcements are disabled in this realm");
     auditRejected({ stateDir: announceStateDir, realm, envelope, mode, now: at, result });
@@ -761,8 +849,28 @@ export function handleAnnounceEnvelope({
   try {
     handled =
       format === SYNC_FORMAT
-        ? handleSync({ envelope, parsed: parseSyncDocument(bytes, { localRealm: realm, trust, now: at }), stateDir, realm, mode, now: at, sidecar, sidecarError })
-        : handleBundle({ envelope, bodyBytes: bytes, stateDir, realm, trust, mode, now: at, sidecar, sidecarError });
+        ? handleSync({
+            envelope,
+            parsed: parseSyncDocument(bytes, { localRealm: realm, trust, now: at, rikKeyring }),
+            stateDir,
+            realm,
+            mode,
+            now: at,
+            sidecar,
+            sidecarError,
+          })
+        : handleBundle({
+            envelope,
+            bodyBytes: bytes,
+            stateDir,
+            realm,
+            trust,
+            mode,
+            now: at,
+            sidecar,
+            sidecarError,
+            rikKeyring,
+          });
   } catch (err) {
     const mapped = mapWireError(err);
     const result = rejectResult(mapped.code, mapped.reason, mapped.message, sidecarWarning ? { warning: sidecarWarning } : {});

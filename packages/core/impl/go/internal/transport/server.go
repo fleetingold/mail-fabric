@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -54,13 +55,18 @@ type ServerOptions struct {
 	// defaults for this process.
 	QuotaLockTimeoutMS int64
 	QuotaLockStaleMS   int64
-	// AnnounceMode is the RIK wire announcement switch: "off" (default) or
-	// "observe". Observe verifies and audits a would-apply plan but never writes
-	// the confirmed peer-grant store. "enforce" is not part of this slice.
+	// AnnounceMode is the RIK wire announcement switch: "off" (default),
+	// "observe" or "enforce-revoke". Observe verifies and audits a would-apply
+	// plan but never writes the confirmed peer-grant store; enforce-revoke
+	// applies verified revoke records only.
 	AnnounceMode string
 	// AnnounceStateDir holds peer-announce.json and the announce audit. It
 	// defaults to StateDir.
 	AnnounceStateDir string
+	// RikKeyringFile optionally enables the M1.3 RIK rotation chain. Absent
+	// means the M1.2 single trust-pin behavior.
+	RikKeyringFile string
+	rikKeyring     *rikKeyring
 	// TLSHandshakeError, when set, receives every failed inbound TLS handshake
 	// (for example an mTLS client rejected for an untrusted or expired
 	// certificate). mTLS rejections happen before the mf hello, so this hook is
@@ -154,6 +160,13 @@ func StartServer(opts ServerOptions) (*Server, string, error) {
 	if opts.Now != nil {
 		now = opts.Now().UTC()
 	}
+	if opts.rikKeyring == nil && opts.RikKeyringFile != "" {
+		keyring, keyringErr := LoadRikKeyringFile(opts.RikKeyringFile, opts.Trust, now)
+		if keyringErr != nil {
+			return nil, "", &Error{Code: "E_UNAVAILABLE", Message: "--rik-keyring: " + keyringErr.Message}
+		}
+		opts.rikKeyring = keyring
+	}
 	policy := DefaultJournalPolicy()
 	switch {
 	case opts.JournalPolicy != nil:
@@ -188,7 +201,7 @@ func StartServer(opts ServerOptions) (*Server, string, error) {
 		StateDir:             gateDir,
 		RequiredCapabilities: opts.RequiredCapabilities,
 		Now:                  gateNow,
-		InboundGrant:         newInboundGrantVerifier(gateDir, opts.Realm, opts.Trust),
+		InboundGrant:         newInboundGrantVerifier(gateDir, opts.Realm, opts.Trust, opts.rikKeyring),
 	})
 	if err != nil {
 		return nil, "", err
@@ -507,7 +520,7 @@ func (s *Server) handleEnvelope(conn net.Conn, raw json.RawMessage, cid string, 
 		if duplicate {
 			return send(AckFrame(admission.MsgID, "duplicate", "", s.opts.Realm, s.opts.Broker, streamID))
 		}
-		result := HandleAnnounceEnvelope(envelopeMap, s.opts.StateDir, s.opts.AnnounceStateDir, s.opts.Realm, s.opts.Trust, s.opts.AnnounceMode, s.now())
+		result := HandleAnnounceEnvelope(envelopeMap, s.opts.StateDir, s.opts.AnnounceStateDir, s.opts.Realm, s.opts.Trust, s.opts.rikKeyring, s.opts.AnnounceMode, s.now())
 		return send(AckFrameDetail(admission.MsgID, result.State, result.Code, s.opts.Realm, s.opts.Broker, streamID, result.Detail))
 	}
 
@@ -671,11 +684,24 @@ func (s *Server) Announce() map[string]any {
 	if mode == "" {
 		mode = "off"
 	}
-	return map[string]any{
+	info := map[string]any{
 		"mode":         mode,
 		"state_dir":    s.opts.AnnounceStateDir,
 		"capabilities": AnnounceCapabilities(mode),
 	}
+	if s.opts.rikKeyring != nil {
+		realms := make([]string, 0, len(s.opts.rikKeyring.Realms))
+		for realm := range s.opts.rikKeyring.Realms {
+			realms = append(realms, realm)
+		}
+		sort.Strings(realms)
+		active := map[string]any{}
+		for _, realm := range realms {
+			active[realm] = s.opts.rikKeyring.Realms[realm].ActiveKeyID
+		}
+		info["keyring"] = map[string]any{"realms": realms, "active": active}
+	}
+	return info
 }
 
 // Policy returns the effective realm mode and advertised capability set for the

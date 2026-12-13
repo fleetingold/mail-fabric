@@ -137,6 +137,7 @@ async function serve(args) {
     throw new Error(`--announce-mode must be ${ANNOUNCE_MODES.join(" or ")}`);
   }
   const announceStateDir = option(args, "--announce-state-dir", stateDir);
+  const rikKeyringFile = option(args, "--rik-keyring", null);
   // Record which mode this process actually ran with, so an enforced realm has
   // an attributable start even when nobody switched it during the run.
   appendAudit(stateDir, {
@@ -165,6 +166,7 @@ async function serve(args) {
     quotaLockStaleMs: integerOption(args, "--quota-lock-stale-ms", undefined),
     announceMode,
     announceStateDir,
+    rikKeyringFile,
   });
   process.stdout.write(
     `MF_TRANSPORT_READY ${JSON.stringify({

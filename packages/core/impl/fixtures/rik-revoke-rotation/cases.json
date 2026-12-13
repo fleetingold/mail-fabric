@@ -1,0 +1,102 @@
+{
+  "format": "mf-rik-rotation-cases/1",
+  "now": "2026-12-13T04:00:00.000Z",
+  "after_overlap": "2026-12-22T04:00:00.000Z",
+  "rollback_now": "2026-12-13T05:00:00.000Z",
+  "realm": "win-b",
+  "trust": "trust.json",
+  "keyrings": {
+    "rotated": "keyring-rotated.json",
+    "rolledback": "keyring-rolledback.json"
+  },
+  "bundles": {
+    "grant_old": "bundle-grant-old.json",
+    "grant_new": "bundle-grant-new.json",
+    "revoke_old": "bundle-revoke-old.json",
+    "revoke_new": "bundle-revoke-new.json"
+  },
+  "cases": [
+    {
+      "id": "rotated-old-overlap",
+      "keyring": "rotated",
+      "bundle": "grant_old",
+      "at": "now",
+      "ok": true
+    },
+    {
+      "id": "rotated-old-expired",
+      "keyring": "rotated",
+      "bundle": "grant_old",
+      "at": "after_overlap",
+      "ok": false,
+      "reason": "bundle_key_retired"
+    },
+    {
+      "id": "rotated-new",
+      "keyring": "rotated",
+      "bundle": "grant_new",
+      "at": "now",
+      "ok": true
+    },
+    {
+      "id": "rotated-new-after-overlap",
+      "keyring": "rotated",
+      "bundle": "grant_new",
+      "at": "after_overlap",
+      "ok": true
+    },
+    {
+      "id": "no-keyring-old",
+      "keyring": null,
+      "bundle": "grant_old",
+      "at": "now",
+      "ok": true
+    },
+    {
+      "id": "no-keyring-new",
+      "keyring": null,
+      "bundle": "grant_new",
+      "at": "now",
+      "ok": false,
+      "reason": "bundle_key_mismatch"
+    },
+    {
+      "id": "rolledback-new-overlap",
+      "keyring": "rolledback",
+      "bundle": "grant_new",
+      "at": "rollback_now",
+      "ok": true
+    },
+    {
+      "id": "rolledback-new-retired",
+      "keyring": "rolledback",
+      "bundle": "grant_new",
+      "at": "after_overlap",
+      "ok": false,
+      "reason": "bundle_key_retired"
+    },
+    {
+      "id": "rolledback-old-active",
+      "keyring": "rolledback",
+      "bundle": "grant_old",
+      "at": "after_overlap",
+      "ok": true
+    },
+    {
+      "id": "rotated-revoke-old-overlap",
+      "keyring": "rotated",
+      "bundle": "revoke_old",
+      "at": "now",
+      "ok": true,
+      "kind": "revoke"
+    },
+    {
+      "id": "rotated-revoke-new",
+      "keyring": "rotated",
+      "bundle": "revoke_new",
+      "at": "now",
+      "ok": true,
+      "kind": "revoke"
+    }
+  ]
+}

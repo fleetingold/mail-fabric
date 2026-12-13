@@ -99,7 +99,7 @@ func TestCrossRealmRIKFixtureParity(t *testing.T) {
 			if now == "" {
 				now = file.Now
 			}
-			decision := verifyInboundGrant(testCase.Envelope, store, storeErr, trust, file.Realm, now)
+			decision := verifyInboundGrant(testCase.Envelope, store, storeErr, trust, nil, file.Realm, now)
 			if decision == nil {
 				t.Fatal("a referenced grant must produce a decision, got nil")
 			}

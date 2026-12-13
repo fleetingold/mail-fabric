@@ -46,6 +46,7 @@ import { createPolicyGate } from "./policy-gate.mjs";
 import { createInboundGrantVerifier } from "./peer-grants.mjs";
 import { createQuotaGate, quotaDecisionMessage, QUOTA_MODES } from "./quota-gate.mjs";
 import { POLICY_MODES } from "../policy.mjs";
+import { loadKeyringFile } from "../rik/keyring.mjs";
 import {
   ANNOUNCE_MODES,
   announceCapabilities,
@@ -148,6 +149,11 @@ export async function startServer({
   // never writes the confirmed peer-grant store.
   announceMode = "off",
   announceStateDir = null,
+  // Optional `mf-rik-keyring/1` (path or already-loaded document). It extends
+  // RIK signature verification from the trust pin to the rotation chain; absent
+  // means the M1.2 single-pin behavior.
+  rikKeyring = null,
+  rikKeyringFile = null,
   now = () => new Date(),
 } = {}) {
   if (binding !== null) {
@@ -171,6 +177,12 @@ export async function startServer({
   if (!ANNOUNCE_MODES.includes(announceMode)) {
     throw new Error(`--announce-mode must be ${ANNOUNCE_MODES.join(" or ")}`);
   }
+  if (rikKeyring !== null && rikKeyringFile !== null) {
+    throw new Error("pass either rikKeyring or rikKeyringFile, not both");
+  }
+  if (rikKeyring === null && rikKeyringFile !== null) {
+    rikKeyring = loadKeyringFile(rikKeyringFile, { trust, now: timestamp(now()) });
+  }
   const announceDir = announceStateDir === null ? stateDir : announceStateDir;
   // The quota gate reads the same local store the `mf-quota`/`quota-cli` commands
   // write, so an operator configures one directory. It is inert in `off`.
@@ -192,7 +204,7 @@ export async function startServer({
     realm,
     stateDir: gateDir,
     requiredCapabilities,
-    inboundGrantVerifier: createInboundGrantVerifier({ stateDir: gateDir, realm, trust, now }),
+    inboundGrantVerifier: createInboundGrantVerifier({ stateDir: gateDir, realm, trust, now, rikKeyring }),
     now,
   });
   // Only a policy-enabled listener may claim policy/1. Advertising it in `off`
@@ -391,6 +403,7 @@ export async function startServer({
             trust,
             mode: announceMode,
             now: timestamp(at),
+            rikKeyring,
           });
           send(
             ackFrame(admitted.msgId, result.state, result.code, {
@@ -578,7 +591,21 @@ export async function startServer({
     tls: material ? serverTlsInfo(material, { clientCaCount: clientCa?.count ?? 0 }) : { active: false },
     policy: { mode: policyMode, capabilities: advertisedCapabilities.slice() },
     quota: { mode: quotaMode, state_dir: quotaDir },
-    announce: { mode: announceMode, state_dir: announceDir, capabilities: announceCapabilities(announceMode) },
+    announce: (() => {
+      const status = {
+        mode: announceMode,
+        state_dir: announceDir,
+        capabilities: announceCapabilities(announceMode),
+      };
+      if (rikKeyring !== null) {
+        const realms = [...rikKeyring.realms.keys()].sort();
+        status.keyring = {
+          realms,
+          active: Object.fromEntries(realms.map((name) => [name, rikKeyring.realms.get(name).activeKeyId])),
+        };
+      }
+      return status;
+    })(),
     journal,
     trust,
     server,

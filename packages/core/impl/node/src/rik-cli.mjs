@@ -4,6 +4,7 @@
 // Commands:
 //   grant-sign | revoke-sign      issuer side: registry -> signed bundle file
 //   grant-import | revoke-import  receiver side: signed bundle file -> store
+//   rotate | rollback             RIK key rotation record + keyring sidecar
 //
 // It reads/writes only `--state-dir`, `--trust`, an explicit RIK seed file and
 // the bundle/output path. No wire, mailbox, DSH state, credential or production
@@ -11,6 +12,7 @@
 // rejection, 3 usage error. Mirrors the Rust `mf-rik` CLI.
 
 import fs from "node:fs";
+import path from "node:path";
 
 import { importBundle, MAX_BUNDLE_BYTES, RikError, sortValue } from "./rik/announce.mjs";
 import {
@@ -20,6 +22,16 @@ import {
   signGrant,
   signRevoke,
 } from "./rik/issuer.mjs";
+import {
+  DEFAULT_OVERLAP_MS,
+  KEYRING_FILE,
+  loadKeyringFile,
+  loadKeyringIfExists,
+  keyringSha256,
+  rollbackKeyring,
+  rotateKeyring,
+  saveKeyring,
+} from "./rik/keyring.mjs";
 import { loadTrustFile } from "./transport/trust.mjs";
 
 const VERSION = "0.1.0-beta.1";
@@ -36,16 +48,61 @@ const COMMON_SIGN = [
   "bundle-id",
   "grant-id",
   "from-principal",
+  "rik-keyring",
   "dry-run",
 ];
 const SELECTOR_FLAGS = ["from-role", "to-realm", "to-role", "topics", "valid-from", "valid-until"];
 const SIGN_GRANT_FLAGS = [...COMMON_SIGN, ...SELECTOR_FLAGS];
 const SIGN_REVOKE_FLAGS = [...COMMON_SIGN];
-const IMPORT_FLAGS = ["state-dir", "realm", "trust", "bundle", "now", "dry-run"];
+const IMPORT_FLAGS = ["state-dir", "realm", "trust", "bundle", "now", "dry-run", "rik-keyring"];
+const ROTATE_FLAGS = [
+  "state-dir",
+  "realm",
+  "trust",
+  "keyring",
+  "old-key",
+  "old-key-id",
+  "new-key",
+  "new-key-id",
+  "now",
+  "overlap-seconds",
+  "dry-run",
+];
+const ROLLBACK_FLAGS = [
+  "state-dir",
+  "realm",
+  "trust",
+  "keyring",
+  "key",
+  "key-id",
+  "to-key",
+  "to-key-id",
+  "now",
+  "overlap-seconds",
+  "dry-run",
+];
 
 const BOOL_FLAGS = new Set(["dry-run"]);
 const COMMON_REQUIRED = ["state-dir", "realm", "trust", "rik-key", "rik-key-id", "out"];
 const IMPORT_REQUIRED = ["state-dir", "realm", "trust", "bundle"];
+const ROTATE_REQUIRED = [
+  "state-dir",
+  "realm",
+  "trust",
+  "old-key",
+  "old-key-id",
+  "new-key",
+  "new-key-id",
+];
+const ROLLBACK_REQUIRED = [
+  "state-dir",
+  "realm",
+  "trust",
+  "key",
+  "key-id",
+  "to-key",
+  "to-key-id",
+];
 
 function usage() {
   const lines = [
@@ -55,13 +112,20 @@ function usage() {
     "             (--grant-id <id> | --from-role <role> --to-realm <realm>",
     "              --to-role <role> --topics a,b --valid-from <ts> --valid-until <ts>)",
     "             [--from-principal <p>] [--now <RFC3339>] [--expires-at <RFC3339>]",
-    "             [--bundle-id bundle-<uuidv7>] [--dry-run]",
+    "             [--bundle-id bundle-<uuidv7>] [--rik-keyring <file>] [--dry-run]",
     "  revoke-sign --state-dir <registry-dir> --realm <issuer> --trust <file>",
     "              --rik-key <seed-file> --rik-key-id <id> --grant-id <id> --out <bundle>",
-    "              [--now <RFC3339>] [--expires-at <RFC3339>] [--bundle-id bundle-<uuidv7>] [--dry-run]",
+    "              [--now <RFC3339>] [--expires-at <RFC3339>] [--bundle-id bundle-<uuidv7>]",
+    "              [--rik-keyring <file>] [--dry-run]",
     "  grant-import --state-dir <dir> --realm <receiver> --trust <file> --bundle <file>",
-    "               [--now <RFC3339>] [--dry-run]",
+    "               [--now <RFC3339>] [--rik-keyring <file>] [--dry-run]",
     "  revoke-import ... (same as grant-import; revoke records)",
+    "  rotate --state-dir <dir> --realm <issuer> --trust <file>",
+    "         --old-key <seed> --old-key-id <id> --new-key <seed> --new-key-id <id>",
+    "         [--keyring <file>] [--now <RFC3339>] [--overlap-seconds N] [--dry-run]",
+    "  rollback --state-dir <dir> --realm <issuer> --trust <file>",
+    "           --key <seed> --key-id <current> --to-key <seed> --to-key-id <prior>",
+    "           [--keyring <file>] [--now <RFC3339>] [--overlap-seconds N] [--dry-run]",
     "  --version",
   ];
   process.stderr.write(`${lines.join("\n")}\n`);
@@ -162,6 +226,10 @@ function runSign(command, argv) {
   }
   const now = canonicalTime(parsed.values.now ?? new Date().toISOString(), "now");
   const trust = loadTrustFile(parsed.values.trust);
+  const rikKeyring =
+    parsed.values["rik-keyring"] === undefined
+      ? null
+      : loadKeyringFile(parsed.values["rik-keyring"], { trust, now });
   const key = loadRikKey(parsed.values["rik-key"], parsed.values["rik-key-id"]);
   const options = {
     stateDir: parsed.values["state-dir"],
@@ -176,6 +244,7 @@ function runSign(command, argv) {
     grantId,
     selector,
     fromPrincipal: parsed.values["from-principal"],
+    rikKeyring,
   };
   return { value: command === "grant-sign" ? signGrant(options) : signRevoke(options) };
 }
@@ -189,6 +258,10 @@ function runImport(command, argv) {
   }
   const now = canonicalTime(parsed.values.now ?? new Date().toISOString(), "now");
   const trust = loadTrustFile(parsed.values.trust);
+  const keyring =
+    parsed.values["rik-keyring"] === undefined
+      ? null
+      : loadKeyringFile(parsed.values["rik-keyring"], { trust, now });
   const raw = readBundle(parsed.values.bundle);
   return {
     value: importBundle({
@@ -199,8 +272,100 @@ function runImport(command, argv) {
       raw,
       now,
       dryRun: parsed.bools.has("dry-run"),
+      rikKeyring: keyring,
     }),
   };
+}
+
+function keyringFile(parsed) {
+  return parsed.values.keyring ?? path.join(parsed.values["state-dir"], KEYRING_FILE);
+}
+
+function overlapSeconds(parsed) {
+  const raw = parsed.values["overlap-seconds"];
+  if (raw === undefined) return DEFAULT_OVERLAP_MS / 1000;
+  if (!/^[0-9]+$/.test(raw)) {
+    throw new RikError("E_PROTO", "overlap_invalid", "--overlap-seconds must be a positive integer");
+  }
+  const seconds = Number(raw);
+  if (!Number.isSafeInteger(seconds) || seconds < 1) {
+    throw new RikError("E_PROTO", "overlap_invalid", "--overlap-seconds must be a positive integer");
+  }
+  return seconds;
+}
+
+function rotationOutput({ parsed, now, document, rotation, dryRun }) {
+  return {
+    ok: true,
+    dry_run: dryRun,
+    written: !dryRun,
+    realm: parsed.values.realm,
+    keyring: keyringFile(parsed),
+    active_key_id: document.realms[parsed.values.realm].active_key_id,
+    rotated_at: now,
+    overlap_until: rotation.overlap_until,
+    rotation,
+    keyring_sha256: keyringSha256(document),
+  };
+}
+
+function runRotate(argv) {
+  const parsed = parseArgs(argv, ROTATE_FLAGS);
+  if (parsed.error) return { usage: parsed.error };
+  for (const name of ROTATE_REQUIRED) {
+    const required = requireFlag(parsed, name);
+    if (required.error) return { usage: required.error };
+  }
+  const now = canonicalTime(parsed.values.now ?? new Date().toISOString(), "now");
+  const trust = loadTrustFile(parsed.values.trust);
+  const file = keyringFile(parsed);
+  const document = loadKeyringIfExists(file, { trust, now });
+  const oldKey = loadRikKey(parsed.values["old-key"], parsed.values["old-key-id"]);
+  const newKey = loadRikKey(parsed.values["new-key"], parsed.values["new-key-id"]);
+  const overlapUntil = new Date(Date.parse(now) + overlapSeconds(parsed) * 1000).toISOString();
+  const { document: next, rotation } = rotateKeyring({
+    document,
+    trust,
+    realm: parsed.values.realm,
+    oldKey,
+    newKey,
+    now,
+    overlapUntil,
+  });
+  const dryRun = parsed.bools.has("dry-run");
+  if (!dryRun) saveKeyring(file, next);
+  return { value: rotationOutput({ parsed, now, document: next, rotation, dryRun }) };
+}
+
+function runRollback(argv) {
+  const parsed = parseArgs(argv, ROLLBACK_FLAGS);
+  if (parsed.error) return { usage: parsed.error };
+  for (const name of ROLLBACK_REQUIRED) {
+    const required = requireFlag(parsed, name);
+    if (required.error) return { usage: required.error };
+  }
+  const now = canonicalTime(parsed.values.now ?? new Date().toISOString(), "now");
+  const trust = loadTrustFile(parsed.values.trust);
+  const file = keyringFile(parsed);
+  const document = loadKeyringIfExists(file, { trust, now });
+  if (document === null) {
+    throw new RikError("E_POLICY", "keyring_missing", "rollback requires an existing keyring");
+  }
+  const currentKey = loadRikKey(parsed.values.key, parsed.values["key-id"]);
+  const targetKey = loadRikKey(parsed.values["to-key"], parsed.values["to-key-id"]);
+  const overlapUntil = new Date(Date.parse(now) + overlapSeconds(parsed) * 1000).toISOString();
+  const { document: next, rotation } = rollbackKeyring({
+    document,
+    trust,
+    realm: parsed.values.realm,
+    currentKey,
+    targetKey,
+    now,
+    overlapUntil,
+  });
+  const dryRun = parsed.bools.has("dry-run");
+  if (!dryRun) saveKeyring(file, next);
+  return { value: rotationOutput({ parsed, now, document: next, rotation, dryRun }) };
 }
 
 function main(argv) {
@@ -223,6 +388,10 @@ function main(argv) {
       result = runSign(command, rest);
     } else if (command === "grant-import" || command === "revoke-import") {
       result = runImport(command, rest);
+    } else if (command === "rotate") {
+      result = runRotate(rest);
+    } else if (command === "rollback") {
+      result = runRollback(rest);
     } else {
       process.stderr.write(`unknown command: ${command}\n`);
       usage();

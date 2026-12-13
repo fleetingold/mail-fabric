@@ -347,7 +347,7 @@ func TestWireAnnounceStateDirSeparateFromStore(t *testing.T) {
 	}
 	storeDir := t.TempDir()
 	announceDir := t.TempDir()
-	result := HandleAnnounceEnvelope(envelope, storeDir, announceDir, document.Realm, trust, "observe", now)
+	result := HandleAnnounceEnvelope(envelope, storeDir, announceDir, document.Realm, trust, nil, "observe", now)
 	if result.State != "accepted" {
 		t.Fatalf("state = %s", result.State)
 	}
@@ -402,7 +402,7 @@ func TestWireSyncRejectsTamperedSignature(t *testing.T) {
 	decoded[0] ^= 0x01
 	sig["value"] = base64.RawURLEncoding.EncodeToString(decoded)
 	tampered, _ := json.Marshal(root)
-	if _, wireErr := parseWireSyncDocument(tampered, document.Realm, trust, now); wireErr == nil {
+	if _, wireErr := parseWireSyncDocument(tampered, document.Realm, trust, nil, now); wireErr == nil {
 		t.Fatalf("tampered sync document was accepted")
 	} else if code, reason := mapWireError(wireErr); code != "E_SIGNATURE" || reason != "announce_signature_invalid" {
 		t.Fatalf("tampered sync error = %s/%s", code, reason)

@@ -1,7 +1,7 @@
 package transport
 
-// RIK wire receive side: `topic=peer` announcements (observe only in this
-// slice). Mirrors node/src/rik/wire.mjs.
+// RIK wire receive side: `topic=peer` announcements (observe / enforce-revoke).
+// Mirrors node/src/rik/wire.mjs.
 //
 // A control message is a normal mf/0 envelope whose `body` is the JSON text of
 // either `mf-rik-bundle/1` or `mf-rik-sync/1`. The envelope signature only
@@ -13,8 +13,12 @@ package transport
 //     (`peer-announce.json` seen_bundles) and record (confirmed store plan);
 //   - in observe mode writes only the sidecar and the audit line, never the
 //     confirmed `peer-grants.json`;
+//   - in enforce-revoke mode applies verified REVOKE records atomically to
+//     `peer-grants.json` + `local_denies`; grants stay would-apply;
 //   - rejects relay bundles (signer_realm != record issuer) and every wire
 //     document over the 512 KiB / 256-record wire limits;
+//   - verifies RIK signatures against the trust pin plus the optional
+//     `mf-rik-keyring/1` rotation chain (old keys only inside their overlap);
 //   - handles the minimal `mf-rik-sync/1` digest/manifest/request/complete set.
 //
 // It does not send anything, does not import grants into the store, never holds
@@ -23,7 +27,6 @@ package transport
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -47,9 +50,9 @@ const (
 	SeenBundlesLimit  = 100000
 )
 
-// AnnounceModes are the modes this slice implements. `enforce` is deliberately
-// absent: importing into the confirmed store is the next slice.
-var AnnounceModes = []string{"off", "observe"}
+// AnnounceModes are the modes this slice implements. `enforce-revoke` applies
+// verified revoke records only; grants stay observe-only (full enforce is S3).
+var AnnounceModes = []string{"off", "observe", "enforce-revoke"}
 
 var (
 	wireBundleIDRE = regexp.MustCompile(`^bundle-[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
@@ -463,27 +466,7 @@ func wireBundleArray(root map[string]any, key string) ([]any, *rikWireError) {
 	return value, nil
 }
 
-func verifyWireSignature(pinned *realmTrust, body map[string]any, sig map[string]any) bool {
-	if pinned == nil {
-		return false
-	}
-	keyID, _ := wireString(sig["key_id"])
-	if keyID != pinned.rikKeyID {
-		return false
-	}
-	value, _ := wireString(sig["value"])
-	signature, err := decodeBase64URL(value, ed25519.SignatureSize)
-	if err != nil {
-		return false
-	}
-	canonical, err := CanonicalizeJSON(body)
-	if err != nil {
-		return false
-	}
-	return ed25519.Verify(pinned.rikPub, canonical, signature)
-}
-
-func parseWireBundle(raw []byte, localRealm string, trust *TrustStore, now time.Time) (*wireBundle, *rikWireError) {
+func parseWireBundle(raw []byte, localRealm string, trust *TrustStore, keyring *rikKeyring, now time.Time) (*wireBundle, *rikWireError) {
 	if len(raw) > WireMaxBundle {
 		return nil, wireProto("bundle_too_large", "bundle is larger than the wire limit")
 	}
@@ -570,15 +553,13 @@ func parseWireBundle(raw []byte, localRealm string, trust *TrustStore, now time.
 	if signer == nil {
 		return nil, wireDenied("bundle_signer_unpinned", "bundle signer realm is not pinned")
 	}
-	if keyID, _ := wireString(sig["key_id"]); keyID != signer.rikKeyID {
-		return nil, wireDenied("bundle_key_mismatch", "bundle.sig.key_id is not the pinned RIK")
+	signerAccepted, keyringErr := acceptedRikKeys(keyring, trust, signerRealm, now)
+	if keyringErr != nil {
+		return nil, keyringErr
 	}
-	body := make(map[string]any, len(wireBundleBodyKeys))
-	for _, key := range wireBundleBodyKeys {
-		body[key] = root[key]
-	}
-	if !verifyWireSignature(signer, body, sig) {
-		return nil, wireDenied("bundle_signature_invalid", "bundle Ed25519 signature verification failed")
+	signerKnown := knownRikKeys(keyring, trust, signerRealm)
+	if problem := rikSignatureProblem(signerAccepted, signerKnown, root, wireBundleBodyKeys, "bundle_key_mismatch", "bundle_key_retired", "bundle_signature_invalid"); problem != "" {
+		return nil, wireDenied(problem, "bundle signature key is not accepted")
 	}
 
 	bundle := &wireBundle{
@@ -606,8 +587,13 @@ func parseWireBundle(raw []byte, localRealm string, trust *TrustStore, now time.
 		if pinned == nil {
 			return nil, wireDenied("grant_issuer_unpinned", "grant issuer realm is not pinned")
 		}
-		if !verifyPeerSignature(pinned, record, peerGrantBodyKeys) {
-			return nil, wireDenied("grant_signature_invalid", "grant record Ed25519 signature verification failed")
+		grantAccepted, keyringErr := acceptedRikKeys(keyring, trust, fromRealm, now)
+		if keyringErr != nil {
+			return nil, keyringErr
+		}
+		grantKnown := knownRikKeys(keyring, trust, fromRealm)
+		if problem := rikSignatureProblem(grantAccepted, grantKnown, record, peerGrantBodyKeys, "grant_signature_invalid", "grant_key_retired", "grant_signature_invalid"); problem != "" {
+			return nil, wireDenied(problem, "grant record signature is not accepted")
 		}
 		validUntil, ok := canonicalTimestamp(record["valid_until"])
 		if !ok {
@@ -650,8 +636,13 @@ func parseWireBundle(raw []byte, localRealm string, trust *TrustStore, now time.
 		if pinned == nil {
 			return nil, wireDenied("revoke_issuer_unpinned", "revoke issuer realm is not pinned")
 		}
-		if !verifyPeerSignature(pinned, record, peerRevokeBodyKeys) {
-			return nil, wireDenied("revoke_signature_invalid", "revoke record Ed25519 signature verification failed")
+		revokeAccepted, keyringErr := acceptedRikKeys(keyring, trust, fromRealm, now)
+		if keyringErr != nil {
+			return nil, keyringErr
+		}
+		revokeKnown := knownRikKeys(keyring, trust, fromRealm)
+		if problem := rikSignatureProblem(revokeAccepted, revokeKnown, record, peerRevokeBodyKeys, "revoke_signature_invalid", "revoke_key_retired", "revoke_signature_invalid"); problem != "" {
+			return nil, wireDenied(problem, "revoke record signature is not accepted")
 		}
 		revokedAt, ok := canonicalTimestamp(record["revoked_at"])
 		if !ok {
@@ -879,7 +870,7 @@ type wireSync struct {
 	Bundles     []wireSyncBundle
 }
 
-func parseWireSyncDocument(raw []byte, localRealm string, trust *TrustStore, now time.Time) (*wireSync, *rikWireError) {
+func parseWireSyncDocument(raw []byte, localRealm string, trust *TrustStore, keyring *rikKeyring, now time.Time) (*wireSync, *rikWireError) {
 	if len(raw) > WireMaxBundle {
 		return nil, wireProto("announce_too_large", "sync document is too large")
 	}
@@ -985,15 +976,13 @@ func parseWireSyncDocument(raw []byte, localRealm string, trust *TrustStore, now
 	if signer == nil {
 		return nil, wireDenied("announce_signer_unpinned", "sync signer realm is not pinned")
 	}
-	if keyID, _ := wireString(sig["key_id"]); keyID != signer.rikKeyID {
-		return nil, wireDenied("announce_signature_invalid", "sync sig.key_id is not the pinned RIK")
+	signerAccepted, keyringErr := acceptedRikKeys(keyring, trust, signerRealm, now)
+	if keyringErr != nil {
+		return nil, keyringErr
 	}
-	body := make(map[string]any, len(wireSyncBodyKeys))
-	for _, key := range wireSyncBodyKeys {
-		body[key] = root[key]
-	}
-	if !verifyWireSignature(signer, body, sig) {
-		return nil, wireDenied("announce_signature_invalid", "sync Ed25519 signature verification failed")
+	signerKnown := knownRikKeys(keyring, trust, signerRealm)
+	if problem := rikSignatureProblem(signerAccepted, signerKnown, root, wireSyncBodyKeys, "announce_signature_invalid", "announce_key_retired", "announce_signature_invalid"); problem != "" {
+		return nil, wireDenied(problem, "sync signature key is not accepted")
 	}
 	return &wireSync{
 		SyncID:      syncID,
@@ -1022,13 +1011,18 @@ var wirePolicyReasons = map[string]bool{
 	"bundle_expired": true, "bundle_not_yet_valid": true, "bundle_id_conflict": true,
 	"bundle_relay_unsupported": true, "bundle_scope": true, "grant_expired": true,
 	"grant_revoked": true, "revoke_not_yet_valid": true, "grant_revoke_binding_mismatch": true,
-	"revoke_binding_mismatch": true, "revoke_conflict": true,
+	"revoke_binding_mismatch": true, "revoke_conflict": true, "rotation_not_yet_valid": true,
 }
 
 var wireDeniedReasons = map[string]bool{
-	"bundle_signer_unpinned": true, "bundle_key_mismatch": true, "bundle_realm_mismatch": true,
-	"grant_issuer_unpinned": true, "revoke_issuer_unpinned": true,
-	"grant_target_mismatch": true, "revoke_target_mismatch": true, "announce_signer_unpinned": true,
+	"bundle_signer_unpinned": true, "bundle_key_mismatch": true, "bundle_key_retired": true,
+	"bundle_realm_mismatch": true,
+	"grant_issuer_unpinned": true, "grant_key_retired": true,
+	"revoke_issuer_unpinned": true, "revoke_key_retired": true,
+	"grant_target_mismatch": true, "revoke_target_mismatch": true,
+	"announce_signer_unpinned": true, "announce_key_retired": true,
+	"keyring_pin_mismatch": true, "keyring_chain_broken": true,
+	"keyring_active_mismatch": true, "keyring_realm_unpinned": true,
 }
 
 func mapWireError(err *rikWireError) (string, string) {
@@ -1038,7 +1032,7 @@ func mapWireError(err *rikWireError) (string, string) {
 		reason = "record_signature_invalid"
 	}
 	switch {
-	case reason == "bundle_signature_invalid" || reason == "announce_signature_invalid" || reason == "record_signature_invalid":
+	case reason == "bundle_signature_invalid" || reason == "announce_signature_invalid" || reason == "record_signature_invalid" || reason == "rotation_signature_invalid":
 		code = "E_SIGNATURE"
 	case wireDeniedReasons[reason]:
 		code = "E_REALM_DENIED"
@@ -1046,7 +1040,7 @@ func mapWireError(err *rikWireError) (string, string) {
 		code = "E_POLICY"
 	case wireProtoReasons[reason]:
 		code = "E_PROTO"
-	case reason == "peer_grant_store_invalid":
+	case reason == "peer_grant_store_invalid" || reason == "keyring_invalid" || reason == "keyring_unreadable":
 		code = "E_UNAVAILABLE"
 	}
 	return code, reason
@@ -1139,8 +1133,20 @@ func auditAnnounceRejected(announceStateDir, realm, mode, now string, envelope m
 // HandleAnnounceEnvelope handles one announcement envelope. The caller has
 // already admitted the envelope and recorded its dedup key; this function does
 // not write the confirmed store in observe mode.
-func HandleAnnounceEnvelope(envelope map[string]any, stateDir, announceStateDir, realm string, trust *TrustStore, mode string, now time.Time) *AnnounceResult {
+func HandleAnnounceEnvelope(envelope map[string]any, stateDir, announceStateDir, realm string, trust *TrustStore, keyring *rikKeyring, mode string, now time.Time) *AnnounceResult {
 	at := timestamp(now)
+	validMode := false
+	for _, candidate := range AnnounceModes {
+		if mode == candidate {
+			validMode = true
+			break
+		}
+	}
+	if !validMode {
+		result := wireReject("E_UNSUPPORTED", "announce_mode", "unknown announcement mode", nil)
+		auditAnnounceRejected(announceStateDir, realm, mode, at, envelope, result)
+		return result
+	}
 	if mode == "off" {
 		result := wireReject("E_UNSUPPORTED", "announce_disabled", "announcements are disabled in this realm", nil)
 		auditAnnounceRejected(announceStateDir, realm, mode, at, envelope, result)
@@ -1175,7 +1181,7 @@ func HandleAnnounceEnvelope(envelope map[string]any, stateDir, announceStateDir,
 	}
 
 	if format == SyncFormat {
-		parsed, wireErr := parseWireSyncDocument(bytes, realm, trust, now)
+		parsed, wireErr := parseWireSyncDocument(bytes, realm, trust, keyring, now)
 		if wireErr != nil {
 			code, reason := mapWireError(wireErr)
 			result := wireReject(code, reason, wireErr.Message, nil)
@@ -1185,7 +1191,7 @@ func HandleAnnounceEnvelope(envelope map[string]any, stateDir, announceStateDir,
 		return handleAnnounceSync(envelope, parsed, stateDir, announceStateDir, realm, mode, at, now, sidecar, sidecarErr)
 	}
 
-	bundle, wireErr := parseWireBundle(bytes, realm, trust, now)
+	bundle, wireErr := parseWireBundle(bytes, realm, trust, keyring, now)
 	if wireErr != nil {
 		code, reason := mapWireError(wireErr)
 		result := wireReject(code, reason, wireErr.Message, nil)
@@ -1228,12 +1234,40 @@ func HandleAnnounceEnvelope(envelope map[string]any, stateDir, announceStateDir,
 		}}
 	}
 
-	_, counts, plan, changed, planErr := planWireBundle(bundle, stateDir, realm)
+	store, counts, plan, changed, planErr := planWireBundle(bundle, stateDir, realm)
 	if planErr != nil {
 		code, reason := mapWireError(planErr)
 		result := wireReject(code, reason, planErr.Message, nil)
 		auditAnnounceRejected(announceStateDir, realm, mode, at, envelope, result)
 		return result
+	}
+	applyRevokes := mode == "enforce-revoke" && bundle.Kind == "revoke"
+	if applyRevokes {
+		if changed {
+			if err := savePeerGrantStore(stateDir, realm, store, at); err != nil {
+				code, reason := mapWireError(err)
+				result := wireReject(code, reason, err.Message, nil)
+				auditAnnounceRejected(announceStateDir, realm, mode, at, envelope, result)
+				return result
+			}
+		}
+		for _, record := range bundle.Revokes {
+			grantID, _ := wireString(record["grant_id"])
+			issuer.LocalDenies[grantID] = &localDeny{At: at, Reason: "revoked"}
+		}
+		peerAudit := map[string]any{
+			"at": at, "op": "peer-grants.revoke-import", "realm": realm, "source": "wire",
+			"bundle_id": bundle.BundleID, "signer_realm": bundle.SignerRealm,
+			"bundle_created_at": bundle.CreatedAt, "bundle_expires_at": bundle.ExpiresAt,
+			"dry_run": false, "changed": changed,
+			"counts": wireCountsMap(counts), "records": wirePlanMaps(plan),
+		}
+		if err := appendPeerGrantAudit(stateDir, peerAudit); err != nil {
+			code, reason := mapWireError(err)
+			result := wireReject(code, reason, err.Message, nil)
+			auditAnnounceRejected(announceStateDir, realm, mode, at, envelope, result)
+			return result
+		}
 	}
 	issuer.SeenBundles[bundle.BundleID] = &seenBundle{
 		At:        at,
@@ -1248,12 +1282,19 @@ func HandleAnnounceEnvelope(envelope map[string]any, stateDir, announceStateDir,
 		auditAnnounceRejected(announceStateDir, realm, mode, at, envelope, result)
 		return result
 	}
+	decision := "would-apply"
+	if applyRevokes {
+		decision = "applied"
+	}
 	entry := map[string]any{
 		"at": at, "op": "peer-announce.received", "realm": realm, "mode": mode,
 		"envelope_id": envelope["id"], "signer_realm": fromRealm,
-		"decision": "would-apply", "bundle_id": bundle.BundleID, "bundle_kind": bundle.Kind,
+		"decision": decision, "bundle_id": bundle.BundleID, "bundle_kind": bundle.Kind,
 		"bundle_expires_at": bundle.ExpiresAt, "sha256": hash, "changed": changed,
 		"counts": wireCountsMap(counts), "records": wirePlanMaps(plan),
+	}
+	if applyRevokes {
+		entry["applied"] = changed
 	}
 	if sidecarErr == "invalid" {
 		entry["warning"] = "announce_sidecar_corrupt"
@@ -1262,11 +1303,15 @@ func HandleAnnounceEnvelope(envelope map[string]any, stateDir, announceStateDir,
 		code, reason := mapWireError(err.(*rikWireError))
 		return wireReject(code, reason, err.Error(), nil)
 	}
-	return &AnnounceResult{State: "accepted", Detail: map[string]any{
-		"mode": mode, "decision": "would-apply", "duplicate": false,
+	detail := map[string]any{
+		"mode": mode, "decision": decision, "duplicate": false,
 		"bundle_id": bundle.BundleID, "signer_realm": bundle.SignerRealm, "sha256": hash,
 		"changed": changed, "counts": wireCountsMap(counts), "records": wirePlanMaps(plan),
-	}}
+	}
+	if applyRevokes {
+		detail["applied"] = changed
+	}
+	return &AnnounceResult{State: "accepted", Detail: detail}
 }
 
 func handleAnnounceSync(envelope map[string]any, parsed *wireSync, stateDir, announceStateDir, realm, mode, at string, now time.Time, sidecar *announceSidecar, sidecarErr string) *AnnounceResult {

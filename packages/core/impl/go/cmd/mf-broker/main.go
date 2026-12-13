@@ -23,7 +23,7 @@ func usage() {
   manifest
   conformance
   boundary-check --config <file>
-  transport-serve --listen tcp://127.0.0.1:<port>|tls://127.0.0.1:<port>|ws://127.0.0.1:<port>/mf|wss://127.0.0.1:<port>/mf|quic://127.0.0.1:<port>|pipe://<name>|unix://<path> --trust <file> --state-dir <dir> [--realm <realm>] [--policy-mode <off|observe|enforce>] [--quota-mode <off|enforce> [--quota-state-dir <dir>]] [--announce-mode <off|observe> [--announce-state-dir <dir>]] [--tls --tls-cert <pem> --tls-key <pem> [--tls-client-ca <pem>]] [--journal-policy <file>]
+  transport-serve --listen tcp://127.0.0.1:<port>|tls://127.0.0.1:<port>|ws://127.0.0.1:<port>/mf|wss://127.0.0.1:<port>/mf|quic://127.0.0.1:<port>|pipe://<name>|unix://<path> --trust <file> --state-dir <dir> [--realm <realm>] [--policy-mode <off|observe|enforce>] [--quota-mode <off|enforce> [--quota-state-dir <dir>]] [--announce-mode <off|observe|enforce-revoke> [--announce-state-dir <dir>] [--rik-keyring <file>]] [--tls --tls-cert <pem> --tls-key <pem> [--tls-client-ca <pem>]] [--journal-policy <file>]
   transport-policy-mode --state-dir <dir> --realm <realm> --mode <off|observe|enforce> --actor <rik-key-id> [--trust <file>] [--policy-mode <default>] [--now <RFC3339>] [--apply]
   transport-send --endpoint <endpoint> --envelope-file <file> [--handshake-only] [--state-dir <dir>] [--realm <realm>] [--policy-mode <off|observe|enforce>] [--quota-mode <off|enforce> [--quota-state-dir <dir>]] [--tls] [--tls-ca <pem>] [--tls-server-name <name>] [--tls-client-cert <pem> --tls-client-key <pem>]
   transport-deliver --endpoint <endpoint> --envelope-file <file> --state-dir <dir> [--realm <realm>] [--policy-mode <off|observe|enforce>] [--quota-mode <off|enforce> [--quota-state-dir <dir>]] [--tls] [--tls-ca <pem>] [--tls-server-name <name>] [--tls-client-cert <pem> --tls-client-key <pem>]
@@ -299,10 +299,11 @@ func serve(args []string) {
 		}
 	}
 	if !validAnnounce {
-		fmt.Fprintln(os.Stderr, "transport-serve: --announce-mode must be off or observe")
+		fmt.Fprintln(os.Stderr, "transport-serve: --announce-mode must be off, observe or enforce-revoke")
 		os.Exit(3)
 	}
 	announceStateDir := argValue(args, "--announce-state-dir", stateDir)
+	rikKeyring := argValue(args, "--rik-keyring", "")
 	server, endpoint, err := transport.StartServer(transport.ServerOptions{
 		Listen:             argValue(args, "--listen", "tcp://127.0.0.1:0"),
 		TrustFile:          argValue(args, "--trust", ""),
@@ -320,6 +321,7 @@ func serve(args []string) {
 		QuotaLockStaleMS:   int64(quotaLockStale),
 		AnnounceMode:       announceMode,
 		AnnounceStateDir:   announceStateDir,
+		RikKeyringFile:     rikKeyring,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "transport-serve: %v\n", err)
