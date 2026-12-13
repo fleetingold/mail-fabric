@@ -60,8 +60,8 @@ test host:
 | Run id | `m52b-20261214-standby-drill-committed` |
 | Commit | `0945781c447e6fe3f358aa5f502d5820a87596dc` |
 | Report SHA-256 | `4938e5c37e427766238f41bf09ca030a4c45d2aa30ac294cb890f82dcd0f8f87` |
-| Evidence | `%USERPROFILE%\obs\evidence\m52b-cold-standby-drill-20261214\<run-id>\` |
-| Run state | `%USERPROFILE%\AppData\Local\mf-cold-standby-drill\runs\<run-id>\` |
+| Evidence | `<user-profile>\obs\evidence\m52b-cold-standby-drill-20261214\<run-id>\` |
+| Run state | `<user-profile>\AppData\Local\mf-cold-standby-drill\runs\<run-id>\` |
 
 The run id, report hash and full check list are in `drill.json` and `MANIFEST.md` under the
 evidence directory. RTO is a single-host measurement, not an SLO.
@@ -115,7 +115,7 @@ production/DSH path.
 
 - Code: remove the worktree/branch and revert this slice; the drill is additive.
 - Test state: stop drill brokers (the script does this in `finally`), then remove
-  `%USERPROFILE%\AppData\Local\mf-cold-standby-drill` and, after review, the evidence
+  `<user-profile>\AppData\Local\mf-cold-standby-drill` and, after review, the evidence
   directory. These are test-only paths.
 - A real restore rollback: stop the standby, preserve its state directory, restore the last
   verified backup into a clean directory; never run two writers. Retention deletions are
