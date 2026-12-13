@@ -28,7 +28,8 @@ predates those steps. F-05 is therefore narrowed to the audit-base/public-HEAD m
   Evidence: `$HOME/obs/evidence/m42-audit-20261214/`. L3 and QUIC interop were not re-run.
 - Did not access production, DSH, live mailboxes, private keys, npm or any public setting.
 - Severity is the owner's ranking for **public-beta readiness**, not a CVSS score:
-  `P0` = must close before the public switch; `P1` = must fix or explicitly accept before the audit;
+  `P0` = must close before any public release/artifact publication (the repository is public, but no
+  signed public release has been produced); `P1` = must fix or explicitly accept before the audit;
   `P2` = hardening/assurance; `P3` = documentation/nice-to-have.
 
 ## 2. Negative checklist
@@ -123,7 +124,7 @@ cryptographically distinguishes it.
 
 **Recommendation (owner action).** For a public release, provision `RELEASE_PROVENANCE_KEY`, set
 `MF_REQUIRE_SIGNED_RELEASE=true`, publish the verification public key, and make the workflow fail
-closed for `v*` tag pushes whenever the signature is absent. Keep the unsigned path only for a
+closed for `v*` tag pushes whenever the signature is absent. Keep the unsigned path only for an
 explicitly named internal candidate (e.g. a separate workflow/input), not for tag releases. Also
 decide whether the solo-owner release environment (`can_admins_bypass:true`, self-review allowed) is
 acceptable; if not, add a second reviewer or a non-bypassable rule.
