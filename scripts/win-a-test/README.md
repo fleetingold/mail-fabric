@@ -10,7 +10,7 @@ This directory is a self-contained, loopback-only test realm for exercising the 
 
 ## What it creates (all outside the repository)
 
-Default runtime root: `%USERPROFILE%\AppData\Local\mf-win-a-test\` (the harness prefers
+Default runtime root: `<user-profile>\AppData\Local\mf-win-a-test\` (the harness prefers
 `USERPROFILE` over `LOCALAPPDATA`, because an elevated/service host can inherit a
 `systemprofile` `LOCALAPPDATA`). Each run gets a timestamped `runs\<run-id>\` directory
 and a separate `evidence\<run-id>\` directory.
