@@ -286,6 +286,17 @@ test("switching back to observe stops applying new revokes but keeps the applied
   });
 });
 
+test("epoch rollback is still rejected in enforce-revoke mode", (t) => {
+  const dir = tempDir(t);
+  seedStore(dir, "store-valid.json");
+  const before = fs.readFileSync(path.join(dir, "peer-grants.json"));
+  const result = handle(readJson("envelope-grant-epoch6.json"), dir);
+  assert.equal(result.state, "rejected");
+  assert.equal(result.code, "E_FENCE_STALE");
+  assert.equal(result.detail.reason, "grant_epoch_rollback");
+  assert.deepEqual(fs.readFileSync(path.join(dir, "peer-grants.json")), before);
+});
+
 test("loopback: enforce-revoke applies a real envelope end to end", async (t) => {
   const dir = tempDir(t);
   seedStore(dir, "store-valid.json");
