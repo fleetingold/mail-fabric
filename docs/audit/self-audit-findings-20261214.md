@@ -3,13 +3,29 @@
 Date: 2026-12-14. Base: `0c904df0e687c584c8ad52d74d2cbbec9d3b7707`.
 Status: **self-assessment**, not an independent audit. Findings are inputs to the audit, not audit conclusions.
 
+## 0. Correction log (2026-12-14 03:21 +08:00)
+
+The owner corrected the public-repository facts after the first WIP commit. The following claims were
+removed or re-scoped; the rest of this file uses the current public state.
+
+| Superseded claim | Current fact | Evidence |
+|---|---|---|
+| F-04 "public settings not enabled" | repository is public; branch protection (7 required checks), secret scanning + push protection, release environment reviewer and Dependabot are enabled per owner remote verify PASS | owner mail 2026-12-14 03:21; API `environments/release`; unauthenticated protection/secret APIs return 401 |
+| F-05 "release workflow never ran" | beta.1 release workflow ran: run `49119908882` success (`workflow_dispatch --ref tag`, head `542204b`, 2026-12-13 14:12Z); the tag-push defect was fixed by PR #2 (`f9cffa5`) | GitHub API run/jobs/pull/2 |
+| "remote missing" / "master absent" | local `master` is 16 commits ahead; `origin/master` is intact at `e32479a`; `0c904df` is simply unpushed | refs API + local `rev-list` |
+
+The current workflow (with M4.1 provenance/signing) has **not** been run on GitHub; the beta.1 run
+predates those steps. F-05 is therefore narrowed to the audit-base/public-HEAD mismatch, not "no run".
+
 ## 1. Method and limits
 
 - Read the frozen protocol, transport profile, policy/RIK/quota/journal/release design docs and the
   security policy at the base commit.
 - Inspected the Node/Go/Rust admission, TLS, ACL, policy, quota, journal and release code paths.
-- Did **not** run the full test matrix for this WIP; the auditor must reproduce every claim.
-  (The M4.1 document reports `npm run check` PASS, 226 tests; Go/Rust green; that is a source claim.)
+- Re-ran the local gates on 2026-12-14 03:20-03:24 +08:00 at worktree HEAD `a2d3d1d` (docs-only on top
+  of `0c904df`; code tree identical): `npm run check` PASS (274 tests: 273 pass / 1 skip), release
+  tests 26/26, Go vet/test/build exit 0, Rust 162 tests passed / 0 failed, Rust release build exit 0.
+  Evidence: `$HOME/obs/evidence/m42-audit-20261214/`. L3 and QUIC interop were not re-run.
 - Did not access production, DSH, live mailboxes, private keys, npm or any public setting.
 - Severity is the owner's ranking for **public-beta readiness**, not a CVSS score:
   `P0` = must close before the public switch; `P1` = must fix or explicitly accept before the audit;
@@ -43,8 +59,8 @@ Each row asks "what could go wrong, and what did the code actually do?".
 | N-20 | Can a release artifact be modified after signing? | subject digests recomputed; checksums cover statement/signature | no (per code) |
 | N-21 | Can a public release be produced unsigned? | workflow marks `UNSIGNED` and succeeds unless `MF_REQUIRE_SIGNED_RELEASE=true` | **yes → F-03 (P0)** |
 | N-22 | Can a compromised action tag inject into the release? | all actions use mutable tags; read-only token limits impact but not build tampering | **yes → F-02 (P1)** |
-| N-23 | Can a force-push/secret leak reach the public repo? | branch protection/secret scanning not enabled on the private plan | **yes → F-04 (P0)** |
-| N-24 | Does the reviewed local commit equal the public remote? | local `master` is 16 commits ahead of `origin/master`; release workflow never ran | **no → F-05 (P1)** |
+| N-23 | Can a force-push/secret leak reach the public repo? | branch protection (7 checks), secret scanning + push protection, release reviewer and Dependabot enabled per owner remote verify; unauthenticated API cannot read them | no (owner evidence; auth-only re-verify) |
+| N-24 | Does the reviewed local commit equal the public remote? | public `master` is `e32479a`; local `master` is 16 commits ahead; `0c904df` is unpushed (not a remote defect) | **no → F-05 (P1)** |
 | N-25 | Is at-rest data encrypted? | plaintext journal/registry/quota under 0700/ACL only | **no, documented → F-06** |
 | N-26 | Is there online revocation/KMS? | static trust file + offline bundles; rotation runbook missing | **no → F-08** |
 | N-27 | Can a malicious task body trigger automatic action? | protocol treats body as data; no auto-exec in this repo | no (adapter layer outside scope) |
@@ -108,35 +124,47 @@ cryptographically distinguishes it.
 **Recommendation (owner action).** For a public release, provision `RELEASE_PROVENANCE_KEY`, set
 `MF_REQUIRE_SIGNED_RELEASE=true`, publish the verification public key, and make the workflow fail
 closed for `v*` tag pushes whenever the signature is absent. Keep the unsigned path only for a
-explicitly named internal candidate (e.g. a separate workflow/input), not for tag releases.
+explicitly named internal candidate (e.g. a separate workflow/input), not for tag releases. Also
+decide whether the solo-owner release environment (`can_admins_bypass:true`, self-review allowed) is
+acceptable; if not, add a second reviewer or a non-bypassable rule.
 
-### F-04 — P0 — public-repository security settings are not enabled
+### F-04 — CLOSED (2026-12-14) — public-repository security settings are enabled
 
-**Evidence.** `docs/public-beta-gates-20261213.md:18-29` records branch protection and secret
-scanning/push protection as blocked by the private free plan (403/422); `docs/branch-protection.md`
-is a plan, not an applied state. Required reviewer is also blocked (422).
+**Status.** Closed by the owner's public switch; retained here so the audit trail shows the correction.
 
-**Impact.** At the public switch, a force-push can rewrite reviewed history, a leaked token can be
-pushed without push protection, and required CI checks cannot be enforced. This defeats the release
-and provenance controls above.
+**Evidence.** Owner remote verify PASS at 2026-12-14 02:35 +08:00: branch protection with 7 required
+checks, secret scanning + push protection, release environment reviewer, Dependabot. Independent
+checks: the repository API reports `private:false`, `visibility:"public"`; the `release` environment
+API reports `branch_policy` + `required_reviewers`; `environments/release` was created 2026-12-13
+13:06Z. The unauthenticated branch-protection/secret-scanning/Dependabot endpoints return 401, so those
+three remain **owner-verified only** until the auditor uses an authenticated token. Evidence:
+`$HOME/obs/evidence/m42-audit-20261214/public-state/`.
 
-**Recommendation (owner action).** Before making the repository public: enable branch protection on
-`master` with required checks, enable secret scanning + push protection, restrict release environment
-reviewers, and verify the actual API state (not just the plan). Record the API response as evidence.
+**Residual.** The previous P0 is removed. The audit checklist keeps SUP-06/SUP-07 as `SELF-MET (owner
+evidence)` with an explicit "re-verify with auth" action; this is a verification gap, not a missing
+control.
 
-### F-05 — P1 — the reviewed commit is not the public remote; the release workflow has never run
+### F-05 — P1 — the audit base is local-only; public HEAD is older
 
-**Evidence.** `git rev-list --left-right --count origin/master...master` = `0 16`: local `master` is
-16 commits ahead of `origin/master` (remote `e32479a`). `docs/m4.1-release-security-20261214.md:245-246`
-says the release workflow was not executed on GitHub; it is actionlint-clean and locally simulated.
-`public-beta-gates` still cites an older local/remote baseline.
+**Evidence.** At 2026-12-14 03:18 +08:00, `git rev-list --left-right --count origin/master...master`
+= `0 16`: local `master` is 16 commits ahead of `origin/master` (`e32479a`). The public refs API
+confirms `master` = `e32479a`; the commits API returns `422 No commit found` for `0c904df`. This is
+**not** a remote defect: the owner says the 16 commits are intentionally unpushed.
 
-**Impact.** The audit base (`0c904df`) is not what a public consumer would clone today. A public
-switch without reconciling/pushing the reviewed tree would make the audit evidence non-reproducible.
+The release workflow has run: run `49119908882` succeeded via `workflow_dispatch --ref v0.1.0-beta.1`
+(head `542204b`, 2026-12-13 14:12Z). The tag-push defect is fixed by PR #2 (`f9cffa5`). However, that
+run predates the M4.1 provenance/signing steps, so the current signed-release path has not executed
+on GitHub.
 
-**Recommendation.** Define the public base explicitly; push the reviewed milestone (owner GO),
-re-run the full gates on that exact commit, and regenerate the evidence index. Do not publish from
-a different SHA than the one audited.
+**Impact.** A public consumer cloning `master` today gets `e32479a`, not the audit base `0c904df`.
+An audit report against `0c904df` would not be reproducible from the public repository until that
+commit (or a successor) is published. Conversely, auditing only `e32479a` would miss the M4.1
+provenance work.
+
+**Recommendation.** The engagement letter must name the audit SHA. Either (a) audit `0c904df` now and
+publish it as part of the beta.2 milestone after the audit, or (b) audit a later public commit and
+re-scope M4.1. In either case: run the current release workflow on a real tag once, record the run URL
+and artifacts, and keep the evidence directory keyed by the exact SHA.
 
 ### F-06 — P1 — no at-rest encryption; retention can re-open the replay window
 
@@ -232,10 +260,9 @@ matrix and document the numbers before claiming support.
 | Rank | ID | Risk | Why it is ranked here | Owner action |
 |---|---|---|---|---|
 | **P0** | F-03 | unsigned public release | release provenance is the trust root for consumers; the current workflow can succeed unsigned | provision key + hard gate; test tag run |
-| **P0** | F-04 | repo settings absent | force-push/secret leak defeats every code control | enable branch protection, required checks, secret scanning; record API evidence |
 | **P1** | F-01 | envelope schema/size gap | authenticated peer can violate frozen limits; memory/misroute; not unauthenticated | implement strict validator + negative tests before audit |
 | **P1** | F-02 | mutable action tags | release job is the highest-leverage supply-chain target | SHA-pin all actions; Dependabot |
-| **P1** | F-05 | audit base ≠ remote | evidence non-reproducible for public consumers | define/push the audited base; re-run gates |
+| **P1** | F-05 | audit base is local-only | evidence not reproducible from public `master`; current M4.1 workflow not run | name the audit SHA; publish after audit; run current workflow once |
 | **P1** | F-06 | plaintext at rest / retention replay | confidentiality and replay residuals must be explicit | disclose; retention/TTL invariant test |
 | **P1** | F-07 | local IPC ACL parity | local privilege boundary on Windows; Rust gap | fix Rust or refuse hardened pipe; document Node window |
 | **P1** | F-08 | no online revocation/KMS | key compromise persists | document procedure + drill; no false claim |
@@ -243,6 +270,10 @@ matrix and document the numbers before claiming support.
 | P2 | F-10 | no fuzzing | assurance gap | add fuzz/differential corpus |
 | P2 | F-11 | toolchain/SBOM limits | reproducibility/provenance quality | pin toolchains; document SBOM limits |
 | P2 | F-12 | QUIC limits unmeasured | DoS exposure if QUIC is claimed | matrix or de-scope QUIC |
+
+> F-04 (public repository settings) is **closed**; it is not a P0 and not an owner action. The only
+> remaining verification gap is that the unauthenticated API cannot read branch protection/secret
+> scanning/Dependabot; re-verify with an authenticated token.
 
 ## 5. Known limitations (must appear in beta notes)
 
@@ -254,30 +285,35 @@ matrix and document the numbers before claiming support.
 5. No distributed quota, no hard `E_QUOTA` queue/byte cap; local quota is opt-in (`off` default).
 6. Retention can shrink the replay window; a record removed with its segment can be accepted again.
 7. Release signing is optional at the workflow level until the owner configures the key and hard gate;
-   the GitHub release workflow has never run.
-8. Branch protection/secret scanning/required checks are blocked by the private plan and must be
-   enabled at the public switch.
+   the beta.1 release ran, but the current M4.1 provenance/signing path has not run on GitHub.
+8. Branch protection (7 checks), secret scanning/push protection and Dependabot are enabled per owner
+   remote verify; an unauthenticated API cannot read them, so an authenticated re-verification is still
+   required for audit evidence.
 9. GitHub Actions are tag-pinned, not SHA-pinned; Go/Rust toolchains float on `stable` in places.
 10. No independent audit has been performed; this package is preparation only.
 
 ## 6. What the owner must decide before the audit
 
-- [ ] accept F-03/F-04 as public-beta blockers and schedule the owner actions;
+- [ ] accept F-03 as the remaining public-beta blocker and schedule the owner action;
 - [ ] whether F-01 is fixed before the audit or explicitly scoped as a known gap;
 - [ ] whether Rust Windows named pipe / Rust Unix are in the public-beta support matrix;
 - [ ] whether QUIC is in the public-beta support matrix (if yes, F-12 must close);
-- [ ] the exact public base commit and the push/visibility plan;
+- [ ] the exact audit SHA (local `0c904df` vs public `e32479a` or a later commit) and the publication plan;
+- [ ] re-verify branch protection/secret scanning/Dependabot with an authenticated token and archive it;
 - [ ] the residual-risk acceptance for RR1/RR2/RR11/RR12 in the updated threat model.
 
 ## 7. Reproduction notes for the auditor
 
 ```powershell
-git rev-parse HEAD                     # must be 0c904df...
-npm run verify:freeze                  # 20 artifacts
-npm test                               # source claim: 204 pass / 1 skip at an earlier alpha
-npm run check                          # source claim: 226 tests, 225 pass / 1 skipped
-git rev-list --left-right --count origin/master...master   # 0 16 at preparation time
+git rev-parse HEAD                     # audit worktree: a2d3d1d (docs-only on 0c904df)
+npm run verify:freeze                  # 20 artifacts, manifest 2ee04aec...
+npm run check                          # re-run 2026-12-14: PASS, 274 tests (273 pass / 1 skip)
+git rev-list --left-right --count origin/master...master   # 0 16 at 2026-12-14 03:18 +08:00
 ```
+
+Public state (2026-12-14): `master` = `e32479a`; `0c904df` is not on the public remote. Run the
+commands on the exact SHA named in the engagement letter. The full re-run evidence is at
+`$HOME/obs/evidence/m42-audit-20261214/` (`SUMMARY.md`, per-command logs, `public-state/`).
 
 For F-01, a minimal reproduction can use the existing transport test harness to send a signed envelope
 with a 128 KiB body and a `to` object missing `kind`; observe `accepted` instead of `E_TOO_LARGE`/`E_PROTO`.

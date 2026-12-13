@@ -32,6 +32,7 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [audit/threat-model-update-20261214.md](./audit/threat-model-update-20261214.md) | STRIDE delta against the P0 model for the current code |
 | [audit/security-audit-checklist-20261214.md](./audit/security-audit-checklist-20261214.md) | 8-domain auditor checklist with code/spec/test anchors |
 | [audit/self-audit-findings-20261214.md](./audit/self-audit-findings-20261214.md) | Negative checklist, findings, P0/P1 ranking, known limitations |
+| [audit/known-limitations-20261214.md](./audit/known-limitations-20261214.md) | Consolidated known limitations and explicit non-claims for beta disclosure |
 
 ## Releases
 

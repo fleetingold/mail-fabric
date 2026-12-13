@@ -34,6 +34,25 @@ there is no hosted service, no production deployment and no public release.
 Base commit: `0c904df0e687c584c8ad52d74d2cbbec9d3b7707`.
 Freeze check: `npm run verify:freeze` (20 artifacts, `spec/freeze-mf-1.0.0.json`).
 
+### 2.1 Public repository state (verified 2026-12-14)
+
+| Fact | State | Evidence |
+|---|---|---|
+| Visibility | **public** (since 2026-12-14 02:35 +08:00) | `api.github.com/repos/fleetingold/mail-fabric` → `private:false`, `visibility:"public"` |
+| Default branch | `master`, remote HEAD `e32479a33ec624bbfe372badff5751bf11807c50` | `git/ref/heads/master` |
+| Audit base | `0c904df...` is **not** on the public remote (`422 No commit found`); local `master` is 16 commits ahead of `origin/master` | local `git rev-list`; GitHub commits API |
+| Branch protection | 7 required checks (owner remote verify PASS) | unauthenticated API `branches/master/protection` → 401; owner record |
+| Secret scanning / push protection | enabled (owner remote verify PASS) | unauthenticated API → 401; owner record |
+| Dependabot | enabled (owner remote verify PASS) | unauthenticated API → 401; owner record |
+| Release environment | `release`: branch policy + required reviewer | `environments` API |
+| Beta.1 release run | `49119908882` success, `workflow_dispatch --ref v0.1.0-beta.1`, head `542204b` | `actions/runs/49119908882` + jobs |
+| Tag-push defect | fixed by PR #2 (`f9cffa5`, merged 2026-12-13 14:35Z) | `pulls/2` |
+
+Captured JSON: `$HOME/obs/evidence/m42-audit-20261214/public-state/` (2026-12-14 03:22:57 +08:00).
+Branch protection / secret scanning / Dependabot cannot be read without an authenticated token; the
+owner's remote verification is the current evidence for those three. This is a **verification gap**,
+not a claim that they are absent.
+
 ## 3. Audit scope
 
 ### 3.1 In scope
@@ -46,8 +65,8 @@ Freeze check: `npm run verify:freeze` (20 artifacts, `spec/freeze-mf-1.0.0.json`
 | Policy / RIK | Is the signed `policy` object enforced (not advisory)? Are cross-realm grants verified against the pinned peer RIK? Are role/lease/epoch and revocation semantics fail-closed? Does `observe` ever silently allow a policy that `enforce` would deny? |
 | Quota | Are local token-bucket/fixed-window counters atomic under concurrency? Do missing/corrupt/locked state paths fail closed? Are `E_RATE_LIMIT`/`E_UNAVAILABLE` distinguishable and retryable? What is explicitly not covered (distributed quota, hard `E_QUOTA`)? |
 | Journal | Is one fsync per accepted envelope actually sufficient for dedup+spool atomicity? Is crash-tail recovery safe? Does retention/compaction preserve the replay window or document its shrink? Is corruption fail-closed? Is at-rest confidentiality claimed (it is not)? |
-| Release artifacts | Are SBOM, checksums and in-toto/DSSE provenance correct and mutually consistent? Can a public release be produced unsigned? Are private paths/secrets excluded? Was the GitHub workflow ever executed (it was not, at base)? |
-| Supply chain | Are npm/Go/Rust dependency sets pinned and scanned under an expiry-bound policy? Are GitHub Actions pinned immutably? Are branch protection, secret scanning and required checks enabled (they are not, at base)? Is the vendored `paste` shim justified and reviewed? |
+| Release artifacts | Are SBOM, checksums and in-toto/DSSE provenance correct and mutually consistent? Can a public release be produced unsigned? Are private paths/secrets excluded? Has the current provenance workflow run on GitHub (the beta.1 run predates M4.1)? |
+| Supply chain | Are npm/Go/Rust dependency sets pinned and scanned under an expiry-bound policy? Are GitHub Actions pinned immutably? Are branch protection, secret scanning and required checks enabled (owner remote verify says yes; the unauthenticated API cannot confirm)? Is the vendored `paste` shim justified and reviewed? |
 
 ### 3.2 Out of scope
 
@@ -188,6 +207,8 @@ recorded in the source document; they were not regenerated for this package unle
 | Checksums | `scripts/release/checksums.mjs` |
 | Release workflow | `.github/workflows/release.yml` |
 | CI tooling job | `.github/workflows/ci.yml:154-220` |
+| Beta.1 run | GitHub Actions run `49119908882` (success, `workflow_dispatch`, head `542204b`, 2026-12-13 14:12Z); it predates the M4.1 provenance steps |
+| Tag-push fix | PR #2 (`f9cffa5`, merged 2026-12-13 14:35Z) |
 | Existing evidence | E: `$HOME/obs/evidence/m41-release-security-20261214/` (per doc §6) |
 
 ### 6.8 Supply chain
@@ -202,7 +223,8 @@ recorded in the source document; they were not regenerated for this package unle
 | Rust lock | `packages/core/impl/rust/Cargo.lock` |
 | Vendored `paste` shim | `packages/core/impl/rust/vendor/paste/` |
 | CI permissions | `.github/workflows/*.yml` (`permissions: contents: read`) |
-| Branch-protection plan | `docs/branch-protection.md`, `docs/public-beta-gates-20261213.md` |
+| Branch-protection plan | `docs/branch-protection.md`, `docs/public-beta-gates-20261213.md` (historical; current remote state is in §2.1) |
+| Public state evidence | E: `$HOME/obs/evidence/m42-audit-20261214/public-state/` (`PUBLIC-STATE.md`, `repo.json`, `ref-master.json`, `environments.json`, `run-49119908882.json`, `pulls/2`, 401/422 proofs) |
 
 ## 7. Reproducible commands
 
@@ -240,12 +262,37 @@ node scripts/release/required-checks.mjs
 node scripts/release/sbom.mjs --out "$env:TEMP/sbom.spdx.json"
 ```
 
-Expected at base, per the M4.1 record: `npm run check` PASS (226 tests, 225 pass/1 skipped),
-Go `vet/test/build` PASS, Rust 162 tests PASS, release tests 26/26, freeze 20 artifacts.
-These are **claims from the source document**, not re-run for this WIP package; the auditor must
-re-run them. See `self-audit-findings-20261214.md` for what was re-checked during preparation.
+### 7.1 Re-run at preparation time (2026-12-14 03:20-03:24 +08:00)
+
+Worktree HEAD `a2d3d1d` (docs-only on top of `0c904df`; code tree identical). Evidence:
+`$HOME/obs/evidence/m42-audit-20261214/`, `SUMMARY.md`, `RESULTS.md` (commands, exit codes,
+counts, log SHA256) and per-command logs. Public state JSON is under `public-state/`.
+
+| Command | Result | Evidence |
+|---|---|---|
+| `npm run check` | **PASS** — freeze 20/20, L0 135/135, boundary PASS, hygiene PASS, **274 tests: 273 pass / 1 skip / 0 fail**, Node L1 161 pass / 9 skip | `npm-check.log` |
+| `npm run release:test` | **26/26 pass** | `release-test.log` |
+| `npm run hygiene:check` | **PASS** | `hygiene.log` |
+| Go `vet` / `test` / `build` | **exit 0** (8 packages with tests) | `go-vet.log`, `go-test.log`, `go-build.log` |
+| Rust `cargo test --locked` | **162 passed / 0 failed** across 11 test binaries | `rust-test.log` |
+| Rust `cargo build --release --locked` | **exit 0** | `rust-build.log` |
+
+The earlier M4.1 document's "226 tests" and "204 pass" counts are from earlier commits; they are
+superseded by the re-run above. The L3 harness was **not** re-run in this preparation; the M4.1 and
+L3 docs remain the source claims. The auditor must re-run L3 independently.
+
+### 7.2 Source claims not re-run here
+
+- L3 `162/162` / `228/228` (different documents, different dates) — `docs/l3-close-20261211.md`,
+  `docs/transport-l3-round2-20261211.md`, `docs/public-beta-gates-20261213.md`.
+- QUIC mTLS 23/23 and the single-stream bench — `docs/quic-mtls-20261214.md`; re-run requires Go/Rust
+  binaries and the external evidence directory.
+- The release workflow on GitHub — the beta.1 run exists, but it predates the M4.1 provenance steps.
 
 ## 8. Known limitations the auditor must read first
+
+The consolidated list is [known-limitations-20261214.md](./known-limitations-20261214.md). The
+short version:
 
 - TLS is server-authenticated by default; mTLS is opt-in. Without mTLS the envelope chain is the identity proof.
 - TLS 1.2 is the floor (QUIC is TLS 1.3). No FIPS claim.
@@ -254,13 +301,20 @@ re-run them. See `self-audit-findings-20261214.md` for what was re-checked durin
 - Journal retention can shrink the replay window; a record removed with its segment can be accepted again.
 - Distributed quota is designed, not enabled; `E_QUOTA` hard cap is not implemented.
 - Release signing is optional at the workflow level; a public release must set both the key and the hard gate.
-- GitHub Actions are referenced by mutable tags; branch protection/secret scanning are blocked on the private plan.
-- The release workflow was simulated locally, never executed on GitHub (no push).
+- GitHub Actions are referenced by mutable tags. Branch protection/secret scanning/Dependabot were
+  enabled by the owner at the public switch, but the unauthenticated API cannot read them (401); treat
+  the owner's remote verification as the current evidence and re-verify with an authenticated token.
+- The beta.1 release workflow ran successfully (run 49119908882), but it predates the M4.1 provenance
+  steps; the current signed-release path has not been executed on GitHub.
+- The audit base `0c904df` is local-only; public `master` is `e32479a`. Reconcile the audit target and
+  the public base before the engagement (F-05).
 
 ## 9. Audit logistics (proposed)
 
 ```text
-access:      read-only repository copy + this worktree; no remote credentials
+repository:  https://github.com/fleetingold/mail-fabric (public since 2026-12-14 02:35 +08:00)
+access:      read-only repository copy + this worktree; no remote write credentials
+audit base:  0c904df (local-only) or a later published commit agreed in the engagement letter
 environment: Windows 10/11 or Linux, Node 20/24, Go per go.mod, Rust stable
 fixtures:    synthetic only; the owner supplies a clean trust file and test CA/keys
 duration:    proposed 10-15 working days for design + code + process review

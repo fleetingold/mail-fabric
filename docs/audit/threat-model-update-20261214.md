@@ -17,7 +17,7 @@ v1 bridge. The current public-beta candidate is narrower in some places and wide
 | `policy/1`, role registry/lease, RIK wire observe, grant quota | new authorization state and downgrade paths |
 | Journal rotation/retention/compaction | replay-window and evidence-retention risks |
 | Release provenance/DSSE, SBOM, dependency audit policy, GitHub Actions | a software-supply-chain boundary that P0 did not model |
-| Public repository plan | repository settings and secret scanning become security controls |
+| Public repository | repository settings and secret scanning are now security controls; public switch happened 2026-12-14 02:35 |
 
 ## 2. Assets (updated)
 
@@ -60,13 +60,13 @@ Legend: `held` = control exists and has an anchor; `weakened` = control is parti
 | TM-S3 | broker/peer impersonation | pinned CA, hostname/IP SAN, no system store; mTLS opt-in; QUIC mTLS | held; default without mTLS relies on envelope chain |
 | TM-S4 | forge receipt/consumed | signed receipt + `receipt_for` + journal dedup | held; receipt key theft residual |
 | TM-S5 | mobile impersonation | not implemented at base | OOS |
-| **TM-S6** | **malicious/compromised GitHub Action or dependency** | **actions referenced by mutable tags; `permissions: contents: read`; lockfiles; OSV policy** | **weakened: see F-02** |
+| **TM-S6** | **malicious/compromised GitHub Action or dependency** | **actions referenced by mutable tags; `permissions: contents: read`; lockfiles; OSV policy; branch protection/secret scanning/Dependabot enabled (owner verify)** | **weakened: action tags mutable** |
 | TM-T1 | modify envelope in transit | Ed25519 over JCS; TLS | held |
 | TM-T2 | modify local journal/queue | 0700/ACL, signature, one-fsync append | weakened: same-user/admin can rewrite; no at-rest integrity chain |
 | TM-T3 | modify trace/metadata | metadata not signed/authorizing | held by design |
 | TM-T4 | modify audit | policy decision audit, journal; no hash chain/external anchor | weakened |
 | TM-T5 | modify policy/peer record | RIK-signed grants, trust file pin, file permissions | weakened: no online revocation/KMS |
-| **TM-T6** | **tamper release artifact/provenance** | **in-toto statement + DSSE Ed25519; digest recomputation; checksums cover statement** | **held for signed runs; unsigned internal runs are explicit** |
+| **TM-T6** | **tamper release artifact/provenance** | **in-toto statement + DSSE Ed25519; digest recomputation; checksums cover statement; beta.1 run succeeded but predates M4.1** | **held for signed runs; current signed path not yet executed on GitHub** |
 | **TM-T7** | **retention/compaction re-enables replay** | **dry-run default; retained segments define replay window; documented** | **accepted residual; must be disclosed** |
 | TM-R1 | sender repudiation | envelope signature + journal | held |
 | TM-R2 | receiver repudiation | signed receipt + audit | held |
@@ -98,7 +98,7 @@ Legend: `held` = control exists and has an anchor; `weakened` = control is parti
 | TM-E7 | mobile elevation | not implemented | OOS |
 | **TM-E8** | **policy observe→enforce silent downgrade** | **capability `policy/1` advertised only when enabled; missing capability rejects policy envelopes** | **held; verify every peer/direction** |
 | **TM-E9** | **RIK wire grant injection/replay** | **bundle signature, pinned issuer, three-layer dedupe, observe-only writes** | **held in observe; enforce not implemented at base** |
-| **TM-E10** | **CI workflow injection via untrusted PR/artifact** | **read-only token, no `pull_request_target`, artifact paths fixed** | **weakened: action tags mutable; no required-check enforcement yet** |
+| **TM-E10** | **CI workflow injection via untrusted PR/artifact** | **read-only token, no `pull_request_target`, artifact paths fixed; 7 required checks enabled (owner verify)** | **weakened: action tags mutable** |
 
 ## 5. New attack trees (abbreviated)
 
@@ -113,9 +113,11 @@ compromise a mutable action tag
   -> a consumer treats the artifact as official
 ```
 
-Controls today: `permissions: contents: read`, environment `release`, optional DSSE, checksums,
-`UNSIGNED` summary. Missing: SHA-pinned actions, mandatory signing for public tags, branch protection,
-secret scanning, artifact attestation/transparency log.
+Controls today: `permissions: contents: read`, environment `release` with reviewer, optional DSSE,
+checksums, `UNSIGNED` summary, branch protection (7 checks), secret scanning/push protection and
+Dependabot (owner verify). Missing: SHA-pinned actions, mandatory signing for public tags,
+artifact attestation/transparency log. The current signed workflow has not been executed on GitHub;
+the beta.1 run predates the M4.1 steps.
 
 ### 5.2 Envelope admission gap
 
@@ -159,6 +161,7 @@ Documented; the public-beta operator must either keep retention >= max envelope 
 | **RR12** | **no online revocation/KMS** | **static trust file + offline bundles** | **must be explicit** |
 | **RR13** | **unsigned internal release possible** | **UNSIGNED marker; public gate not hard-fail by default** | **P0 owner action** |
 | **RR14** | **mutable CI actions** | **tags, not SHAs** | **P1 fix before public** |
+| **RR15** | **public settings are owner-verified only** | **branch protection/secret scanning/Dependabot API requires auth (401)** | **authenticated snapshot before audit** |
 
 ## 7. Verification mapping
 
@@ -166,7 +169,7 @@ Documented; the public-beta operator must either keep retention >= max envelope 
 |---|---|
 | TM-S1/S2/S3/T1 | ENV-03, ENV-04, TLS-01..TLS-04, POL-01..POL-04 |
 | TM-T2/T4/T5/T7 | JOURNAL-01..JOURNAL-05, POL-06/07 |
-| TM-R4, TM-S6, TM-T6 | REL-04..REL-08, SUP-04..SUP-09 |
+| TM-R4, TM-S6, TM-T6 | REL-04..REL-09, SUP-04..SUP-11 |
 | TM-I2, TM-D2, TM-E2 | ENV-05, ENV-06, F-01 |
 | TM-I7, TM-E3 | ACL-01..ACL-06 |
 | TM-D1, TM-D8 | QUOTA-01..QUOTA-07 |

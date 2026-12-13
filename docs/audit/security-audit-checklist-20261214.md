@@ -3,6 +3,12 @@
 Date: 2026-12-14. Base: `0c904df0e687c584c8ad52d74d2cbbec9d3b7707`.
 Status: **self-assessment input**, not an audit result. The third-party auditor must verify each row.
 
+Public-repository state at preparation time (2026-12-14): the repository is public; branch protection
+(7 required checks), secret scanning/push protection and Dependabot are enabled per owner remote verify;
+the unauthenticated API cannot read those three settings (401). The beta.1 release workflow ran
+successfully (run `49119908882`) but predates the M4.1 provenance steps. See
+[audit-scope-20261214.md](./audit-scope-20261214.md) §2.1.
+
 ## Status legend
 
 | Status | Meaning |
@@ -103,7 +109,8 @@ The auditor should treat `SELF-MET` as "a claim with anchors", never as a pass.
 | REL-05 | A public release cannot be produced unsigned | `scripts/release/policies/artifact-provenance.json`; `release.yml:208-245` | **GAP** | workflow marks `UNSIGNED` unless `MF_REQUIRE_SIGNED_RELEASE=true`; policy says required. See F-03 |
 | REL-06 | Release build is reproducible and clean-clone tested | `docs/release-engineering`; `docs/max-hardening-roadmap` M4.1 | NOT_VERIFIED | clean clone `npm ci`, build, compare SBOM/checksums |
 | REL-07 | No private paths, credentials, hostnames or production state in repo/artifacts | `scripts/check-oss-hygiene.mjs`; `docs/m4-oss-hygiene-20261212.md` | SELF-MET | broaden scanner; inspect git history, dist and SBOM |
-| REL-08 | Release workflow actually executed on GitHub and artifacts retained | `.github/workflows/release.yml` | NOT_VERIFIED | at base it has never run (no push); local simulation only |
+| REL-08 | Release workflow actually executed on GitHub and artifacts retained | `.github/workflows/release.yml`; run `49119908882` (success, `workflow_dispatch`, head `542204b`) | **PARTIAL** | the run predates the M4.1 provenance/signing steps; re-run the current workflow on a tag before public release |
+| REL-09 | Tag-push path resolves the annotated tag ref correctly | `.github/workflows/release.yml:65-92`; PR #2 (`f9cffa5`) | SELF-MET | simulate tag push + workflow_dispatch; the lightweight-ref defect is fixed |
 
 ## 8. Supply chain (SUP)
 
@@ -114,11 +121,12 @@ The auditor should treat `SELF-MET` as "a claim with anchors", never as a pass.
 | SUP-03 | Rust lock is authoritative; `--locked` default and QUIC feature builds; no path/git deps except the reviewed `paste` shim | `Cargo.lock`, `Cargo.toml`, `rust/Cargo.toml` | PARTIAL | `cargo metadata`/`cargo tree`; verify shim checksum/provenance; audit feature isolation |
 | SUP-04 | OSV/govulncheck/npm audit run under an expiry-bound allowlist policy; stale/expired entries fail | `scripts/release/policies/dependency-audit.json`; `audit-policy.mjs`; `osv-scan.mjs` | SELF-MET | inject a finding, an expired entry, a stale entry; confirm block |
 | SUP-05 | GitHub Actions are pinned to immutable commit SHAs | `.github/workflows/*.yml` | **GAP** | all `uses:` are tags (`@v4`, `@stable`, `@v2`); mutable tag compromise is a release risk. See F-02 |
-| SUP-06 | Secret scanning + push protection enabled on the public repo | `docs/public-beta-gates-20261213.md:24-29` | **GAP** (blocked by private free plan) | owner action at public switch; verify alerts/API |
-| SUP-07 | Branch protection + required checks enabled on `master` | `docs/branch-protection.md`; `docs/public-beta-gates` | **GAP** (blocked by private free plan) | owner action at public switch; verify API payload |
+| SUP-06 | Secret scanning + push protection enabled on the public repo | owner remote verify 2026-12-14 02:35; API 401 unauthenticated | **SELF-MET** (owner evidence) | re-verify with an authenticated token; record the API response |
+| SUP-07 | Branch protection + 7 required checks enabled on `master` | owner remote verify 2026-12-14 02:35; `docs/branch-protection.md`; API 401 unauthenticated | **SELF-MET** (owner evidence) | re-verify payload; test that a failing check blocks merge |
 | SUP-08 | CI permissions are least-privilege; no untrusted code gets write tokens | `.github/workflows/*.yml` (`permissions: contents: read`) | PARTIAL | check `pull_request_target`, cache poisoning, artifact upload paths |
 | SUP-09 | Toolchains (Node/Go/Rust) are pinned or documented; no floating `stable` on release path | `ci.yml`, `release.yml`, `Cargo.toml`, `go.mod` | **GAP** | `dtolnay/rust-toolchain@stable`, `go-version: stable` in dependency gate; document/roll policy |
-| SUP-10 | Dependency review is part of PR flow | `docs/branch-protection`; `.github/workflows/dependency-scan.yml` | PARTIAL | confirm required status; inspect report-only Go path |
+| SUP-10 | Dependency review is part of PR flow | `docs/branch-protection`; `.github/workflows/dependency-scan.yml`; Dependabot enabled per owner | PARTIAL | confirm required status; inspect report-only Go path |
+| SUP-11 | Release environment has a reviewer and a tag/branch policy | `environments` API (`release`: branch_policy + required_reviewers; `can_admins_bypass:true`, `prevent_self_review:false`) | PARTIAL | solo owner can self-review/bypass; decide whether that is acceptable for public releases |
 
 ## 9. Auditor exit checklist
 

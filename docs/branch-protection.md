@@ -1,6 +1,11 @@
 # Branch protection and required checks — master
 
-Status: **plan only; not applied**. Date: 2026-12-13. Base: `master` `5bf2ef9`.
+> **Applied 2026-12-14.** Owner remote verify reports branch protection with 7 required checks,
+> secret scanning/push protection and Dependabot enabled at the public switch. This document remains
+> the payload/runbook; current remote state is recorded in
+> [`docs/audit/audit-scope-20261214.md`](./audit/audit-scope-20261214.md) §2.1.
+
+Status: **applied per owner remote verify (2026-12-14)** (was "plan only; not applied"). Date: 2026-12-13. Base: `master` `5bf2ef9`.
 Owner/desktop applies the GitHub settings; this worktree has no write access and
 does not push.
 
