@@ -99,8 +99,8 @@ Decide whether the 1 MiB "lab profile" is opt-in; if so, make it an explicit fla
 
 **Evidence.** `.github/workflows/ci.yml`, `release.yml`, `dependency-scan.yml`, `quic-optional.yml`:
 all `uses:` are `@v4`, `@v5`, `@stable`, `@v2` (e.g. `release.yml:60,95,100,106,273,286,289,294,353`).
-`dtolnay/rust-toolchain@stable` is a moving ref. `release.yml` also accepts the optional
-`RELEASE_PROVENANCE_KEY` secret.
+`dtolnay/rust-toolchain@stable` is a moving ref. `release.yml` also requires the
+`RELEASE_PROVENANCE_KEY` secret for a signed release.
 
 **Impact.** A compromised/moved action tag executes in the release job with read token and, if
 configured, the signing key. This is the highest-leverage supply-chain path because it can produce
@@ -300,8 +300,9 @@ matrix and document the numbers before claiming support.
 4. No online revocation, KMS/HSM, rotation drill or production key custody.
 5. No distributed quota, no hard `E_QUOTA` queue/byte cap; local quota is opt-in (`off` default).
 6. Retention can shrink the replay window; a record removed with its segment can be accepted again.
-7. Release signing is optional at the workflow level until the owner configures the key and hard gate;
-   the beta.1 release ran, but the current M4.1 provenance/signing path has not run on GitHub.
+7. Release signing is mandatory at the workflow level (M4.4, 2026-12-14); owner key
+   provisioning and the committed public key are required, and the first signed tag
+   run is still pending on GitHub.
 8. Branch protection (7 checks), secret scanning/push protection and Dependabot are enabled per owner
    remote verify; an unauthenticated API cannot read them, so an authenticated re-verification is still
    required for audit evidence.

@@ -300,7 +300,9 @@ short version:
 - No at-rest encryption, no online revocation, no KMS/HSM, no production deployment.
 - Journal retention can shrink the replay window; a record removed with its segment can be accepted again.
 - Distributed quota is designed, not enabled; `E_QUOTA` hard cap is not implemented.
-- Release signing is optional at the workflow level; a public release must set both the key and the hard gate.
+- Release signing is mandatory at the workflow level (2026-12-14, M4.4); a missing
+  signing secret, committed public key or valid signature fails closed. The owner
+  must provision the key and commit the public key before the next release.
 - GitHub Actions are referenced by mutable tags. Branch protection/secret scanning/Dependabot were
   enabled by the owner at the public switch, but the unauthenticated API cannot read them (401); treat
   the owner's remote verification as the current evidence and re-verify with an authenticated token.
