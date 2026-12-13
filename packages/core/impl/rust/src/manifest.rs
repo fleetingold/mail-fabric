@@ -38,7 +38,7 @@ pub fn get() -> Manifest {
         impl_info: ImplInfo {
             id: "rust",
             language: "rust",
-            version: "0.1.0-alpha.2",
+            version: "0.1.0-beta.1",
             status: "skeleton",
             build: "cargo build --release (Rust 1.75+); serde/serde_json",
         },
