@@ -6,7 +6,7 @@ Status: **implemented in a local worktree; not pushed.** Base `mail-fabric` `mas
 
 This document is the runner contract: what it measures, how a run maps onto the soak
 defined in `docs/ops/metrics-slo-capacity-20261214.md` §5, what it writes as evidence, and
-what it deliberately does not do. The measured result of the first 30-minute smoke is in
+what it deliberately does not do. The first measured run (30 min smoke: 16 of 18 gates) is in
 `docs/m52-soak-20261214.md`.
 
 ## 1. What this is
@@ -110,6 +110,11 @@ Everything is outside the repository.
 | `<user-profile>\AppData\Local\mf-soak\runs\<run-id>\` | synthetic keys, TLS material, broker state/journal, logs, `run.json`, `apply-copy-policy.json` |
 | `<user-profile>\obs\evidence\m52-soak-20261214\<run-id>\` | `report.json`, `report.md`, `MANIFEST.md`, `setup.json`, `profile.json`, `health.json`, `ready-*.json`, `samples.jsonl`, `acks.bin`, `acks.json`, `retention-pre.json`, `retention-post.json`, `apply-copy.json`, `final-reopen.json` |
 | `<user-profile>\AppData\Local\mf-soak\current.json` | last run: run id, pids, state (used by `status`/`stop`) |
+
+`report.json` is the authoritative record; `report.md` is a rendering of it. If the renderer
+is fixed after a run, `node scripts/soak/render-report.mjs <evidence-dir>` re-renders
+`report.md` and refreshes `MANIFEST.md` without touching `report.json` or the raw samples, and
+writes a `RENDER-NOTE.md` with the before/after hash of `report.json`.
 
 `acks.bin` is the raw per-ticket record — `f64 latency_ms`, `u8 state`
 (0 accepted / 1 duplicate / 2 rejected / 3 skipped / 4 transport error), `f64 send offset` —

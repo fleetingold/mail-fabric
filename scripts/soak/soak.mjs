@@ -824,6 +824,7 @@ async function runSoak(options) {
     ctx.clients = await connectWorkers(ctx, profile.connections);
     pacer.resume();
     restartInProgress = false;
+    writeCurrent("running");
     event("restart.resume", { pause_ms: pauseMs });
     return {
       enabled: true,
