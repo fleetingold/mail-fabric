@@ -136,7 +136,8 @@ function observedText(value) {
 // ---------------------------------------------------------------- report
 
 export function renderMarkdown(result) {
-  const { profile, environment, load, latency, journal, restart, finalReopen, maintenance, memory, disk } = result;
+  const { profile, environment, load, latency, journal, restart, maintenance, memory, disk } = result;
+  const finalReopen = result.final_reopen ?? result.finalReopen ?? null;
   const lines = [];
   lines.push(`# Soak report — ${result.run_id}`);
   lines.push("");
@@ -241,7 +242,7 @@ export function renderMarkdown(result) {
     lines.push(`| Records after reopen | ${restart.records_after ?? "n/a"} |`);
     lines.push(`| Dedup retry | ${restart.dedup?.state ?? "n/a"}${restart.dedup?.code ? ` (${restart.dedup.code})` : ""} |`);
     lines.push(`| Journal unchanged by retry | ${restart.dedup?.journal_unchanged === true ? "yes" : "no"} |`);
-    lines.push(`| Fresh probe after restart | ${restart.probe?.state ?? "n/a"} |`);
+    lines.push(`| Fresh probe after restart | ${restart.dedup?.probe?.state ?? "n/a"} |`);
     lines.push(`| Pause (pacer) | ${seconds(restart.pause_ms / 1000)} |`);
   }
   lines.push("");

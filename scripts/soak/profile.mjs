@@ -67,8 +67,8 @@ Run options (defaults are the M5.1 gate profile, so the bare command is a 30 min
   --body-bytes <n>         body size, 0..65536 (default ${DEFAULT_BODY_BYTES})
   --sample-ms <n>          OS/journal sample cadence (default ${DEFAULT_SAMPLE_MS})
   --restart <midpoint|off> restart-in-place at the measured midpoint (default ${DEFAULT_RESTART})
-  --root <dir>             runtime root (default %USERPROFILE%\\AppData\\Local\\mf-soak)
-  --evidence <dir>         evidence dir (default %USERPROFILE%\\obs\\evidence\\<run-id>)
+  --root <dir>             runtime root (default <user-profile>\\AppData\\Local\\mf-soak)
+  --evidence <dir>         evidence dir (default <user-profile>\\obs\\evidence\\<run-id>)
   --label <text>           free-text label recorded in the report
   --dry-run                resolve the profile and print it, then exit
 
