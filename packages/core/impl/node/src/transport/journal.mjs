@@ -10,6 +10,16 @@
 // append. Startup reads sealed segments in sequence order and then the active
 // file, so dedup, spool order and the replay cache survive rotation and restart.
 //
+// Resident memory (M5.2a): the journal keeps an *index*, not the records. The
+// only per-record resident state is the dedup key set (the dedup contract) and
+// the capacity-bounded replay cache; per segment it keeps bytes, record count and
+// the received_at range. Record bodies/lines are read from disk on demand
+// (`list`, retention planning/compaction) and dropped immediately. Startup
+// streams segments line by line instead of loading a whole file and splitting it,
+// so a reopen's peak is one chunk, not a copy of the journal. This is what keeps
+// RSS flat for a long soak: previously every parsed record and its serialised
+// line were retained until retention removed them.
+//
 // Retention/compaction is explicit storage policy (`journal-policy.mjs`):
 // maintenance is dry-run unless applied (`--apply`, or `apply_on_open` in the
 // policy). It never touches an uncommitted active tail, never deletes the active
@@ -51,6 +61,12 @@ const SEGMENT_PREFIX = "transport-journal.";
 const SEGMENT_SUFFIX = ".jsonl";
 const MAX_SEGMENT_SEQUENCE = 999999999999;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const NEWLINE = 0x0a;
+const NEWLINE_BYTES = Buffer.from("\n");
+// One read chunk per open. A record is bounded by the transport envelope limit
+// (262 KiB), so only lines larger than a chunk ever need an extra concat.
+const READ_CHUNK_BYTES = 256 * 1024;
+const TRUNCATE_CHUNK_BYTES = 64 * 1024;
 
 export class JournalError extends Error {
   constructor(message) {
@@ -63,7 +79,7 @@ export class JournalError extends Error {
 function parseRecord(line, lineNumber, segmentName) {
   let record;
   try {
-    record = parseStrictJson(Buffer.from(line, "utf8"), { requireObject: true });
+    record = parseStrictJson(Buffer.isBuffer(line) ? line : Buffer.from(line, "utf8"), { requireObject: true });
   } catch (err) {
     throw new JournalError(`journal ${segmentName} line ${lineNumber} is corrupt: ${err.message}`);
   }
@@ -120,19 +136,86 @@ function fsyncDirectory(dir) {
   }
 }
 
-function truncateIncompleteTail(file) {
-  const data = fs.readFileSync(file);
-  if (data.length === 0 || data[data.length - 1] === 0x0a) return 0;
-  const cut = data.lastIndexOf(0x0a) + 1;
-  const truncated = data.length - cut;
-  const fd = fs.openSync(file, "r+");
+function readTailByte(file) {
+  const fd = fs.openSync(file, "r");
   try {
-    fs.ftruncateSync(fd, cut);
-    fs.fsyncSync(fd);
+    const size = fs.fstatSync(fd).size;
+    if (size === 0) return null;
+    const byte = Buffer.allocUnsafe(1);
+    const read = fs.readSync(fd, byte, 0, 1, size - 1);
+    if (read !== 1) throw new JournalError(`cannot read the tail of journal file ${path.basename(file)}`);
+    return byte[0];
   } finally {
     fs.closeSync(fd);
   }
-  return truncated;
+}
+
+function truncateIncompleteTail(file) {
+  const fd = fs.openSync(file, "r+");
+  try {
+    const size = fs.fstatSync(fd).size;
+    let cut = 0;
+    let position = size;
+    while (position > 0) {
+      const want = Math.min(TRUNCATE_CHUNK_BYTES, position);
+      position -= want;
+      // Backwards scan for the last complete line without reading the file into
+      // memory: recovery of a long journal must not itself be the RSS spike.
+      const chunk = Buffer.allocUnsafe(want);
+      const read = fs.readSync(fd, chunk, 0, want, position);
+      if (read <= 0) break;
+      const newline = chunk.subarray(0, read).lastIndexOf(NEWLINE);
+      if (newline >= 0) {
+        cut = position + newline + 1;
+        break;
+      }
+    }
+    const truncated = size - cut;
+    if (truncated <= 0) return 0;
+    fs.ftruncateSync(fd, cut);
+    fs.fsyncSync(fd);
+    return truncated;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+// Streams every complete line of `file` as a Buffer, in order, without ever
+// holding more than one chunk (plus one line that straddles a chunk boundary).
+// The caller is responsible for proving that the file ends with a newline
+// (sealed) or truncating the incomplete tail first (active).
+function forEachJournalLine(file, onLine) {
+  const fd = fs.openSync(file, "r");
+  const chunk = Buffer.allocUnsafe(READ_CHUNK_BYTES);
+  let pending = null;
+  let lineNumber = 0;
+  let position = 0;
+  try {
+    for (;;) {
+      const read = fs.readSync(fd, chunk, 0, chunk.length, position);
+      if (read <= 0) break;
+      position += read;
+      let start = 0;
+      for (let index = 0; index < read; index++) {
+        if (chunk[index] !== NEWLINE) continue;
+        const piece = chunk.subarray(start, index);
+        const line = pending === null ? piece : Buffer.concat([pending, piece]);
+        pending = null;
+        lineNumber += 1;
+        onLine(line, lineNumber);
+        start = index + 1;
+      }
+      if (start < read) {
+        const rest = Buffer.from(chunk.subarray(start, read));
+        pending = pending === null ? rest : Buffer.concat([pending, rest]);
+      }
+    }
+    if (pending !== null) {
+      throw new JournalError(`journal file ${path.basename(file)} has an incomplete trailing line`);
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 function segmentFileName(sequence) {
@@ -158,14 +241,35 @@ function scanJournalFiles(dir) {
   return { sealed, active };
 }
 
-function readSegment(dir, meta) {
+function noteReceivedAt(segment, receivedMs) {
+  if (!Number.isFinite(receivedMs)) return;
+  if (segment.oldestMs === null || receivedMs < segment.oldestMs) segment.oldestMs = receivedMs;
+  if (segment.newestMs === null || receivedMs > segment.newestMs) segment.newestMs = receivedMs;
+}
+
+function rememberReplay(replay, record, nowMs, replayTtlMs, replayCapacity) {
+  const receivedMs = Date.parse(record.received_at);
+  if (nowMs - receivedMs > replayTtlMs) return;
+  const key = replayKey(record.origin_realm, record.envelope.from.key_id, record.envelope.nonce);
+  if (replay.has(key)) return;
+  replay.set(key, { expiresAt: receivedMs + replayTtlMs, receivedAt: record.received_at });
+  if (replay.size > replayCapacity) {
+    const oldest = replay.keys().next().value;
+    replay.delete(oldest);
+  }
+}
+
+// Validates and indexes one segment in a single streaming pass: dedup keys and
+// the replay cache are filled in order (identical to the previous whole-file
+// parse), segment aggregates are updated, and the parsed line is dropped.
+function loadSegment(dir, meta, { keys, replay, nowMs, replayTtlMs, replayCapacity }) {
   const file = path.join(dir, meta.name);
-  let data = fs.readFileSync(file);
+  let size = fs.statSync(file).size;
   let truncatedBytes = 0;
-  if (data.length > 0 && data[data.length - 1] !== 0x0a) {
+  if (size > 0 && readTailByte(file) !== NEWLINE) {
     if (meta.active) {
       truncatedBytes = truncateIncompleteTail(file);
-      data = fs.readFileSync(file);
+      size = fs.statSync(file).size;
     } else {
       // A sealed segment is only renamed after every line was fsynced. An
       // incomplete tail here means external damage or a failed rotation, not an
@@ -173,60 +277,47 @@ function readSegment(dir, meta) {
       throw new JournalError(`sealed journal segment ${meta.name} has an incomplete trailing line`);
     }
   }
-  const entries = [];
-  if (data.length > 0) {
-    const lines = data.toString("utf8").split("\n");
-    if (lines[lines.length - 1] === "") lines.pop();
-    for (let index = 0; index < lines.length; index++) {
-      const line = lines[index];
-      if (line === "") {
-        throw new JournalError(`journal ${meta.name} line ${index + 1} is empty`);
-      }
-      entries.push({ record: parseRecord(line, index + 1, meta.name), line });
-    }
-  }
-  return {
-    segment: {
-      name: meta.name,
-      sequence: meta.sequence,
-      active: meta.active,
-      bytes: data.length,
-      entries,
-    },
-    truncatedBytes,
+  const segment = {
+    name: meta.name,
+    sequence: meta.sequence,
+    active: meta.active,
+    bytes: size,
+    records: 0,
+    oldestMs: null,
+    newestMs: null,
   };
+  if (size === 0) return { segment, truncatedBytes };
+  forEachJournalLine(file, (line, lineNumber) => {
+    if (line.length === 0) throw new JournalError(`journal ${meta.name} line ${lineNumber} is empty`);
+    const record = parseRecord(line, lineNumber, meta.name);
+    if (keys.has(record.key)) {
+      throw new JournalError(`journal contains duplicate dedup key ${record.key}`);
+    }
+    keys.add(record.key);
+    rememberReplay(replay, record, nowMs, replayTtlMs, replayCapacity);
+    segment.records += 1;
+    noteReceivedAt(segment, Date.parse(record.received_at));
+  });
+  return { segment, truncatedBytes };
 }
 
-function buildReplay(entries, replayTtlMs, replayCapacity, now) {
-  const replay = new Map();
-  const nowMs = now.getTime();
-  for (const entry of entries) {
-    const record = entry.record;
-    const receivedMs = Date.parse(record.received_at);
-    if (nowMs - receivedMs > replayTtlMs) continue;
-    const key = replayKey(record.origin_realm, record.envelope.from.key_id, record.envelope.nonce);
-    if (replay.has(key)) continue;
-    replay.set(key, { expiresAt: receivedMs + replayTtlMs, receivedAt: record.received_at });
-    if (replay.size > replayCapacity) {
-      const oldest = replay.keys().next().value;
-      replay.delete(oldest);
-    }
-  }
-  return replay;
+// Retention planning only needs per-record ages when the age cutoff falls
+// *inside* a segment's received_at range. The aggregates make the common case
+// (nothing expired) O(1), so a ready line on a large journal does not re-read it.
+function partitionSegmentByCutoff(dir, segment, cutoffMs) {
+  let expired = 0;
+  let keptBytes = 0;
+  forEachJournalLine(path.join(dir, segment.name), (line, lineNumber) => {
+    if (line.length === 0) throw new JournalError(`journal ${segment.name} line ${lineNumber} is empty`);
+    const record = parseRecord(line, lineNumber, segment.name);
+    if (Date.parse(record.received_at) >= cutoffMs) keptBytes += line.length + 1;
+    else expired += 1;
+  });
+  return { expired, keptBytes };
 }
 
-function timingOf(entries) {
-  let oldestMs = null;
-  let newestMs = null;
-  for (const entry of entries) {
-    const ms = Date.parse(entry.record.received_at);
-    if (oldestMs === null || ms < oldestMs) oldestMs = ms;
-    if (newestMs === null || ms > newestMs) newestMs = ms;
-  }
-  return {
-    oldest: oldestMs === null ? null : new Date(oldestMs).toISOString(),
-    newest: newestMs === null ? null : new Date(newestMs).toISOString(),
-  };
+function isoOf(ms) {
+  return ms === null ? null : new Date(ms).toISOString();
 }
 
 function compactSegmentInfo(plan) {
@@ -235,37 +326,55 @@ function compactSegmentInfo(plan) {
     active: plan.segment.active,
     bytes_before: plan.segment.bytes,
     bytes_after: plan.compactedBytes,
-    records_before: plan.segment.entries.length,
-    records_after: plan.kept.length,
+    records_before: plan.segment.records,
+    records_after: plan.keptRecords,
     expired_records: plan.expiredRecords,
   };
 }
 
 function deleteSegmentInfo(plan, reason) {
-  const timing = timingOf(plan.segment.entries);
   return {
     name: plan.segment.name,
     bytes: plan.segment.bytes,
-    records: plan.segment.entries.length,
-    oldest_received_at: timing.oldest,
-    newest_received_at: timing.newest,
+    records: plan.segment.records,
+    oldest_received_at: isoOf(plan.segment.oldestMs),
+    newest_received_at: isoOf(plan.segment.newestMs),
     reason,
   };
 }
 
-function writeCompactionSegment(dir, target) {
-  const file = path.join(dir, target.segment.name);
+function writeAllSync(fd, buffer) {
+  let offset = 0;
+  while (offset < buffer.length) {
+    offset += fs.writeSync(fd, buffer, offset, buffer.length - offset);
+  }
+}
+
+// Compaction streams the source segment and writes the kept lines verbatim, so
+// the on-disk record bytes are preserved exactly. It never holds the segment in
+// memory (the merge copy of a long journal is the second place the old code paid
+// for every record in RAM).
+function writeCompactionSegment(dir, target, cutoffMs) {
+  const source = path.join(dir, target.segment.name);
   const temporary = path.join(
     dir,
     `${target.segment.name}.compact-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.tmp`
   );
-  const fd = fs.openSync(temporary, "wx", 0o600);
+  const out = fs.openSync(temporary, "wx", 0o600);
+  let bytes = 0;
   try {
-    for (const entry of target.kept) fs.writeFileSync(fd, `${entry.line}\n`, "utf8");
-    fs.fsyncSync(fd);
+    forEachJournalLine(source, (line, lineNumber) => {
+      if (line.length === 0) throw new JournalError(`journal ${target.segment.name} line ${lineNumber} is empty`);
+      const record = parseRecord(line, lineNumber, target.segment.name);
+      if (Date.parse(record.received_at) < cutoffMs) return;
+      writeAllSync(out, line);
+      writeAllSync(out, NEWLINE_BYTES);
+      bytes += line.length + 1;
+    });
+    fs.fsyncSync(out);
   } catch (err) {
     try {
-      fs.closeSync(fd);
+      fs.closeSync(out);
     } catch {
       // ignore
     }
@@ -276,9 +385,9 @@ function writeCompactionSegment(dir, target) {
     }
     throw err;
   }
-  fs.closeSync(fd);
+  fs.closeSync(out);
   try {
-    fs.renameSync(temporary, file);
+    fs.renameSync(temporary, source);
   } catch (err) {
     try {
       fs.rmSync(temporary, { force: true });
@@ -288,18 +397,30 @@ function writeCompactionSegment(dir, target) {
     throw err;
   }
   fsyncDirectory(dir);
-  return target.compactedBytes;
+  return { bytes };
+}
+
+function emptyActiveSegment() {
+  return {
+    name: JOURNAL_FILE,
+    sequence: Number.MAX_SAFE_INTEGER,
+    active: true,
+    bytes: 0,
+    records: 0,
+    oldestMs: null,
+    newestMs: null,
+  };
 }
 
 export class Journal {
-  constructor(dir, segments, entries, options) {
+  constructor(dir, segments, options) {
     this.dir = dir;
     this.file = path.join(dir, JOURNAL_FILE);
     this.policy = options.policy;
     this.segments = segments;
-    this.entries = entries;
     this.keys = options.keys;
     this.replay = options.replay;
+    this.recordCount = options.records;
     this.recovery = options.recovery;
     this.replayTtlMs = options.replayTtlMs;
     this.replayCapacity = options.replayCapacity;
@@ -331,42 +452,36 @@ export class Journal {
     const found = scanJournalFiles(dir);
     const discovered = [...found.sealed, ...(found.active === null ? [] : [found.active])];
     const segments = [];
-    const entries = [];
+    const keys = new Set();
+    const replay = new Map();
+    const nowMs = now.getTime();
     let truncatedBytes = 0;
+    let records = 0;
     for (const meta of discovered) {
-      const loaded = readSegment(dir, meta);
+      const loaded = loadSegment(dir, meta, {
+        keys,
+        replay,
+        nowMs,
+        replayTtlMs,
+        replayCapacity,
+      });
       truncatedBytes += loaded.truncatedBytes;
       segments.push(loaded.segment);
-      entries.push(...loaded.segment.entries);
+      records += loaded.segment.records;
     }
-    if (found.active === null) {
-      segments.push({
-        name: JOURNAL_FILE,
-        sequence: Number.MAX_SAFE_INTEGER,
-        active: true,
-        bytes: 0,
-        entries: [],
-      });
-    }
+    if (found.active === null) segments.push(emptyActiveSegment());
     if (discovered.length === 0) fsyncDirectory(dir);
 
-    const keys = new Set();
-    for (const entry of entries) {
-      if (keys.has(entry.record.key)) {
-        throw new JournalError(`journal contains duplicate dedup key ${entry.record.key}`);
-      }
-      keys.add(entry.record.key);
-    }
     let nextSequence = 1;
     for (const segment of segments) {
       if (!segment.active) nextSequence = Math.max(nextSequence, segment.sequence + 1);
     }
-    const replay = buildReplay(entries, replayTtlMs, replayCapacity, now);
-    return new Journal(dir, segments, entries, {
+    return new Journal(dir, segments, {
       policy: resolvedPolicy,
       keys,
       replay,
-      recovery: { truncated_bytes: truncatedBytes, records: entries.length },
+      records,
+      recovery: { truncated_bytes: truncatedBytes, records },
       replayTtlMs,
       replayCapacity,
       nextSequence,
@@ -374,7 +489,7 @@ export class Journal {
   }
 
   get size() {
-    return this.entries.length;
+    return this.recordCount;
   }
 
   has(originRealm, msgId) {
@@ -426,13 +541,7 @@ export class Journal {
       active.sequence = sequence;
       active.active = false;
       active.bytes = size;
-      this.segments.push({
-        name: JOURNAL_FILE,
-        sequence: Number.MAX_SAFE_INTEGER,
-        active: true,
-        bytes: 0,
-        entries: [],
-      });
+      this.segments.push(emptyActiveSegment());
       this.nextSequence = sequence + 1;
       this.rotationError = null;
       return true;
@@ -446,7 +555,7 @@ export class Journal {
   // present, {replay:true} when the nonce was already accepted under a different
   // message id, or appends one record and returns {duplicate:false, bytes}.
   // The append is fsynced before this call returns; only then may the caller
-  // send an ack.
+  // send an ack. No record body is retained after this call.
   accept({
     originRealm,
     msgId,
@@ -485,10 +594,10 @@ export class Journal {
     } finally {
       fs.closeSync(fd);
     }
-    const entry = { record, line: line.slice(0, -1) };
-    active.entries.push(entry);
     active.bytes += lineBytes;
-    this.entries.push(entry);
+    active.records += 1;
+    noteReceivedAt(active, Date.parse(receivedAt));
+    this.recordCount += 1;
     this.keys.add(key);
 
     const replayKeyValue = replayKey(originRealm, keyId, nonce);
@@ -503,28 +612,36 @@ export class Journal {
     return { duplicate: false, bytes: lineBytes };
   }
 
+  // Reads the retained bodies from disk in journal order. This is the only path
+  // (with retention) that materialises records; callers are CLIs (`transport-spool`,
+  // quickstart), never the serve/append hot path.
   list() {
-    return this.entries.map((entry) => ({
-      msg_id: entry.record.msg_id,
-      origin_realm: entry.record.origin_realm,
-      received_at: entry.record.received_at,
-      envelope: entry.record.envelope,
-    }));
+    const items = [];
+    for (const segment of this.segments) {
+      forEachJournalLine(path.join(this.dir, segment.name), (line, lineNumber) => {
+        if (line.length === 0) throw new JournalError(`journal ${segment.name} line ${lineNumber} is empty`);
+        const record = parseRecord(line, lineNumber, segment.name);
+        items.push({
+          msg_id: record.msg_id,
+          origin_realm: record.origin_realm,
+          received_at: record.received_at,
+          envelope: record.envelope,
+        });
+      });
+    }
+    return items;
   }
 
   segmentInventory() {
-    return this.segments.map((segment) => {
-      const timing = timingOf(segment.entries);
-      return {
-        name: segment.name,
-        sequence: segment.active ? null : segment.sequence,
-        active: segment.active,
-        bytes: segment.bytes,
-        records: segment.entries.length,
-        oldest_received_at: timing.oldest,
-        newest_received_at: timing.newest,
-      };
-    });
+    return this.segments.map((segment) => ({
+      name: segment.name,
+      sequence: segment.active ? null : segment.sequence,
+      active: segment.active,
+      bytes: segment.bytes,
+      records: segment.records,
+      oldest_received_at: isoOf(segment.oldestMs),
+      newest_received_at: isoOf(segment.newestMs),
+    }));
   }
 
   #planRetention(now) {
@@ -535,21 +652,27 @@ export class Journal {
     const cutoff = cutoffMs === null ? null : new Date(cutoffMs).toISOString();
 
     const plans = this.segments.map((segment) => {
-      let kept = segment.entries;
-      if (cutoffMs !== null) {
-        kept = segment.entries.filter((entry) => Date.parse(entry.record.received_at) >= cutoffMs);
-      }
+      let expiredRecords = 0;
+      let keptRecords = segment.records;
       let compactedBytes = segment.bytes;
-      if (kept.length !== segment.entries.length) {
-        compactedBytes = 0;
-        for (const entry of kept) compactedBytes += Buffer.byteLength(entry.line, "utf8") + 1;
+      if (ageEnabled && segment.records > 0 && segment.oldestMs !== null && segment.oldestMs < cutoffMs) {
+        if (segment.newestMs !== null && segment.newestMs < cutoffMs) {
+          expiredRecords = segment.records;
+          keptRecords = 0;
+          compactedBytes = 0;
+        } else {
+          const partition = partitionSegmentByCutoff(this.dir, segment, cutoffMs);
+          expiredRecords = partition.expired;
+          keptRecords = segment.records - partition.expired;
+          compactedBytes = partition.keptBytes;
+        }
       }
       return {
         segment,
-        kept,
-        expiredRecords: segment.entries.length - kept.length,
+        expiredRecords,
+        keptRecords,
         compactedBytes,
-        projectedBytes: kept.length === segment.entries.length ? segment.bytes : compactedBytes,
+        projectedBytes: compactedBytes,
       };
     });
     const activePlan = plans.find((plan) => plan.segment.active);
@@ -557,7 +680,7 @@ export class Journal {
     const remaining = [];
     for (const plan of plans) {
       if (plan.segment.active) continue;
-      if (ageEnabled && plan.segment.entries.length > 0 && plan.kept.length === 0) {
+      if (ageEnabled && plan.segment.records > 0 && plan.keptRecords === 0) {
         deleteTargets.push({ plan, reason: "retention_age" });
       } else {
         remaining.push(plan);
@@ -568,13 +691,13 @@ export class Journal {
     let projectedBytes =
       activePlan.projectedBytes + remaining.reduce((total, plan) => total + plan.projectedBytes, 0);
     let projectedRecords =
-      activePlan.kept.length + remaining.reduce((total, plan) => total + plan.kept.length, 0);
+      activePlan.keptRecords + remaining.reduce((total, plan) => total + plan.keptRecords, 0);
     if (sizeEnabled) {
       while (projectedBytes > retention.max_total_bytes && remaining.length > 0) {
         const victim = remaining.shift();
         deleteTargets.push({ plan: victim, reason: "retention_size" });
         projectedBytes -= victim.projectedBytes;
-        projectedRecords -= victim.kept.length;
+        projectedRecords -= victim.keptRecords;
       }
     }
 
@@ -599,7 +722,7 @@ export class Journal {
       totals: {
         segments: this.segments.length,
         bytes: totalBytes,
-        records: this.entries.length,
+        records: this.recordCount,
         active_bytes: activeBytes,
         sealed_bytes: totalBytes - activeBytes,
         projected_bytes: projectedBytes,
@@ -610,7 +733,7 @@ export class Journal {
       over_cap: overCap,
       over_cap_bytes: overCap ? projectedBytes - retention.max_total_bytes : 0,
     };
-    return { publicPlan, deleteTargets, compactionTargets };
+    return { publicPlan, deleteTargets, compactionTargets, cutoffMs };
   }
 
   retentionPlan(now = new Date()) {
@@ -625,9 +748,9 @@ export class Journal {
       policy: this.policy,
     });
     this.segments = fresh.segments;
-    this.entries = fresh.entries;
     this.keys = fresh.keys;
     this.replay = fresh.replay;
+    this.recordCount = fresh.recordCount;
     this.recovery = fresh.recovery;
     this.nextSequence = fresh.nextSequence;
   }
@@ -667,9 +790,9 @@ export class Journal {
 
     for (const target of planned.compactionTargets) {
       try {
-        const bytesAfter = writeCompactionSegment(this.dir, target);
+        const result = writeCompactionSegment(this.dir, target, planned.cutoffMs);
         mutated = true;
-        report.applied.compacted.push({ ...compactSegmentInfo(target), bytes_after: bytesAfter });
+        report.applied.compacted.push({ ...compactSegmentInfo(target), bytes_after: result.bytes });
       } catch (err) {
         report.ok = false;
         report.applied.errors.push({
@@ -697,7 +820,7 @@ export class Journal {
     const hasRetention = journalPolicyHasRetention(this.policy);
     return {
       truncated_bytes: this.recovery.truncated_bytes,
-      records: this.entries.length,
+      records: this.recordCount,
       segments: this.segmentInventory(),
       policy: this.policy,
       retention: hasRetention ? this.retentionPlan(now) : null,
