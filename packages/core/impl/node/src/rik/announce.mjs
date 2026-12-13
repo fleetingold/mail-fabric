@@ -156,15 +156,15 @@ function verifyPinnedSignature(pinned, record, bodyKeys) {
   );
 }
 
-function recordArray(root, key) {
+function recordArray(root, key, maxRecords) {
   const value = root[key];
   if (!Array.isArray(value)) {
     throw proto("bundle_shape", `bundle.${key} must be an array`);
   }
-  if (value.length > MAX_BUNDLE_RECORDS) {
+  if (value.length > maxRecords) {
     throw proto(
-      "bundle_too_large",
-      `bundle.${key} has more than ${MAX_BUNDLE_RECORDS} records`
+      "bundle_too_many_records",
+      `bundle.${key} has more than ${maxRecords} records`
     );
   }
   return value;
@@ -177,14 +177,28 @@ function recordArray(root, key) {
  * @param {object} options
  * @param {string} options.localRealm  importing realm (`bundle.realm`)
  * @param {object} options.trust       TrustStore-like `{realm(name)}`
- * @param {"grant"|"revoke"} options.kind
+ * @param {"grant"|"revoke"|"auto"} options.kind
  * @param {string} options.now         canonical UTC timestamp
+ * @param {number} [options.maxBytes]  wire limit (defaults to 4 MiB)
+ * @param {number} [options.maxRecords] wire limit (defaults to 1024)
+ * @param {boolean} [options.requireSignerIssuer] wire W5: reject a relay bundle
  * @returns {object} parsed bundle
  */
-export function parseBundle(raw, { localRealm, trust, kind, now }) {
+export function parseBundle(
+  raw,
+  {
+    localRealm,
+    trust,
+    kind,
+    now,
+    maxBytes = MAX_BUNDLE_BYTES,
+    maxRecords = MAX_BUNDLE_RECORDS,
+    requireSignerIssuer = false,
+  }
+) {
   const bytes = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
-  if (bytes.length > MAX_BUNDLE_BYTES) {
-    throw proto("bundle_too_large", `bundle is larger than ${MAX_BUNDLE_BYTES} bytes`);
+  if (bytes.length > maxBytes) {
+    throw proto("bundle_too_large", `bundle is larger than ${maxBytes} bytes`);
   }
   let root;
   try {
@@ -235,12 +249,25 @@ export function parseBundle(raw, { localRealm, trust, kind, now }) {
     throw policy("bundle_expired", "bundle has expired");
   }
 
-  const grantsRaw = recordArray(root, "grants");
-  const revokesRaw = recordArray(root, "revokes");
-  if (kind === "grant" && revokesRaw.length > 0) {
+  const grantsRaw = recordArray(root, "grants", maxRecords);
+  const revokesRaw = recordArray(root, "revokes", maxRecords);
+  if (grantsRaw.length + revokesRaw.length > maxRecords) {
+    throw proto(
+      "bundle_too_many_records",
+      `bundle carries more than ${maxRecords} records`
+    );
+  }
+  let recordKind = kind;
+  if (recordKind === "auto") {
+    if (grantsRaw.length > 0 && revokesRaw.length > 0) {
+      throw proto("bundle_scope", "a wire bundle carries grants or revokes, never both");
+    }
+    recordKind = grantsRaw.length > 0 ? "grant" : "revoke";
+  }
+  if (recordKind === "grant" && revokesRaw.length > 0) {
     throw proto("bundle_scope", "grant import refuses a bundle that carries revokes");
   }
-  if (kind === "revoke" && grantsRaw.length > 0) {
+  if (recordKind === "revoke" && grantsRaw.length > 0) {
     throw proto("bundle_scope", "revoke import refuses a bundle that carries grants");
   }
   if (grantsRaw.length + revokesRaw.length === 0) {
@@ -280,6 +307,12 @@ export function parseBundle(raw, { localRealm, trust, kind, now }) {
     }
     if (record.to_realm !== localRealm) {
       throw denied("grant_target_mismatch", "grant record targets another realm");
+    }
+    if (requireSignerIssuer && record.from_realm !== root.signer_realm) {
+      throw policy(
+        "bundle_relay_unsupported",
+        "wire bundles require signer_realm == every record issuer"
+      );
     }
     const issuer = trust.realm(record.from_realm);
     if (!issuer) {
@@ -322,6 +355,12 @@ export function parseBundle(raw, { localRealm, trust, kind, now }) {
     if (record.to_realm !== localRealm) {
       throw denied("revoke_target_mismatch", "revoke record targets another realm");
     }
+    if (requireSignerIssuer && record.from_realm !== root.signer_realm) {
+      throw policy(
+        "bundle_relay_unsupported",
+        "wire bundles require signer_realm == every record issuer"
+      );
+    }
     const issuer = trust.realm(record.from_realm);
     if (!issuer) {
       throw denied("revoke_issuer_unpinned", "revoke issuer realm is not pinned in the trust store");
@@ -354,6 +393,7 @@ export function parseBundle(raw, { localRealm, trust, kind, now }) {
 
   return {
     bundle_id: root.bundle_id,
+    kind: recordKind,
     signer_realm: root.signer_realm,
     realm: root.realm,
     created_at: root.created_at,
@@ -400,13 +440,79 @@ function countsValue(counts) {
  * @param {string} options.stateDir
  * @param {string} options.realm
  * @param {object} options.trust
- * @param {"grant"|"revoke"} options.kind
+ * @param {"grant"|"revoke"|"auto"} options.kind
  * @param {Buffer|string} options.raw
  * @param {string} options.now
  * @param {boolean} [options.dryRun]
  */
 export function importBundle({ stateDir, realm, trust, kind, raw, now, dryRun = false }) {
-  const bundle = parseBundle(raw, { localRealm: realm, trust, kind, now });
+  const planned = planBundle({ stateDir, realm, trust, kind, raw, now });
+  const { bundle, store, counts, plan, changed } = planned;
+  if (!dryRun) {
+    if (changed) {
+      savePeerGrantStore(stateDir, realm, store, now);
+    }
+    appendAudit(stateDir, {
+      at: now,
+      op: bundle.kind === "grant" ? "peer-grants.grant-import" : "peer-grants.revoke-import",
+      realm,
+      bundle_id: bundle.bundle_id,
+      signer_realm: bundle.signer_realm,
+      bundle_created_at: bundle.created_at,
+      bundle_expires_at: bundle.expires_at,
+      dry_run: false,
+      changed,
+      counts: countsValue(counts),
+      records: plan,
+    });
+  }
+
+  return {
+    ok: true,
+    dry_run: dryRun,
+    applied: changed && !dryRun,
+    changed,
+    bundle_id: bundle.bundle_id,
+    signer_realm: bundle.signer_realm,
+    realm: bundle.realm,
+    created_at: bundle.created_at,
+    expires_at: bundle.expires_at,
+    counts: countsValue(counts),
+    records: plan,
+  };
+}
+
+/**
+ * Parse and verify a bundle, then plan the import against the confirmed store
+ * without writing anything. The wire observe path uses exactly this plan; the
+ * offline CLI import applies it.
+ *
+ * Returns `{bundle, store, counts, plan, changed}`; `changed` is true when the
+ * plan would add or update at least one record.
+ */
+export function planBundle({
+  stateDir,
+  realm,
+  trust,
+  kind,
+  raw,
+  now,
+  maxBytes = MAX_BUNDLE_BYTES,
+  maxRecords = MAX_BUNDLE_RECORDS,
+  requireSignerIssuer = false,
+  parsedBundle = null,
+}) {
+  const bundle =
+    parsedBundle ??
+    parseBundle(raw, {
+      localRealm: realm,
+      trust,
+      kind,
+      now,
+      maxBytes,
+      maxRecords,
+      requireSignerIssuer,
+    });
   const loaded = loadPeerGrantStore(stateDir, realm);
   let store;
   if (loaded.store !== null) {
@@ -509,39 +615,46 @@ export function importBundle({ stateDir, realm, trust, kind, raw, now, dryRun = 
   }
 
   const changed = counts.grants_added + counts.grants_updated + counts.revokes_added > 0;
-  if (!dryRun) {
-    if (changed) {
-      savePeerGrantStore(stateDir, realm, store, now);
-    }
-    appendAudit(stateDir, {
-      at: now,
-      op: kind === "grant" ? "peer-grants.grant-import" : "peer-grants.revoke-import",
-      realm,
-      bundle_id: bundle.bundle_id,
-      signer_realm: bundle.signer_realm,
-      bundle_created_at: bundle.created_at,
-      bundle_expires_at: bundle.expires_at,
-      dry_run: false,
-      changed,
-      counts: countsValue(counts),
-      records: plan,
-    });
-  }
-
-  return {
-    ok: true,
-    dry_run: dryRun,
-    applied: changed && !dryRun,
-    changed,
-    bundle_id: bundle.bundle_id,
-    signer_realm: bundle.signer_realm,
-    realm: bundle.realm,
-    created_at: bundle.created_at,
-    expires_at: bundle.expires_at,
-    counts: countsValue(counts),
-    records: plan,
-  };
+  return { bundle, store, counts, plan, changed };
 }
+
+/** SHA-256 (hex) of a record's canonical JCS bytes. */
+export function recordDigest(record) {
+  return crypto.createHash("sha256").update(canonicalizeBytes(record)).digest("hex");
+}
+
+/**
+ * State digest used by `mf-rik-sync/1` (design §4):
+ * sha256(JCS({grants:[{grant_id,role_epoch,registry_epoch,sha256(record)}...],
+ *              revokes:[{grant_id,sha256(record)}...]})) with grant_id ordering.
+ */
+export function storeStateDigest(store) {
+  const grants = [...store.grants.values()]
+    .sort((left, right) => (left.grant_id < right.grant_id ? -1 : left.grant_id > right.grant_id ? 1 : 0))
+    .map((record) => ({
+      grant_id: record.grant_id,
+      role_epoch: record.role_epoch,
+      registry_epoch: record.registry_epoch,
+      sha256: recordDigest(record),
+    }));
+  const revokes = [...store.revokes.values()]
+    .sort((left, right) => (left.grant_id < right.grant_id ? -1 : left.grant_id > right.grant_id ? 1 : 0))
+    .map((record) => ({ grant_id: record.grant_id, sha256: recordDigest(record) }));
+  const digest = crypto
+    .createHash("sha256")
+    .update(canonicalizeBytes({ grants, revokes }))
+    .digest("hex");
+  return `sha256:${digest}`;
+}
+
+/** Compute the state digest of the on-disk store; a missing store is empty. */
+export function storeStateDigestAt(stateDir, realm) {
+  const loaded = loadPeerGrantStore(stateDir, realm);
+  if (loaded.store !== null) return storeStateDigest(loaded.store);
+  if (loaded.error === "missing") return storeStateDigest(emptyStore());
+  throw new RikError("E_UNAVAILABLE", "peer_grant_store_invalid", "peer grant store is invalid");
+}
+
 
 // ---------------------------------------------------------------------------
 // Deterministic, atomic state writers

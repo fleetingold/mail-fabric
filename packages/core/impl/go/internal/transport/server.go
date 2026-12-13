@@ -54,6 +54,13 @@ type ServerOptions struct {
 	// defaults for this process.
 	QuotaLockTimeoutMS int64
 	QuotaLockStaleMS   int64
+	// AnnounceMode is the RIK wire announcement switch: "off" (default) or
+	// "observe". Observe verifies and audits a would-apply plan but never writes
+	// the confirmed peer-grant store. "enforce" is not part of this slice.
+	AnnounceMode string
+	// AnnounceStateDir holds peer-announce.json and the announce audit. It
+	// defaults to StateDir.
+	AnnounceStateDir string
 	// TLSHandshakeError, when set, receives every failed inbound TLS handshake
 	// (for example an mTLS client rejected for an untrusted or expired
 	// certificate). mTLS rejections happen before the mf hello, so this hook is
@@ -203,6 +210,26 @@ func StartServer(opts ServerOptions) (*Server, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	announceMode := opts.AnnounceMode
+	if announceMode == "" {
+		announceMode = "off"
+	}
+	validAnnounce := false
+	for _, mode := range AnnounceModes {
+		if announceMode == mode {
+			validAnnounce = true
+			break
+		}
+	}
+	if !validAnnounce {
+		return nil, "", errors.New("--announce-mode must be off or observe")
+	}
+	announceDir := opts.AnnounceStateDir
+	if announceDir == "" {
+		announceDir = opts.StateDir
+	}
+	opts.AnnounceMode = announceMode
+	opts.AnnounceStateDir = announceDir
 	journal, err := OpenJournal(opts.StateDir, JournalOptions{
 		ReplayTTL:      time.Duration(opts.Trust.Defaults.ReplayTTLSeconds) * time.Second,
 		ReplayCapacity: opts.Trust.Defaults.ReplayCapacity,
@@ -449,6 +476,41 @@ func (s *Server) handleEnvelope(conn net.Conn, raw json.RawMessage, cid string, 
 		return send(AckFrame(ackFor, "rejected", admission.Code, s.opts.Realm, s.opts.Broker, streamID))
 	}
 
+	// RIK wire control plane. The reserved destination is consumed by the
+	// broker, never delivered, and skips the realm policy/quota gates (a
+	// `topic=peer` control message is not a data message). Envelope dedup still
+	// runs through the journal so a replayed envelope is answered with
+	// duplicate/E_REPLAY before the announcement is re-evaluated.
+	var envelopeMap map[string]any
+	if err := json.Unmarshal(envelopeRaw, &envelopeMap); err == nil && IsAnnounceEnvelope(envelopeMap) {
+		if os.Getenv("MF_TRANSPORT_CRASH_BEFORE_APPEND") == "1" {
+			os.Exit(98)
+		}
+		duplicate, replay, _, appendErr := s.journal.Accept(
+			admission.OriginRealm,
+			admission.MsgID,
+			admission.KeyID,
+			admission.Nonce,
+			envelopeRaw,
+			s.now(),
+		)
+		if appendErr != nil {
+			_ = send(ErrorFrame("E_INTERNAL", "journal append failed: "+appendErr.Error(), cid))
+			return false
+		}
+		if replay {
+			return send(AckFrame(admission.MsgID, "rejected", "E_REPLAY", s.opts.Realm, s.opts.Broker, streamID))
+		}
+		if os.Getenv("MF_TRANSPORT_CRASH_AFTER_APPEND") == "1" && !duplicate {
+			os.Exit(99)
+		}
+		if duplicate {
+			return send(AckFrame(admission.MsgID, "duplicate", "", s.opts.Realm, s.opts.Broker, streamID))
+		}
+		result := HandleAnnounceEnvelope(envelopeMap, s.opts.StateDir, s.opts.AnnounceStateDir, s.opts.Realm, s.opts.Trust, s.opts.AnnounceMode, s.now())
+		return send(AckFrameDetail(admission.MsgID, result.State, result.Code, s.opts.Realm, s.opts.Broker, streamID, result.Detail))
+	}
+
 	// Policy gate (off/observe/enforce). Runs after signature/trust admission and
 	// before the journal append, so a denied envelope is never persisted and never
 	// delivered. In observe mode `allowed` stays true and only the audit is written.
@@ -596,7 +658,24 @@ func (s *Server) Capabilities() []string {
 	if s.gate != nil && s.gate.Mode() != "off" {
 		capabilities = append(capabilities, "policy/1")
 	}
+	for _, capability := range AnnounceCapabilities(s.opts.AnnounceMode) {
+		capabilities = append(capabilities, capability)
+	}
 	return capabilities
+}
+
+// Announce returns the effective announcement mode and advertised capability
+// set for the ready line and tests.
+func (s *Server) Announce() map[string]any {
+	mode := s.opts.AnnounceMode
+	if mode == "" {
+		mode = "off"
+	}
+	return map[string]any{
+		"mode":         mode,
+		"state_dir":    s.opts.AnnounceStateDir,
+		"capabilities": AnnounceCapabilities(mode),
+	}
 }
 
 // Policy returns the effective realm mode and advertised capability set for the

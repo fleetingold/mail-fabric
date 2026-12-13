@@ -1,0 +1,16 @@
+{
+  "bundles": [],
+  "created_at": "2026-12-13T04:00:00.000Z",
+  "expires_at": "2026-12-14T04:00:00.000Z",
+  "format": "mf-rik-sync/1",
+  "op": "complete",
+  "realm": "win-b",
+  "sig": {
+    "alg": "Ed25519",
+    "key_id": "rik-win-a-1",
+    "value": "szHlYIQ5pAwUERZt7rWc6o0H286QS7p4tLOGJzgqb0e9ltcPeLQsqP176TUFPQbg0_j6vc6v8IOPN8nSIdukDg"
+  },
+  "signer_realm": "win-a",
+  "state_digest": null,
+  "sync_id": "sync-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6fa3"
+}

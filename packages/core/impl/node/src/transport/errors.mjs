@@ -61,7 +61,13 @@ export function errorFrame(
 
 // Ack frame per frozen protocol §6 / spec/schemas/ack.v0.schema.json.
 // `ack_for` must be a UUIDv7; callers only build an ack after checking that.
-export function ackFrame(envelopeId, state, code, { realm, broker, streamId = 0, now = new Date() } = {}) {
+// `detail` is the optional §6 object (never carries the body or key material).
+export function ackFrame(
+  envelopeId,
+  state,
+  code,
+  { realm, broker, streamId = 0, now = new Date(), detail = null } = {}
+) {
   const at = timestamp(now);
   return {
     type: "ack",
@@ -73,7 +79,7 @@ export function ackFrame(envelopeId, state, code, { realm, broker, streamId = 0,
       ack_for: envelopeId,
       state,
       code: code ?? null,
-      detail: null,
+      detail: detail ?? null,
       at,
       by: { realm, broker },
     },

@@ -19,6 +19,7 @@ import { createPolicyGate } from "./policy-gate.mjs";
 import { createQuotaGate, quotaDecisionMessage, QUOTA_MODES } from "./quota-gate.mjs";
 import { POLICY_MODES } from "../policy.mjs";
 import { appendAudit, loadPolicyMode, setPolicyMode, PolicyStateError } from "../policy-state.mjs";
+import { ANNOUNCE_MODES } from "../rik/wire.mjs";
 
 // Resolve the effective realm mode.
 //
@@ -131,6 +132,11 @@ async function serve(args) {
   const trust = loadTrustFile(trustFile);
   const resolved = resolvePolicyMode(args, stateDir, "off");
   const quotaGate = quotaGateFromArgs(args, { stateDir, realm });
+  const announceMode = option(args, "--announce-mode", "off");
+  if (!ANNOUNCE_MODES.includes(announceMode)) {
+    throw new Error(`--announce-mode must be ${ANNOUNCE_MODES.join(" or ")}`);
+  }
+  const announceStateDir = option(args, "--announce-state-dir", stateDir);
   // Record which mode this process actually ran with, so an enforced realm has
   // an attributable start even when nobody switched it during the run.
   appendAudit(stateDir, {
@@ -157,6 +163,8 @@ async function serve(args) {
     quotaStateDir: quotaGate === null ? null : quotaGate.stateDir,
     quotaLockTimeoutMs: integerOption(args, "--quota-lock-timeout-ms", undefined),
     quotaLockStaleMs: integerOption(args, "--quota-lock-stale-ms", undefined),
+    announceMode,
+    announceStateDir,
   });
   process.stdout.write(
     `MF_TRANSPORT_READY ${JSON.stringify({
@@ -169,6 +177,7 @@ async function serve(args) {
       journal: instance.journal.summary(),
       policy: { mode: resolved.mode, source: resolved.source, revision: resolved.revision },
       quota: { mode: quotaGate === null ? "off" : quotaGate.mode, state_dir: instance.quota?.state_dir ?? null },
+      announce: instance.announce,
     })}\n`
   );
   await new Promise((resolve) => {

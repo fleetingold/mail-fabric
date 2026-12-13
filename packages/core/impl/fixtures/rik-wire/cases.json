@@ -1,0 +1,410 @@
+{
+  "cases": [
+    {
+      "expect": {
+        "audits": 1,
+        "seen_bundles": 1,
+        "store_unchanged": true
+      },
+      "id": "valid-grant",
+      "mode": "observe",
+      "steps": [
+        {
+          "ack": "accepted",
+          "bundle_id": "bundle-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f90",
+          "decision": "would-apply",
+          "envelope": "envelope-grant.json"
+        }
+      ]
+    },
+    {
+      "expect": {
+        "audits": 1,
+        "seen_bundles": 1,
+        "store_unchanged": true
+      },
+      "id": "valid-revoke",
+      "mode": "observe",
+      "steps": [
+        {
+          "ack": "accepted",
+          "bundle_id": "bundle-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f91",
+          "decision": "would-apply",
+          "envelope": "envelope-revoke.json"
+        }
+      ]
+    },
+    {
+      "expect": {
+        "audits": 1,
+        "seen_bundles": 1,
+        "store_unchanged": true
+      },
+      "id": "replay-envelope",
+      "mode": "observe",
+      "steps": [
+        {
+          "ack": "accepted",
+          "decision": "would-apply",
+          "envelope": "envelope-grant.json"
+        },
+        {
+          "ack": "duplicate",
+          "decision": null,
+          "envelope": "envelope-grant.json"
+        }
+      ]
+    },
+    {
+      "expect": {
+        "audits": 2,
+        "seen_bundles": 1,
+        "store_unchanged": true
+      },
+      "id": "replay-bundle-new-envelope",
+      "mode": "observe",
+      "steps": [
+        {
+          "ack": "accepted",
+          "decision": "would-apply",
+          "envelope": "envelope-grant.json"
+        },
+        {
+          "ack": "accepted",
+          "decision": "duplicate",
+          "envelope": "envelope-grant-copy.json"
+        }
+      ]
+    },
+    {
+      "expect": {
+        "audits": 1,
+        "seen_bundles": 0,
+        "store_unchanged": true
+      },
+      "id": "forged-bundle",
+      "mode": "observe",
+      "steps": [
+        {
+          "ack": "rejected",
+          "code": "E_SIGNATURE",
+          "envelope": "envelope-grant-forged.json",
+          "reason": "bundle_signature_invalid"
+        }
+      ]
+    },
+    {
+      "expect": {
+        "audits": 1,
+        "seen_bundles": 0,
+        "store_unchanged": true
+      },
+      "id": "forged-record",
+      "mode": "observe",
+      "steps": [
+        {
+          "ack": "rejected",
+          "code": "E_SIGNATURE",
+          "envelope": "envelope-grant-forged-record.json",
+          "reason": "record_signature_invalid"
+        }
+      ]
+    },
+    {
+      "expect": {
+        "audits": 1,
+        "seen_bundles": 0,
+        "store_unchanged": true
+      },
+      "id": "relay",
+      "mode": "observe",
+      "steps": [
+        {
+          "ack": "rejected",
+          "code": "E_POLICY",
+          "envelope": "envelope-relay.json",
+          "reason": "bundle_relay_unsupported"
+        }
+      ]
+    },
+    {
+      "expect": {
+        "audits": 1,
+        "seen_bundles": 0,
+        "store_unchanged": true
+      },
+      "id": "corrupt-body",
+      "mode": "observe",
+      "steps": [
+        {
+          "ack": "rejected",
+          "code": "E_PROTO",
+          "envelope": "envelope-corrupt.json",
+          "reason": "bundle_json"
+        }
+      ]
+    },
+    {
+      "expect": {
+        "audits": 2,
+        "seen_bundles": 1,
+        "store_unchanged": true
+      },
+      "id": "bundle-id-conflict",
+      "mode": "observe",
+      "steps": [
+        {
+          "ack": "accepted",
+          "decision": "would-apply",
+          "envelope": "envelope-grant.json"
+        },
+        {
+          "ack": "rejected",
+          "code": "E_POLICY",
+          "envelope": "envelope-grant-same-id.json",
+          "reason": "bundle_id_conflict"
+        }
+      ]
+    },
+    {
+      "expect": {
+        "audits": 1,
+        "seen_bundles": 0,
+        "store_unchanged": true
+      },
+      "id": "epoch-rollback",
+      "mode": "observe",
+      "seed": {
+        "store": "store-valid.json"
+      },
+      "steps": [
+        {
+          "ack": "rejected",
+          "code": "E_FENCE_STALE",
+          "envelope": "envelope-grant-epoch6.json",
+          "reason": "grant_epoch_rollback"
+        }
+      ]
+    },
+    {
+      "expect": {
+        "audits": 1,
+        "seen_bundles": 1,
+        "store_unchanged": true
+      },
+      "id": "offline-bundle",
+      "mode": "observe",
+      "steps": [
+        {
+          "ack": "accepted",
+          "bundle_id": "bundle-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f92",
+          "decision": "would-apply",
+          "envelope": "envelope-grant-offline.json"
+        }
+      ]
+    },
+    {
+      "expect": {
+        "audits": 1,
+        "seen_bundles": 1,
+        "store_unchanged": true
+      },
+      "id": "out-of-order-revoke-first",
+      "mode": "observe",
+      "seed": {
+        "store": "store-revoked-bundle.json"
+      },
+      "steps": [
+        {
+          "ack": "accepted",
+          "decision": "would-apply",
+          "envelope": "envelope-grant.json",
+          "revoked": true
+        }
+      ]
+    },
+    {
+      "expect": {
+        "audits": 1,
+        "seen_bundles": 0,
+        "store_unchanged": true
+      },
+      "id": "digest-match",
+      "mode": "observe",
+      "steps": [
+        {
+          "ack": "accepted",
+          "decision": "sync-digest",
+          "envelope": "envelope-digest-empty.json",
+          "match": true
+        }
+      ]
+    },
+    {
+      "expect": {
+        "audits": 1,
+        "seen_bundles": 0,
+        "store_unchanged": true
+      },
+      "id": "digest-mismatch",
+      "mode": "observe",
+      "steps": [
+        {
+          "ack": "accepted",
+          "decision": "sync-digest",
+          "envelope": "envelope-digest-grant.json",
+          "match": false
+        }
+      ]
+    },
+    {
+      "expect": {
+        "audits": 2,
+        "seen_bundles": 1,
+        "store_unchanged": true
+      },
+      "id": "manifest-incomplete",
+      "mode": "observe",
+      "steps": [
+        {
+          "ack": "accepted",
+          "decision": "would-apply",
+          "envelope": "envelope-grant.json"
+        },
+        {
+          "ack": "accepted",
+          "decision": "sync-manifest",
+          "envelope": "envelope-manifest.json",
+          "match": false,
+          "missing": [
+            "bundle-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f91",
+            "bundle-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f92"
+          ]
+        }
+      ]
+    },
+    {
+      "expect": {
+        "audits": 4,
+        "seen_bundles": 3,
+        "store_unchanged": true
+      },
+      "id": "manifest-complete",
+      "mode": "observe",
+      "steps": [
+        {
+          "ack": "accepted",
+          "decision": "would-apply",
+          "envelope": "envelope-grant.json"
+        },
+        {
+          "ack": "accepted",
+          "decision": "would-apply",
+          "envelope": "envelope-revoke.json"
+        },
+        {
+          "ack": "accepted",
+          "decision": "would-apply",
+          "envelope": "envelope-grant-offline.json"
+        },
+        {
+          "ack": "accepted",
+          "decision": "sync-manifest",
+          "envelope": "envelope-manifest.json",
+          "match": false,
+          "missing": []
+        }
+      ]
+    },
+    {
+      "expect": {
+        "audits": 2,
+        "seen_bundles": 0,
+        "store_unchanged": true
+      },
+      "id": "request-complete",
+      "mode": "observe",
+      "steps": [
+        {
+          "ack": "accepted",
+          "decision": "sync-request",
+          "envelope": "envelope-request.json"
+        },
+        {
+          "ack": "accepted",
+          "decision": "sync-complete",
+          "envelope": "envelope-complete.json"
+        }
+      ]
+    },
+    {
+      "expect": {
+        "audits": 1,
+        "seen_bundles": 0,
+        "store_unchanged": true
+      },
+      "id": "announce-off",
+      "mode": "off",
+      "steps": [
+        {
+          "ack": "rejected",
+          "code": "E_UNSUPPORTED",
+          "envelope": "envelope-grant.json",
+          "reason": "announce_disabled"
+        }
+      ]
+    },
+    {
+      "expect": {
+        "audits": 1,
+        "seen_bundles": 1,
+        "sidecar_warning": "announce_sidecar_corrupt",
+        "store_unchanged": true
+      },
+      "id": "corrupt-sidecar",
+      "mode": "observe",
+      "seed": {
+        "sidecar": "sidecar-corrupt.json"
+      },
+      "steps": [
+        {
+          "ack": "accepted",
+          "decision": "would-apply",
+          "envelope": "envelope-grant.json"
+        }
+      ]
+    },
+    {
+      "expect": {
+        "audits": 1,
+        "seen_bundles": 0,
+        "store_unchanged": true
+      },
+      "id": "corrupt-store",
+      "mode": "observe",
+      "seed": {
+        "store": "store-corrupt.json"
+      },
+      "steps": [
+        {
+          "ack": "rejected",
+          "code": "E_UNAVAILABLE",
+          "envelope": "envelope-grant.json",
+          "reason": "peer_grant_store_invalid"
+        }
+      ]
+    }
+  ],
+  "format": "mf-rik-wire-cases/1",
+  "grants": {
+    "empty_state_digest": "sha256:e765dc50438ead547bb3e839d5231cc12857809ed0c380fef713e96f9b8d9e92",
+    "grant_bundle_id": "bundle-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f90",
+    "grant_id": "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f80",
+    "grant_state_digest": "sha256:55063a662a09131b64a04144265ef3af87f638f5cbaee9584c4c77fa547ead0a",
+    "offline_bundle_id": "bundle-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f92",
+    "revoke_bundle_id": "bundle-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f91"
+  },
+  "now": "2026-12-13T04:00:00.000Z",
+  "realm": "win-b",
+  "trust": "trust.json"
+}

@@ -1,0 +1,35 @@
+{
+  "bundles": [
+    {
+      "bundle_id": "bundle-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f90",
+      "kind": "grant",
+      "records": 1,
+      "sha256": "f87b4460269326af8ee0236d6b2e736020662e0b56471fa8ea570b484bb030a8"
+    },
+    {
+      "bundle_id": "bundle-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f91",
+      "kind": "revoke",
+      "records": 1,
+      "sha256": "abacf4888a59d5b408271c37c1a05edc5cd35c526d29bf2646a3bcfbc68283cb"
+    },
+    {
+      "bundle_id": "bundle-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f92",
+      "kind": "grant",
+      "records": 1,
+      "sha256": "5ffa76146226159de04aae201d5963bcd70bf918912476b8dbb164c58c8b8e7b"
+    }
+  ],
+  "created_at": "2026-12-13T04:00:00.000Z",
+  "expires_at": "2026-12-14T04:00:00.000Z",
+  "format": "mf-rik-sync/1",
+  "op": "manifest",
+  "realm": "win-b",
+  "sig": {
+    "alg": "Ed25519",
+    "key_id": "rik-win-a-1",
+    "value": "8zJfGuMtmK2RxquzJk2bsDj8MavKdIGAqjp-IPo5bOF28SBzyusX2PldLWJrT96ozP2_CKkITWPsBkK_fMRPDw"
+  },
+  "signer_realm": "win-a",
+  "state_digest": "sha256:ca03b89b5ccfdc8420e41d982ee60279df73f202287dc055c9889947ec7fb4d1",
+  "sync_id": "sync-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6fa1"
+}
