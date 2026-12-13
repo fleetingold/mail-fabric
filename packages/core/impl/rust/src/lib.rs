@@ -5,4 +5,5 @@ pub mod manifest;
 pub mod policy;
 pub mod policy_state;
 pub mod registry;
+pub mod rik_cli;
 pub mod transport;
