@@ -965,9 +965,18 @@ async function runSoak(options) {
     const restartSchedule = profile.restart_times_ms ?? [];
     const restartLoop = (async () => {
       for (let index = 0; index < restartSchedule.length; index += 1) {
-        const waitMs = Math.max(0, loadStart + restartSchedule[index] - monotonicMs());
-        const raced = await Promise.race([sleep(waitMs).then(() => "time"), abortSignal.then(() => "abort")]);
-        if (raced === "abort" || phasesClosed || stopReason !== null) return;
+        // Wait in one-second slices so an abort never leaves a multi-hour timer behind:
+        // a pending `sleep(3600000)` keeps the process alive long after its report.
+        const target = loadStart + restartSchedule[index];
+        let aborted = false;
+        while (monotonicMs() < target) {
+          if (stopReason !== null || phasesClosed) {
+            aborted = true;
+            break;
+          }
+          await sleep(Math.min(1000, target - monotonicMs()));
+        }
+        if (aborted || stopReason !== null || phasesClosed) return;
         try {
           const value = await performRestart(index + 1);
           restarts.push(value);
