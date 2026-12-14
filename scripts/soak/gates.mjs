@@ -204,8 +204,11 @@ export function evaluateGates(result) {
     "validates the capacity model against a sustained run, not a 100-record probe"
   );
 
-  const rotationClean =
-    journal?.rotation_error === null && journal?.truncated_bytes === 0 && (journal?.end?.rescans ?? 0) === 0;
+  // The broker's own recovery fields are the authoritative damage signals. The counter's
+  // `rescans` stays informational: under bounded retention a segment can be rotated and then
+  // deleted between two scans, which makes the cheap incremental counter recount even though
+  // no file was rewritten by hand.
+  const rotationClean = journal?.rotation_error === null && journal?.truncated_bytes === 0;
   check(
     "journal.rotation_health",
     "rotation and reopen are clean",
@@ -217,8 +220,8 @@ export function evaluateGates(result) {
       rotations: journal?.end?.rotations ?? null,
       rescans: journal?.end?.rescans ?? null,
     },
-    "rotation_error null, truncated_bytes 0 at every reopen, no segment rewritten",
-    "truncated_bytes > 0 means an unacknowledged tail was recovered at open; rescans > 0 means a file was rewritten under the counter"
+    "rotation_error null and truncated_bytes 0 at every reopen",
+    "truncated_bytes > 0 means an unacknowledged tail was recovered at open; rescans and rotations are reported but not gated"
   );
 
   // ---- §5.2 maintenance ---------------------------------------------------
