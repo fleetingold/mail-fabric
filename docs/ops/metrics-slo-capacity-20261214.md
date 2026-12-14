@@ -127,40 +127,58 @@ The 1,521 B constant covers the record wrapper, the envelope fields, the Ed25519
 the dedup key and the newline. Larger topics/headers/ids add bytes; measure the deployment's
 own corpus before sizing if it differs materially.
 
+**Re-baseline for the win-a-test envelope (2026-12-14, owner decision C).** The soak runner
+uses the win-a-test envelope, which carries `headers`, `ext`, `reply_to` and a base64 SAK
+certificate; it is 161 B larger than the L3 fixture shape. Three independent soak runs
+(`soak-20261214-065535-0afe77`, `-082947-d9d0b4`, `-100248-8a3396`, 15 and 100 msg/s, 1 KiB
+body) measured 2,706.65, 2,706.73 and 2,707.47 B/record — a spread of 0.003% — so the constant
+for this corpus is fixed at **1,683 + body_bytes (2,707 B at a 1 KiB body)**, and the runner's
+`journal.model_accuracy` gate uses it. The 1,521 B figure stays as the L3-fixture measurement
+it was; it is not a universal wrapper size.
+
 ### 4.2 Sizing formula
 
 ```text
-journal_bytes(records)        ≈ records × (1,521 + body_bytes)
-records_for_cap(cap)          ≈ floor(cap / (1,521 + body_bytes))
+# win-a-test envelope (the soak runner's corpus, current)
+journal_bytes(records)        ≈ records × (1,683 + body_bytes)
+records_for_cap(cap)          ≈ floor(cap / (1,683 + body_bytes))
 retention_time_at_rate(cap, rate_per_s) ≈ records_for_cap(cap) / rate_per_s
-daily_bytes(rate_per_s)       ≈ rate_per_s × 86,400 × (1,521 + body_bytes)
+daily_bytes(rate_per_s)       ≈ rate_per_s × 86,400 × (1,683 + body_bytes)
+
+# L3 fixture corpus (the original M5.1 measurement, kept for reference)
+journal_bytes(records)        ≈ records × (1,521 + body_bytes)
 ```
 
-Worked examples at 1 KiB body (2,545 B/record):
+Worked examples at 1 KiB body (**2,707 B/record**):
 
 | `max_total_bytes` | Records held | Time at 1 msg/s | Time at 10 msg/s | Time at 100 msg/s |
 |---:|---:|---:|---:|---:|
-| 64 MiB | 26,368 | 7.3 h | 44 min | 4.4 min |
-| 256 MiB | 105,475 | 29.3 h | 2.9 h | 17.6 min |
-| 1 GiB | 421,902 | 117 h | 11.7 h | 70 min |
-| 10 GiB | 4,219,024 | 1,172 h (48.8 d) | 117 h (4.9 d) | 11.7 h |
+| 64 MiB | 24,790 | 6.9 h | 41 min | 4.1 min |
+| 256 MiB | 99,163 | 27.5 h | 2.8 h | 16.5 min |
+| 1 GiB | 396,653 | 110 h | 11.0 h | 66 min |
+| 10 GiB | 3,966,537 | 1,102 h (45.9 d) | 110 h (4.6 d) | 11.0 h |
 
-Daily growth at 1 KiB body:
+Daily growth at 1 KiB body (2,707 B/record):
 
 | Rate | MiB/day | GiB/day |
 |---:|---:|---:|
-| 1 msg/s | 209.7 | 0.20 |
-| 10 msg/s | 2,097.0 | 2.05 |
-| 100 msg/s | 20,970.2 | 20.48 |
-| 500 msg/s | 104,850.8 | 102.39 |
+| 1 msg/s | 223.0 | 0.22 |
+| 10 msg/s | 2,230.1 | 2.18 |
+| 100 msg/s | 22,301.3 | 21.78 |
+| 500 msg/s | 111,506.4 | 108.89 |
 
 The default 64 MiB cap is a test default, not a capacity plan. At 100 msg/s it holds about
-4.4 minutes of traffic. Size the cap from the required retention window, then choose
+4.1 minutes of traffic. Size the cap from the required retention window, then choose
 `segment_max_bytes` small enough for whole-segment deletion to have useful granularity
 (a common starting point is 1/4 to 1/8 of the cap; the only hard rule is
 `max_total_bytes >= segment_max_bytes`). Remember that size retention deletes oldest sealed
 segments first and never deletes the active file; if the active file alone exceeds the cap,
 the report sets `over_cap` and the file is left in place.
+
+A bound expressed in **records** (the soak runner's `--retention-cap-records`) is converted to
+bytes with this model: `cap_bytes = cap_records × (1,683 + body_bytes)`, and the retained set can
+exceed the cap by at most the active segment, which is never deleted
+(`effective_cap_records = cap_records + segment_records`).
 
 ### 4.3 Disk budget
 
@@ -190,7 +208,12 @@ M5.1 defines the soak; M5.2 should implement the runner.
 | Offered rate | 100 msg/s, fixed (client-paced) | 50% of the measured single-broker throughput |
 | Connections | 100 | 100 |
 | Body | 1 KiB; repeat with 16 KiB | 1 KiB |
-| Journal policy | age 1 day, cap sized to ≥ 2× the run's growth, `apply_on_open=false` | same |
+| Journal policy | age 1 day, cap sized to ≥ 2× the run's growth, `apply_on_open=false` | same for a bounded run: cap expressed in records (`--retention-cap-records`), `apply_on_open=true` and a restart + dry-run + apply cycle every hour |
+
+The long-run profile is bounded on purpose: at 1 KiB body a 24 h run at 10 msg/s writes
+2.23 GiB, so an unbounded journal would need a 4.5 GiB cap. The runner's bounded profile keeps
+100,000 records (≈258 MiB) and applies the cap at an hourly restart, each preceded by the
+read-only dry-run, with the retained-at-open count checked against the cap.
 | Sampling | spool + OS counters every 10 s; maintain dry-run at start/end | every 30 s; dry-run hourly |
 | Restart step | stop, restart, send the same envelope twice, verify `accepted` → `duplicate` | same, once at the midpoint |
 
@@ -202,14 +225,15 @@ mix the two in one result.
 
 | Gate | Pass condition |
 |---|---|
-| Data safety | zero accepted acks lost after restart; retry returns `duplicate`; no duplicate record |
+| Data safety | zero accepted acks lost after restart; retry returns `duplicate`; no duplicate record. With bounded retention the dual is `retained + deleted == accepted` (the deleted total is reported by every apply) and a reopen never loses a record |
 | Errors | zero unexpected `E_INTERNAL`; retryable errors ≤ 0.1%; every error classified |
 | Latency | p95 ≤ 250 ms, p99 ≤ 500 ms (proposal; record the measured baseline too) |
 | Journal growth | observed bytes within ±5% of the model in §4.2; no `rotation_error`; `truncated_bytes=0` |
-| Maintenance | start/end dry-run does not mutate; end-to-end apply (on a copy) leaves `records == projected_records` |
-| Memory | RSS after warmup to end grows ≤ 10% relative; absolute hard cap 512 MiB on the test host (owner approval required before it becomes a gate) |
+| Maintenance | start/end dry-run does not mutate; end-to-end apply (on a copy) leaves `records == projected_records`; under bounded retention every in-run apply is preceded by a dry-run and followed by `records == projected_records` |
+| Memory | **peak broker RSS after the warmup boundary — the midpoint/retention reopen transients included — ≤ 512 MiB** (absolute; owner-approved 2026-12-14). The former "RSS end ≤ warmup + 10%" bound is **retired**: it prices fixed-base amortisation, not retention, and at the gate profile it allows ≈46 B per retained record against a 230–718 B/record index, so no implementation can pass it |
 | Disk | free space never below the §4.3 reserve; no `over_cap` |
 | Restart | ready line appears; spool count matches; dedup retry passes |
+| Bounded retention (24 h profile) | retained at open ≤ cap + the never-deleted active segment, at every cycle |
 
 Any failure is a soak failure; do not average it away. Keep the raw sample JSON, the client
 error list, the spool snapshots and the OS samples in the evidence directory.
@@ -217,7 +241,8 @@ error list, the spool snapshots and the OS samples in the evidence directory.
 ### 5.3 Not measured here
 
 - No soak was run in M5.1. No throughput, latency, memory-leak or availability result is
-  claimed.
+  claimed. (M5.2a implements the runner and records its measured runs in
+  `docs/m52-soak-20261214.md`.)
 - No production traffic, no DSH/mailbox path, no multi-host/shared-volume run.
 - No automated alerting; the SLO table is a specification for the next slice.
 
@@ -225,9 +250,13 @@ error list, the spool snapshots and the OS samples in the evidence directory.
 
 1. No live metrics endpoint or request counters. A future slice can add a read-only local
    status surface (not a protocol change) or keep the file-based sampling above.
-2. No sustained-rate soak runner. The bench harness needs a paced mode and a restart step.
+2. ~~No sustained-rate soak runner.~~ Implemented in M5.2a: `scripts/soak/` paces a fixed
+   offered rate, samples OS + journal, restarts in place and evaluates these gates. The
+   100 msg/s gate profile ran on 2026-12-14 (14 pass / 2 fail / 2 info before the memory and
+   model re-baselines in this document; see `docs/m52-soak-20261214.md`).
 3. No recorded SLO baseline over days. All SLO numbers in §3 are proposals.
 4. No multi-host/shared-volume measurement; it is explicitly unsupported (see
    `docs/ops/ha-boundary-20261214.md`).
 5. Retention removes the dedup window for deleted records; capacity planning must account for
-   that semantic, not only for bytes.
+   that semantic, not only for bytes. A retry of a record that retention already deleted is
+   accepted again, so the dedup retry check only uses the newest accepted envelope.
