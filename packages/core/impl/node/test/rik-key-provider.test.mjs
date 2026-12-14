@@ -206,7 +206,7 @@ test("oversized DPAPI blob is rejected before decryption", (t) => {
   );
 });
 
-test("a blob with a foreign header is rejected", (t) => {
+test("a blob with a foreign header is rejected", { skip: DPAPI_SKIP }, (t) => {
   const dir = tempDir(t);
   const file = path.join(dir, "foreign-header.dpapi");
   const blob = dpapiProtectBytes(Buffer.from(SYNTHETIC_SEED, "utf8"));
