@@ -21,7 +21,10 @@ import { startServer } from "../src/transport/server.mjs";
 import { TrustStore } from "../src/transport/trust.mjs";
 import { makeRik, trustDocument } from "../../../conformance/l3/fixtures.mjs";
 
-const BASE_MS = Date.parse("2026-12-13T00:00:00.000Z");
+// Keep the fixture inside the default 24 h replay TTL. A fixed calendar date made
+// this test fail by design one day after it was written (the replay cache is rebuilt
+// against the wall clock during Journal.open()).
+const BASE_MS = Date.now() - 60_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAIN = fileURLToPath(new URL("../src/main.mjs", import.meta.url));
 
