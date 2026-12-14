@@ -352,6 +352,68 @@ test("gates: the memory gate is the absolute cap, and the retired relative bound
 
 // ---------------------------------------------------------------- boundaries
 
+test("profile: bounded retention sizes the cap in records and schedules the applies", () => {
+  const profile = defaultProfile({ hours: 24, rate: 10, retentionCapRecords: 100_000, restartEveryMinutes: 60 });
+  assert.equal(profile.retention.enabled, true);
+  assert.equal(profile.retention.cap_bytes, 100_000 * 2707);
+  assert.equal(profile.retention.apply_on_open, true);
+  assert.equal(profile.retention.segment_bytes, Math.floor((100_000 * 2707) / 10));
+  assert.equal(profile.retention.segment_records, Math.ceil(profile.retention.segment_bytes / 2707));
+  assert.equal(profile.retention.effective_cap_records, 100_000 + profile.retention.segment_records);
+  assert.equal(profile.restart_times_ms.length, 24);
+  assert.equal(profile.restart_times_ms[0], profile.warmup_ms + 3_600_000);
+  const policy = journalPolicyFor(profile);
+  assert.equal(policy.retention.apply_on_open, true, "bounded retention only takes effect at open");
+  assert.equal(policy.retention.max_total_bytes, profile.retention.cap_bytes);
+
+  // the default profile keeps retention off and never applies on open
+  assert.equal(defaultProfile().retention.enabled, false);
+  assert.equal(journalPolicyFor(defaultProfile()).retention.apply_on_open, false);
+
+  // a cap too small to hold one segment is refused rather than silently doing nothing
+  assert.throws(() => defaultProfile({ minutes: 5, retentionCapRecords: 10, restartEveryMinutes: 0.01 }), UsageError);
+});
+
+test("gates: bounded retention swaps the durable invariant for retained + deleted", () => {
+  const base = passingResult();
+  const endRecords = base.journal.end.records;
+  const retention = {
+    enabled: true,
+    cap_records: 100,
+    effective_cap_records: 110,
+    retained_at_open_max: 105,
+    cycles: 3,
+    deleted_total: 50,
+    invariant_ok: true,
+  };
+  const accepted = endRecords + 50;
+  const ok = evaluateGates({
+    ...base,
+    retention,
+    load: { ...base.load, accepted },
+    journal: { ...base.journal, end: { ...base.journal.end, records: endRecords } },
+    finalReopen: { ...base.finalReopen, records: endRecords },
+  });
+  assert.deepEqual(ok.failures.map((gate) => gate.id), []);
+  assert.equal(ok.gates.some((gate) => gate.id === "data.safety.bounded"), true, "a bounded run has the bounded gate");
+
+  const dropped = evaluateGates({
+    ...base,
+    retention,
+    load: { ...base.load, accepted },
+    journal: { ...base.journal, end: { ...base.journal.end, records: endRecords + 1 } },
+    finalReopen: { ...base.finalReopen, records: endRecords + 1 },
+  });
+  assert.deepEqual(dropped.failures.map((gate) => gate.id), ["data.safety.no_lost_acks"]);
+
+  const unbounded = evaluateGates({ ...base, retention: { ...retention, retained_at_open_max: 1000 }, load: { ...base.load, accepted } });
+  assert.deepEqual(unbounded.failures.map((gate) => gate.id), ["data.safety.bounded"]);
+
+  // a run without retention keeps the strict invariant and has no bounded gate
+  const plain = evaluateGates(base);
+  assert.equal(plain.gates.some((gate) => gate.id === "data.safety.bounded"), false);
+});
+
 test("source: the broker can only listen on loopback TLS", () => {
   const source = fs.readFileSync(SOAK_MJS, "utf8");
   assert.match(source, /"tls:\/\/127\.0\.0\.1:0"/);
@@ -440,7 +502,7 @@ test("end to end: a short loopback run restarts the broker and writes evidence",
     assert.equal(result.status, 0);
 
     // evidence completeness
-    for (const name of ["report.md", "MANIFEST.md", "samples.jsonl", "acks.bin", "acks.json", "setup.json", "health.json", "retention-pre.json", "retention-post.json", "apply-copy.json", "ready-start.json", "ready-restart.json", "ready-final-reopen.json"]) {
+    for (const name of ["report.md", "MANIFEST.md", "samples.jsonl", "acks.bin", "acks.json", "setup.json", "health.json", "retention-pre.json", "retention-post.json", "apply-copy.json", "ready-start.json", "ready-restart-01.json", "restarts.json", "ready-final-reopen.json"]) {
       assert.ok(fs.existsSync(path.join(evidence, name)), `missing evidence ${name}`);
     }
     const manifest = fs.readFileSync(path.join(evidence, "MANIFEST.md"), "utf8");
@@ -508,6 +570,66 @@ test("end to end: a stop request aborts before the restart without hanging", { t
     assert.ok(fs.existsSync(path.join(evidence, "MANIFEST.md")));
   } finally {
     if (child.exitCode === null) child.kill();
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(evidence, { recursive: true, force: true });
+  }
+});
+
+test("end to end: bounded retention deletes, accounts for every deleted record and stays capped", { timeout: 180_000 }, () => {
+  const root = tmpDir("mf-soak-retention-root-");
+  const evidence = tmpDir("mf-soak-retention-evidence-");
+  try {
+    const result = spawnSync(
+      process.execPath,
+      [
+        SOAK_MJS,
+        "run",
+        "--minutes",
+        "0.4",
+        "--warmup-min",
+        "0.02",
+        "--rate",
+        "60",
+        "--connections",
+        "8",
+        "--sample-ms",
+        "500",
+        "--retention-cap-records",
+        "300",
+        "--restart-every-min",
+        "0.05",
+        "--root",
+        root,
+        "--evidence",
+        evidence,
+        "--label",
+        "retention-e2e",
+      ],
+      { cwd: REPO_ROOT, encoding: "utf8", timeout: 150_000, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }
+    );
+    const reportFile = path.join(evidence, "report.json");
+    assert.ok(fs.existsSync(reportFile), `no report.json; stderr:\n${result.stderr}`);
+    const report = JSON.parse(fs.readFileSync(reportFile, "utf8"));
+
+    assert.equal(report.retention.enabled, true);
+    assert.ok(report.retention.deleted_total > 0, "retention never deleted anything");
+    assert.ok(report.retention.cycles >= 3, `expected several retention cycles, got ${report.retention.cycles}`);
+    assert.equal(report.retention.invariant_ok, true);
+    assert.ok(
+      report.retention.retained_at_open_max <= report.retention.effective_cap_records,
+      `retained ${report.retention.retained_at_open_max} > effective cap ${report.retention.effective_cap_records}`
+    );
+    assert.equal(report.journal.end.records + report.retention.deleted_total, report.load.accepted);
+    assert.equal(report.final_reopen.deleted, report.final_reopen.records_before - report.final_reopen.records);
+    for (const cycle of report.restart.list) {
+      if (cycle.reason === "retention") assert.equal(cycle.records_after, cycle.projected, `cycle ${cycle.cycle} projection mismatch`);
+    }
+    assert.deepEqual(report.failures.map((gate) => gate.id), [], JSON.stringify(report.failures));
+    assert.equal(report.status, "pass");
+    assert.equal(result.status, 0);
+    assert.ok(fs.existsSync(path.join(evidence, "restarts.json")));
+    assert.ok(fs.existsSync(path.join(evidence, "retention-cycle-01.json")));
+  } finally {
     fs.rmSync(root, { recursive: true, force: true });
     fs.rmSync(evidence, { recursive: true, force: true });
   }

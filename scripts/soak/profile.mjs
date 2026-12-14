@@ -39,6 +39,7 @@ export const MAX_ENVELOPE_BYTES = 262_144;
 export const MIN_SEGMENT_MAX_BYTES = 1024;
 export const MAX_SEGMENT_MAX_BYTES = 1024 ** 3;
 export const MAX_TOTAL_BYTES = 1024 ** 4;
+export const MIN_TOTAL_BYTES = 1024; // journal-policy.mjs lower bound
 
 export const MIB = 1024 * 1024;
 export const GIB = 1024 * MIB;
@@ -50,8 +51,8 @@ export const MAX_MINUTES = 72 * 60;
 // 8,922 records / 166 MiB growth (≈18.6 KiB/record steady state) and a reopened
 // journal of 9,000 records reaching 717 MiB (≈55 KiB/record of transient parse
 // cost that V8 does not return). The report replaces both with measurements.
-export const ESTIMATED_OVERHEAD_BYTES_PER_RECORD = 18_600;
-export const ESTIMATED_REOPEN_OVERHEAD_BYTES_PER_RECORD = 55_000;
+export const ESTIMATED_OVERHEAD_BYTES_PER_RECORD = 750;
+export const ESTIMATED_REOPEN_OVERHEAD_BYTES_PER_RECORD = 800;
 
 export class UsageError extends Error {
   constructor(message) {
@@ -76,6 +77,11 @@ Run options (defaults are the M5.1 gate profile, so the bare command is a 30 min
   --body-bytes <n>         body size, 0..65536 (default ${DEFAULT_BODY_BYTES})
   --sample-ms <n>          OS/journal sample cadence (default ${DEFAULT_SAMPLE_MS})
   --restart <midpoint|off> restart-in-place at the measured midpoint (default ${DEFAULT_RESTART})
+  --retention-cap-records <n>  bounded retention: keep at most n records (0 = off, default 0).
+                              Enables apply_on_open and a restart every --restart-every-min
+                              minutes, each preceded by the read-only dry-run
+  --restart-every-min <n>      restart (and retention apply) cadence when retention is on
+                              (default 60)
   --root <dir>             runtime root (default <user-profile>\\AppData\\Local\\mf-soak)
   --evidence <dir>         evidence dir (default <user-profile>\\obs\\evidence\\<run-id>)
   --label <text>           free-text label recorded in the report
@@ -123,6 +129,8 @@ export function parseCli(argv) {
     bodyBytes: DEFAULT_BODY_BYTES,
     sampleMs: DEFAULT_SAMPLE_MS,
     restart: DEFAULT_RESTART,
+    retentionCapRecords: 0,
+    restartEveryMinutes: 60,
     root: null,
     evidence: null,
     label: null,
@@ -166,6 +174,14 @@ export function parseCli(argv) {
         break;
       case "--sample-ms":
         options.sampleMs = integer(valueOf(argv, index, arg), arg, { min: 250, max: 600_000 });
+        index += 1;
+        break;
+      case "--retention-cap-records":
+        options.retentionCapRecords = integer(valueOf(argv, index, arg), arg, { min: 0, max: 100_000_000 });
+        index += 1;
+        break;
+      case "--restart-every-min":
+        options.restartEveryMinutes = decimal(valueOf(argv, index, arg), arg);
         index += 1;
         break;
       case "--restart": {
@@ -241,15 +257,58 @@ export function resolveProfile(options) {
   // +2 covers the restart probe (fresh accepted record) and rounding.
   const expectedRecords = planned + 2;
   const expectedJournalBytes = expectedRecords * bytesPerRecord;
-  const journalCapBytes = Math.min(MAX_TOTAL_BYTES, Math.max(8 * MIB, roundUpMiB(2 * expectedJournalBytes)));
-  const segmentTarget = Math.min(MAX_SEGMENT_MAX_BYTES, Math.max(MIN_SEGMENT_MAX_BYTES, Math.floor(journalCapBytes / 8)));
-  const segmentMaxBytes = Math.max(MIN_SEGMENT_MAX_BYTES, Math.min(journalCapBytes, roundUpMiB(segmentTarget)));
 
-  // Disk budget (M5.1 §4.3 shape, made exact for this runner):
-  //   journal growth + rotation headroom + one apply-on-copy of the journal + 1 GiB reserve.
-  const applyCopyBytes = expectedJournalBytes;
+  // Bounded-retention profile (decision B, 2026-12-14): the retained window is capped
+  // by records instead of by the run's growth, so a long run cannot grow the journal
+  // without bound. `apply_on_open` makes the broker apply the cap at each scheduled
+  // restart, and the runner runs the dry-run between stop and start so every apply has
+  // a recorded plan and a projection check.
+  const retentionCapRecords = options.retentionCapRecords;
+  const retentionEnabled = retentionCapRecords > 0;
+  // Exact bytes, no MiB floor: the cap is a record count, so a small test cap must
+  // still be able to trigger deletion.
+  const retentionCapBytes = retentionEnabled
+    ? Math.min(MAX_TOTAL_BYTES, Math.max(MIN_TOTAL_BYTES, retentionCapRecords * bytesPerRecord))
+    : 0;
+  // One tenth of the cap, without MiB rounding: the segment must stay well below the
+  // cap or the active file alone can exceed it and retention would never delete.
+  const retentionSegmentBytes = retentionEnabled
+    ? Math.max(MIN_SEGMENT_MAX_BYTES, Math.min(retentionCapBytes, Math.floor(retentionCapBytes / 10)))
+    : 0;
+  const retentionEveryMs = retentionEnabled ? Math.round(options.restartEveryMinutes * 60_000) : 0;
+  if (retentionEnabled && retentionEveryMs < 3_000) {
+    throw new UsageError("--restart-every-min must be at least 0.05 (3 s) when retention is enabled");
+  }
+
+  const journalCapBytes = retentionEnabled
+    ? retentionCapBytes
+    : Math.min(MAX_TOTAL_BYTES, Math.max(8 * MIB, roundUpMiB(2 * expectedJournalBytes)));
+  const segmentTarget = retentionEnabled ? retentionSegmentBytes : Math.min(MAX_SEGMENT_MAX_BYTES, Math.max(MIN_SEGMENT_MAX_BYTES, Math.floor(journalCapBytes / 8)));
+  const segmentMaxBytes = retentionEnabled
+    ? retentionSegmentBytes
+    : Math.max(MIN_SEGMENT_MAX_BYTES, Math.min(journalCapBytes, roundUpMiB(segmentTarget)));
+
+  // Disk budget (M5.1 §4.3 shape, made exact for this runner). Without retention the
+  // journal grows for the whole run; with retention it is bounded at the cap, plus one
+  // cycle of overshoot (rate x period) before the next apply.
+  const overshootBytes = retentionEnabled ? Math.ceil((options.rate * retentionEveryMs) / 1000) * bytesPerRecord : 0;
+  const applyCopyBytes = retentionEnabled ? journalCapBytes : expectedJournalBytes;
   const reserveFloorBytes = Math.max(GIB, 2 * segmentMaxBytes);
-  const diskRequiredBytes = journalCapBytes + 2 * segmentMaxBytes + applyCopyBytes + reserveFloorBytes;
+  const diskRequiredBytes =
+    journalCapBytes + overshootBytes + 2 * segmentMaxBytes + applyCopyBytes + reserveFloorBytes;
+
+  // Retained records the broker can hold at any point: the cap plus one cycle of
+  // overshoot when retention is on, or the whole run otherwise.
+  const rssRecords = retentionEnabled
+    ? retentionCapRecords + Math.ceil((options.rate * retentionEveryMs) / 1000)
+    : expectedRecords;
+
+  const restartTimes = [];
+  if (retentionEnabled) {
+    for (let at = warmupMs + retentionEveryMs; at <= loadMs; at += retentionEveryMs) restartTimes.push(at);
+  } else if (options.restart === "midpoint") {
+    restartTimes.push(warmupMs + Math.floor(durationMs / 2));
+  }
 
   return {
     tool: SOAK_TOOL,
@@ -263,21 +322,36 @@ export function resolveProfile(options) {
     body_bytes: options.bodyBytes,
     sample_ms: options.sampleMs,
     restart: options.restart,
+    restart_times_ms: restartTimes,
     planned_messages: planned,
     expected_records: expectedRecords,
     interval_ms: 1000 / options.rate,
     per_connection_interval_ms: (1000 * options.connections) / options.rate,
     bytes_per_record_model: bytesPerRecord,
     expected_journal_bytes: expectedJournalBytes,
+    retention: {
+      enabled: retentionEnabled,
+      cap_records: retentionCapRecords,
+      cap_bytes: retentionCapBytes,
+      segment_bytes: retentionSegmentBytes,
+      every_ms: retentionEveryMs,
+      every_minutes: retentionEnabled ? options.restartEveryMinutes : null,
+      overshoot_bytes: overshootBytes,
+      segment_records: retentionEnabled ? Math.ceil(retentionSegmentBytes / bytesPerRecord) : 0,
+      // the active file is never deleted, so the retained set can exceed the cap by it
+      effective_cap_records: retentionEnabled
+        ? retentionCapRecords + Math.ceil(retentionSegmentBytes / bytesPerRecord)
+        : 0,
+      apply_on_open: retentionEnabled,
+    },
     journal_cap_bytes: journalCapBytes,
     segment_max_bytes: segmentMaxBytes,
     apply_copy_bytes: applyCopyBytes,
     disk_required_bytes: diskRequiredBytes,
     disk_reserve_bytes: reserveFloorBytes,
-    estimated_broker_rss_bytes: expectedRecords * ESTIMATED_OVERHEAD_BYTES_PER_RECORD,
-    estimated_reopen_rss_bytes:
-      expectedRecords * (ESTIMATED_OVERHEAD_BYTES_PER_RECORD + ESTIMATED_REOPEN_OVERHEAD_BYTES_PER_RECORD),
-    restart_at_ms: options.restart === "midpoint" ? warmupMs + Math.floor(durationMs / 2) : null,
+    estimated_broker_rss_bytes: rssRecords * ESTIMATED_OVERHEAD_BYTES_PER_RECORD,
+    estimated_reopen_rss_bytes: rssRecords * (ESTIMATED_OVERHEAD_BYTES_PER_RECORD + ESTIMATED_REOPEN_OVERHEAD_BYTES_PER_RECORD),
+    restart_at_ms: restartTimes.length > 0 ? restartTimes[0] : null,
     label: options.label ?? null,
   };
 }
@@ -309,7 +383,7 @@ export function journalPolicyFor(profile) {
     retention: {
       max_age_days: 1,
       max_total_bytes: profile.journal_cap_bytes,
-      apply_on_open: false,
+      apply_on_open: profile.retention?.enabled === true,
     },
   };
 }

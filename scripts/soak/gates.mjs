@@ -46,7 +46,7 @@ export function evaluateGates(result) {
   };
   const info = (id, title, observed, threshold, note = null) => add(id, title, GATE_STATUS.INFO, observed, threshold, note);
 
-  const { profile, load, latency, journal, restart, finalReopen, maintenance, memory, disk, loopback } = result;
+  const { profile, load, latency, journal, restart, retention, finalReopen, maintenance, memory, disk, loopback } = result;
 
   // ---- runner validity -----------------------------------------------------
   check(
@@ -83,17 +83,60 @@ export function evaluateGates(result) {
   );
 
   // ---- §5.2 data safety ---------------------------------------------------
+  // Bounded-retention profile (decision B, 2026-12-14): retention deletes whole sealed
+  // segments, so "journal records == accepted" stops being the right invariant. The
+  // durable/retained dual is: every accepted ack is either still retained or counted in
+  // the deleted total reported by the applies, and a reopen never loses a record.
   const accepted = load?.accepted ?? 0;
   const endRecords = journal?.end?.records ?? null;
   const reopenRecords = finalReopen?.records ?? null;
+  const retentionOn = retention?.enabled === true;
+  const deleted = retention?.deleted_total ?? 0;
+  const durableOk = retentionOn
+    ? endRecords !== null && endRecords + deleted === accepted
+    : endRecords === accepted;
+  const reopenOk = retentionOn ? reopenRecords === endRecords : reopenRecords === accepted;
   check(
     "data.safety.no_lost_acks",
-    "every accepted ack has one durable record, also after a reopen",
-    endRecords === accepted && reopenRecords === accepted,
-    { client_accepted: accepted, journal_records_end: endRecords, reopen_records: reopenRecords },
-    "journal records == client accepted acks, before and after the final broker reopen",
-    "the final reopen recounts the records from disk"
+    retentionOn
+      ? "every accepted ack is still retained or accounted as deleted"
+      : "every accepted ack has one durable record, also after a reopen",
+    durableOk && reopenOk,
+    {
+      client_accepted: accepted,
+      journal_records_end: endRecords,
+      reopen_records: reopenRecords,
+      retention_enabled: retentionOn,
+      ...(retentionOn ? { deleted_total: deleted, invariant: `${endRecords} retained + ${deleted} deleted == ${accepted} accepted` } : {}),
+    },
+    retentionOn
+      ? "retained + deleted == accepted, and the reopen count equals the end count"
+      : "journal records == client accepted acks, before and after the final broker reopen",
+    retentionOn
+      ? "retention is only allowed to remove records it accounts for; the invariant is checked at every cycle"
+      : "the final reopen recounts the records from disk"
   );
+
+  if (retentionOn) {
+    check(
+      "data.safety.bounded",
+      "bounded retention kept the retained window under its cap",
+      retention?.retained_at_open_max !== null &&
+        retention?.retained_at_open_max !== undefined &&
+        retention.retained_at_open_max <= (retention.effective_cap_records ?? retention.cap_records) &&
+        retention.invariant_ok === true,
+      {
+        cap_records: retention?.cap_records ?? null,
+        effective_cap_records: retention?.effective_cap_records ?? null,
+        retained_at_open_max: retention?.retained_at_open_max ?? null,
+        cycles: retention?.cycles ?? null,
+        deleted_total: deleted,
+        invariant_ok: retention?.invariant_ok ?? null,
+      },
+      `retained at open <= ${retention?.effective_cap_records ?? retention?.cap_records ?? "n/a"} records (cap + the never-deleted active segment) at every cycle`,
+      "the cap is records, not bytes: cap_bytes = cap_records x model bytes per record; between two cycles the journal may overshoot by rate x period"
+    );
+  }
 
   const dedup = restart?.dedup ?? null;
   check(
