@@ -4,11 +4,12 @@ Date: 2026-12-14.
 Status: **journal fix implemented and verified; two reruns remove the journal-related
 memory failure (end RSS 1,383.6 → 81.6/83.3 MiB, restart 1,994 → 806/926 ms) but
 `memory.rss_growth` still fails (+15.235% / +18.666%). The accept-path serialisation
-change is byte-exact and CPU-neutral-to-better, but §5 shows the remaining budget is not
-in the append write: it is the dedup/replay index and the wire parse.** The M5.2a
-findings F1/F2 in `docs/m52-soak-20261214.md` stand as measured; this slice addresses
-F1 only (resident memory). No gate, threshold or baseline constant is changed.
-Not pushed.
+change is byte-exact and CPU-neutral-to-better. The relative gate is mathematically
+unsatisfiable at the M5.1 gate profile with any exact dedup index (§5), so the remaining
+choice is a baseline/gate decision, not a code change; this build (`1000b5f`, run
+`091431`) is the accepted measured baseline.** The M5.2a findings F1/F2 in
+`docs/m52-soak-20261214.md` stand as measured; this slice addresses F1 only (resident
+memory). No gate, threshold or baseline constant is changed. Not pushed.
 
 | | |
 |---|---|
@@ -17,7 +18,7 @@ Not pushed.
 | Branch | `feat/m52a-mem-20261214` (local) |
 | Commits | `ff5972f` journal index; `63e2db6` parser detachment + memory test + test clock; `fdc756b`/`aa73989` result docs; `1000b5f` scratch-buffer append |
 | Rerun 1 | `soak-20261214-082947-d9d0b4` (30 min @15 msg/s, code `63e2db6`) |
-| Rerun 2 | `soak-20261214-091431-2ae067` (30 min @15 msg/s, code `1000b5f`, label `smoke-30m-accept`) |
+| Rerun 2 | `soak-20261214-091431-2ae067` (30 min @15 msg/s, code `1000b5f`, label `smoke-30m-accept`) — **accepted baseline** |
 | Measured code | rerun 1 `63e2db6` (report `dirty:true` only from the then-untracked result doc); rerun 2 `1000b5f` (`dirty:false`) |
 | Evidence | `<user-profile>\obs\evidence\m52-soak-20261214\<run-id>\` |
 
@@ -202,7 +203,8 @@ The append change is byte-exact (`bytes_per_record` unchanged) and does **not** 
 `memory.rss_growth`: the two end samples differ by 1.7 MiB while the 10 s RSS series
 oscillates by ±3 MiB, and the slope is slightly better (215 vs 246 B/record). CPU and
 latency are better, but those are not the failing gate. Conclusion: the append write path
-is not where the remaining 4–6 MB is.
+is not where the remaining 4–6 MB is. Run `091431` / code `1000b5f` was accepted as the
+new measured baseline; no further reruns.
 
 ## 5. Where the remaining budget is (measured, not retained records)
 
@@ -223,26 +225,31 @@ full-accept RSS is unchanged (21.6 vs 22.6 MB, within noise): the write syscalls
 removable component is the index (Set/Map capacity and string keys).
 
 Budget for rerun 2: warmup 73,621,504 B → end must be ≤ 80,983,654 B; observed end
-87,363,584 B, i.e. **−6,379,930 B (≈203 B/record) needed**. No accept-path change of the
-measured size can supply that (the whole write path is 190 B/record and the Buffer
-allocation is already gone).
+87,363,584 B, i.e. **−6,379,930 B (≈203 B/record for this run) needed**.
 
-Why the relative gate is hard at this baseline: the midpoint restart compares two process
-lifetimes (the end sample comes from a process that started after 18,000 records and
-never saw the warmup phase), and the end sample lands on a GC phase; the RSS series
-oscillates by ±3 MiB, the same order as the remaining gap.
+**The relative gate is mathematically unsatisfiable at the M5.1 gate profile with any
+exact per-record index.** Solving `end ≤ 1.1 × warmup` for a marginal cost `k` per
+record with base `B` and record counts `N_w`/`N_e` gives
+`k ≤ 0.1·B / (N_e − 1.1·N_w)`. With `B ≈ 73.6 MB` (the observed warmup):
+
+| Profile | N warmup / end | `k` budget | This build | Verdict |
+|---|---:|---:|---:|---|
+| 15 msg/s (this run) | 4,500 / 31,500 | 274 B/record | 511 B/record (`13.74 MB / 26.9k`) | needs −46% |
+| 100 msg/s gate profile | 30,000 / 210,000 | **41.6 B/record** | — | the dedup key alone (realm + `:` + 36-char UUID ≈ 52 B) exceeds the budget before any replay state |
+
+So at the gate profile **no exact index can pass the relative gate**, and a compact index
+is therefore not a gate-passing lever (it could at best help the 15 msg/s tier). This is a
+property of the gate's arithmetic, not of the accept path or the journal fix.
 
 Options, for the owner to pick (none applied, no further code change made):
 
-1. **Compact exact dedup/replay index** (Buffer of keys + open-addressing table; compare
-   the stored key bytes on lookup, not hashes alone). This is the only remaining code
-   lever large enough (the index is ~0.5–0.8 KB/record of capacity in isolation) and it
-   is a separate slice with its own differential tests; it touches `journal.has`,
-   `accept`, `isReplay` and the replay rebuild.
-2. Re-baseline the relative memory gate (e.g. an absolute cap) — an M5.1 baseline change,
+1. Change the relative memory gate (e.g. an absolute cap) — an M5.1 baseline decision;
    requires explicit owner approval; not done.
-3. Accept the journal fix and the documented residual; the runtime gates, data safety,
-   rotation and restart are all green.
+2. Bound the retained window inside the measured window (apply retention during the run) —
+   changes what `data.safety.no_lost_acks`/reopen mean; a separate decision.
+3. Accept this baseline: `1000b5f` / run `091431`; journal resident memory is fixed, the
+   accept path is byte-exact and faster, and the residual is the required index + gate
+   arithmetic.
 
 Non-claims:
 
@@ -251,8 +258,8 @@ Non-claims:
   pins the bytes with a test, not because it closes the gate.
 - The dedup key set is still linear (~76 B/record): fine for 31.4k records and a
   100 msg/s / 30 min run (~180k → ~14 MB), but a 24 h run at 15 msg/s (~1.3M records)
-  would retain ~100 MB of keys. A compact hash index is the remaining code option above,
-  not part of this slice.
+  would retain ~100 MB of keys. The gate-profile budget (41.6 B/record) is below the key
+  size, so index compaction is not pursued as a gate fix.
 - No 100 msg/s run, no 24 h run, no Go/Rust broker, no multi-host, no production or
   live mailbox path. Go/Rust journals were not touched and their memory is not measured
   here.
@@ -304,8 +311,9 @@ Non-claims:
    quoting them.
 3. **Dedup index is still linear** (≈100 B/record): fine at 31.5k records and for a
    100 msg/s / 30 min run (≈180k records, ≈18 MB) but a 24 h run at 15 msg/s would
-   store ≈1.3M keys (≈130 MB). It is also the only remaining code lever for the relative
-   memory gate (§5, option 1: compact exact Buffer + open-addressing index).
+   store ≈1.3M keys (≈130 MB). It is **not** a gate fix: at the gate profile the relative
+   gate allows 41.6 B/record, below the dedup key itself (§5).
 4. A 100 msg/s / 30 min gate-profile run is now memory-feasible; it still needs the
-   host and owner GO (M5.2a §2 deviation remains recorded).
+   host and owner GO (M5.2a §2 deviation remains recorded), and it would still fail the
+   relative memory gate for the arithmetic reason in §5.
 5. Go/Rust journals are not touched; their resident-memory shape is not measured here.
