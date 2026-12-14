@@ -218,34 +218,46 @@ export function evaluateGates(result) {
   );
 
   // ---- §5.2 memory --------------------------------------------------------
+  // Owner decision A+B+C (2026-12-14): the relative "end <= warmup + 10%" bound is
+  // retired. It measures fixed-base amortisation, not retention cost, and it cannot
+  // pass at the gate profile while any per-record state exists (budget ≈46 B per
+  // retained record at 210k records; the dedup/replay index alone is 230-718 B).
+  // The gate is now the absolute cap M5.1 §5.2 already proposed: peak RSS after the
+  // warmup boundary — including the midpoint restart's reopen transient — <= 512 MiB.
   const warmupRss = memory?.warmup_rss_bytes ?? null;
   const endRss = memory?.end_rss_bytes ?? null;
-  const growthPct = warmupRss === null || endRss === null || warmupRss === 0 ? null : ((endRss - warmupRss) / warmupRss) * 100;
+  const peakRss = memory?.peak_rss_bytes ?? null;
+  const capBytes = THRESHOLDS.rss_absolute_mib * 1024 * 1024;
   check(
-    "memory.rss_growth",
-    "broker RSS growth from the warmup baseline",
-    growthPct !== null && growthPct <= THRESHOLDS.rss_growth_pct,
-    { warmup_rss_bytes: warmupRss, end_rss_bytes: endRss, growth_pct: pct(growthPct), samples: sampleCount },
-    `RSS at the end <= RSS after warmup + ${THRESHOLDS.rss_growth_pct}%`,
-    "M5.1 §5.2 relative memory gate"
-  );
-  const peakGrowth =
-    warmupRss === null || memory?.peak_rss_bytes === null || memory?.peak_rss_bytes === undefined || warmupRss === 0
-      ? null
-      : ((memory.peak_rss_bytes - warmupRss) / warmupRss) * 100;
-  info(
-    "memory.rss_peak_growth",
-    "peak RSS after warmup (informational)",
-    { peak_rss_bytes: memory?.peak_rss_bytes ?? null, growth_pct: pct(peakGrowth), slope_bytes_per_record: memory?.bytes_per_record_slope ?? null },
-    "no threshold in M5.1",
-    "a peak that grows while the end bound does not means GC oscillation, not a leak"
-  );
-  info(
     "memory.rss_absolute",
-    "absolute RSS vs 512 MiB (informational)",
-    { peak_rss_bytes: memory?.peak_rss_bytes ?? null, cap_mib: THRESHOLDS.rss_absolute_mib },
-    "not a gate",
-    "M5.1 §5.2 requires owner approval before the absolute cap becomes one"
+    "peak broker RSS under the absolute cap",
+    peakRss !== null && peakRss <= capBytes,
+    {
+      peak_rss_bytes: peakRss,
+      end_rss_bytes: endRss,
+      warmup_rss_bytes: warmupRss,
+      cap_mib: THRESHOLDS.rss_absolute_mib,
+      samples: sampleCount,
+    },
+    `peak RSS after warmup (reopen transients included) <= ${THRESHOLDS.rss_absolute_mib} MiB`,
+    "M5.1 §5.2 absolute cap, approved by the owner on 2026-12-14; the relative +10% row is retired"
+  );
+  info(
+    "memory.rss_end",
+    "broker RSS at the end (informational)",
+    { end_rss_bytes: endRss, warmup_rss_bytes: warmupRss },
+    "no threshold",
+    "reported separately from the peak so a transient can be told apart from retained state"
+  );
+  info(
+    "memory.rss_slope",
+    "RSS per retained journal record (informational)",
+    {
+      slope_bytes_per_record: memory?.bytes_per_record_slope ?? null,
+      peak_growth_pct: pct(warmupRss === null || peakRss === null || warmupRss === 0 ? null : ((peakRss - warmupRss) / warmupRss) * 100),
+    },
+    "no threshold",
+    "the retention cost of the current design; it is what a bounded-retention profile or a gate re-baseline would price"
   );
 
   // ---- §5.2 disk ----------------------------------------------------------
