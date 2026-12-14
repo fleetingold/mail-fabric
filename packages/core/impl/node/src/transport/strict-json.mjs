@@ -24,6 +24,10 @@ export class StrictJsonError extends Error {
   }
 }
 
+// One decoder for the whole process: a fresh TextDecoder per journal line made
+// a long reopen pay a construction cost per record on top of the parse itself.
+let utf8Decoder = null;
+
 function decodeUtf8(input) {
   if (typeof input === "string") return input;
   const buffer = Buffer.isBuffer(input) ? input : Buffer.from(input);
@@ -31,7 +35,8 @@ function decodeUtf8(input) {
     throw new StrictJsonError("UTF-8 BOM is not allowed");
   }
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+    if (utf8Decoder === null) utf8Decoder = new TextDecoder("utf-8", { fatal: true });
+    return utf8Decoder.decode(buffer);
   } catch {
     throw new StrictJsonError("input is not valid UTF-8");
   }
@@ -101,85 +106,141 @@ class Parser {
   }
 
   parseNumber() {
-    const match = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/.exec(
-      this.text.slice(this.index)
-    );
-    if (!match) this.error("invalid JSON number");
-    const raw = match[0];
+    // Scan the exact language the previous `^-?(?:0|[1-9][0-9]*)...` regex
+    // accepted, but never copy `text.slice(this.index)` (the rest of the
+    // document) per number: that copy dominated a long journal reopen.
+    const text = this.text;
+    const start = this.index;
+    let index = start;
+    if (text.charCodeAt(index) === 0x2d) index += 1; // -
+    const first = text.charCodeAt(index);
+    if (first === 0x30) {
+      index += 1;
+    } else if (first >= 0x31 && first <= 0x39) {
+      index += 1;
+      while (index < this.length) {
+        const code = text.charCodeAt(index);
+        if (code < 0x30 || code > 0x39) break;
+        index += 1;
+      }
+    } else {
+      this.error("invalid JSON number");
+    }
+    if (index < this.length && text.charCodeAt(index) === 0x2e) {
+      const digit = text.charCodeAt(index + 1);
+      if (digit >= 0x30 && digit <= 0x39) {
+        index += 2;
+        while (index < this.length) {
+          const code = text.charCodeAt(index);
+          if (code < 0x30 || code > 0x39) break;
+          index += 1;
+        }
+      }
+    }
+    if (index < this.length) {
+      const marker = text.charCodeAt(index);
+      if (marker === 0x65 || marker === 0x45) {
+        let cursor = index + 1;
+        const sign = text.charCodeAt(cursor);
+        if (sign === 0x2b || sign === 0x2d) cursor += 1;
+        const digit = text.charCodeAt(cursor);
+        if (digit >= 0x30 && digit <= 0x39) {
+          index = cursor + 1;
+          while (index < this.length) {
+            const code = text.charCodeAt(index);
+            if (code < 0x30 || code > 0x39) break;
+            index += 1;
+          }
+        }
+      }
+    }
+    const raw = text.slice(start, index);
     const value = Number(raw);
     if (!Number.isFinite(value)) this.error(`non-finite JSON number ${raw}`);
-    this.index += raw.length;
+    this.index = index;
     return value;
   }
 
   parseString() {
-    // Caller has verified the opening quote.
+    // Caller has verified the opening quote. Unescaped strings are returned as
+    // one slice; the old implementation concatenated one character at a time,
+    // which allocated thousands of intermediate strings per journal record.
     this.index++;
+    let segmentStart = this.index;
     let out = "";
+    let escaped = false;
     while (this.index < this.length) {
       const code = this.text.charCodeAt(this.index);
       if (code === 0x22) {
-        this.index++;
-        return out;
+        const end = this.index++;
+        const value = escaped ? out + this.text.slice(segmentStart, end) : this.text.slice(segmentStart, end);
+        // A slice keeps the whole document string alive. Short values (ids,
+        // realms, keys, timestamps) are the ones long-lived indexes retain, so
+        // detach them; large values (bodies, certificates) stay zero-copy slices.
+        if (value.length <= 128) return Buffer.from(value, "utf8").toString("utf8");
+        return value;
       }
       if (code < 0x20) this.error("unescaped control character in string");
-      if (code === 0x5c) {
+      if (code !== 0x5c) {
         this.index++;
-        if (this.index >= this.length) this.error("unterminated string escape");
-        const escape = this.text[this.index++];
-        switch (escape) {
-          case '"':
-            out += '"';
-            break;
-          case "\\":
-            out += "\\";
-            break;
-          case "/":
-            out += "/";
-            break;
-          case "b":
-            out += "\b";
-            break;
-          case "f":
-            out += "\f";
-            break;
-          case "n":
-            out += "\n";
-            break;
-          case "r":
-            out += "\r";
-            break;
-          case "t":
-            out += "\t";
-            break;
-          case "u": {
-            const digits = this.text.slice(this.index, this.index + 4);
-            if (!HEX.test(digits)) this.error("invalid \\u escape");
-            const unit = parseInt(digits, 16);
-            this.index += 4;
-            if (unit >= 0xd800 && unit <= 0xdbff) {
-              if (this.text.slice(this.index, this.index + 2) !== "\\u") {
-                this.error("lone high surrogate");
-              }
-              const lowDigits = this.text.slice(this.index + 2, this.index + 6);
-              if (!HEX.test(lowDigits)) this.error("invalid low surrogate escape");
-              const low = parseInt(lowDigits, 16);
-              if (low < 0xdc00 || low > 0xdfff) this.error("lone high surrogate");
-              this.index += 6;
-              out += String.fromCharCode(unit, low);
-            } else if (unit >= 0xdc00 && unit <= 0xdfff) {
-              this.error("lone low surrogate");
-            } else {
-              out += String.fromCharCode(unit);
-            }
-            break;
-          }
-          default:
-            this.error(`invalid string escape \\${escape}`);
-        }
         continue;
       }
-      out += this.text[this.index++];
+      if (!escaped) escaped = true;
+      out += this.text.slice(segmentStart, this.index);
+      this.index++;
+      if (this.index >= this.length) this.error("unterminated string escape");
+      const escape = this.text[this.index++];
+      switch (escape) {
+        case '"':
+          out += '"';
+          break;
+        case "\\":
+          out += "\\";
+          break;
+        case "/":
+          out += "/";
+          break;
+        case "b":
+          out += "\b";
+          break;
+        case "f":
+          out += "\f";
+          break;
+        case "n":
+          out += "\n";
+          break;
+        case "r":
+          out += "\r";
+          break;
+        case "t":
+          out += "\t";
+          break;
+        case "u": {
+          const digits = this.text.slice(this.index, this.index + 4);
+          if (!HEX.test(digits)) this.error("invalid \\u escape");
+          const unit = parseInt(digits, 16);
+          this.index += 4;
+          if (unit >= 0xd800 && unit <= 0xdbff) {
+            if (this.text.slice(this.index, this.index + 2) !== "\\u") {
+              this.error("lone high surrogate");
+            }
+            const lowDigits = this.text.slice(this.index + 2, this.index + 6);
+            if (!HEX.test(lowDigits)) this.error("invalid low surrogate escape");
+            const low = parseInt(lowDigits, 16);
+            if (low < 0xdc00 || low > 0xdfff) this.error("lone high surrogate");
+            this.index += 6;
+            out += String.fromCharCode(unit, low);
+          } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+            this.error("lone low surrogate");
+          } else {
+            out += String.fromCharCode(unit);
+          }
+          break;
+        }
+        default:
+          this.error(`invalid string escape \\${escape}`);
+      }
+      segmentStart = this.index;
     }
     this.error("unterminated string");
   }

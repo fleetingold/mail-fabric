@@ -163,7 +163,11 @@ test("rotation bounds segment size and preserves dedup, spool order and replay",
     }
     assert.ok(fs.statSync(path.join(dir, JOURNAL_FILE)).size <= 1024);
 
-    const reopened = Journal.open(dir, { policy });
+    // Open on the test's synthetic clock: the replay cache follows the 24 h TTL,
+    // so opening with wall-clock "now" made this test fail once real time passed
+    // BASE_MS + 24 h (reproduced on the unmodified base branch at 2026-12-14
+    // 08:26 +08). The reopen belongs to the same scenario, not the machine clock.
+    const reopened = Journal.open(dir, { policy, now: new Date(BASE_MS + 20000) });
     assert.equal(reopened.size, 10);
     assert.deepEqual(
       reopened.list().map((item) => item.msg_id),
