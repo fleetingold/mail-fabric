@@ -21,8 +21,17 @@ export const DEFAULT_BODY_BYTES = 1024;
 export const DEFAULT_SAMPLE_MS = 10_000;
 export const DEFAULT_RESTART = "midpoint";
 
-// M5.1 §4.1 measured record wrapper constant (bytes per record minus body).
-export const BYTES_PER_RECORD_CONSTANT = 1521;
+// Measured record wrapper constant (bytes per record minus body).
+//
+// Two corpora, two constants. M5.1 §4.1 measured 1,521 B on the L3 fixture corpus.
+// The soak runs the win-a-test envelope, which is 161 B larger (headers, ext,
+// reply_to and a base64 SAK certificate). Three independent soak runs measured
+// 2,706.65 / 2,706.73 / 2,707.47 B/record at a 1,024 B body, so the owner
+// re-baselined the constant for this corpus to 1,683 + body (2,707 at 1 KiB) on
+// 2026-12-14 (decision A+B+C). The L3 constant is kept for the frozen §4.1 table.
+export const BYTES_PER_RECORD_CONSTANT_L3_FIXTURE = 1521;
+export const BYTES_PER_RECORD_CONSTANT_WIN_A_TEST = 1683;
+export const BYTES_PER_RECORD_CONSTANT = BYTES_PER_RECORD_CONSTANT_WIN_A_TEST;
 // transport limits (packages/core/impl/node/src/transport/limits.mjs)
 export const MAX_BODY_BYTES = 65_536;
 export const MAX_ENVELOPE_BYTES = 262_144;

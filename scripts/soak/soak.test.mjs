@@ -56,7 +56,7 @@ test("profile: the bare command resolves to the M5.1 gate profile", () => {
   assert.equal(profile.restart, "midpoint");
   // 35 min of load at 100 msg/s
   assert.equal(profile.planned_messages, 210_000);
-  assert.equal(profile.bytes_per_record_model, 2545);
+  assert.equal(profile.bytes_per_record_model, 2707);
   assert.deepEqual(deviationsFromGateProfile(profile), []);
 });
 
@@ -239,8 +239,8 @@ function passingResult(overrides = {}) {
     },
     journal: {
       start: { records: 0, bytes: 0 },
-      end: { records: profile.planned_messages - 3, bytes: (profile.planned_messages - 3) * 2545, segments: 5, rescans: 0, rotations: 4 },
-      observed: { bytes_per_record: 2545, delta_pct: 0, expected_bytes: 0, expected_records: 0 },
+      end: { records: profile.planned_messages - 3, bytes: (profile.planned_messages - 3) * 2707, segments: 5, rescans: 0, rotations: 4 },
+      observed: { bytes_per_record: 2707, delta_pct: 0, expected_bytes: 0, expected_records: 0 },
       truncated_bytes: 0,
       rotation_error: null,
     },
@@ -321,7 +321,7 @@ test("gates: each injected defect flips exactly its own row", () => {
       "maintenance.apply_on_copy",
       (r) => ({ ...r, maintenance: { ...r.maintenance, apply_copy: { ...r.maintenance.apply_copy, records_after: 11 } } }),
     ],
-    ["memory.rss_growth", (r) => ({ ...r, memory: { ...r.memory, growth_pct: 40, end_rss_bytes: 200 * 1024 * 1024 } })],
+    ["memory.rss_absolute", (r) => ({ ...r, memory: { ...r.memory, peak_rss_bytes: 600 * 1024 * 1024 } })],
     ["disk.reserve", (r) => ({ ...r, disk: { ...r.disk, min_free_bytes: 1024 } })],
     ["restart.ready", (r) => ({ ...r, restart: { ...r.restart, ready: false } })],
     ["validity.loopback_only", (r) => ({ ...r, loopback: { endpoint: "tcp://0.0.0.0:1", endpoint_ok: false } })],
@@ -335,12 +335,19 @@ test("gates: each injected defect flips exactly its own row", () => {
   }
 });
 
-test("gates: the absolute RSS cap is informational, not a gate", () => {
-  const result = passingResult({ memory: { peak_rss_bytes: 900 * 1024 * 1024 } });
-  const evaluation = evaluateGates(result);
-  const absolute = evaluation.gates.find((gate) => gate.id === "memory.rss_absolute");
-  assert.equal(absolute.status, "info");
-  assert.deepEqual(evaluation.failures.map((gate) => gate.id), []);
+test("gates: the memory gate is the absolute cap, and the retired relative bound is gone", () => {
+  // a run whose RSS quadrupled from the warmup baseline but stayed under 512 MiB passes:
+  // the owner retired the "end <= warmup + 10%" row on 2026-12-14 (decision A).
+  const grown = evaluateGates(
+    passingResult({ memory: { warmup_rss_bytes: 60 * 1024 * 1024, end_rss_bytes: 240 * 1024 * 1024, peak_rss_bytes: 250 * 1024 * 1024 } })
+  );
+  assert.deepEqual(grown.failures.map((gate) => gate.id), []);
+  assert.equal(grown.gates.some((gate) => gate.id === "memory.rss_growth"), false, "the relative row must be retired");
+
+  // and a run that exceeds the cap fails on exactly that row
+  const over = evaluateGates(passingResult({ memory: { peak_rss_bytes: 600 * 1024 * 1024 } }));
+  assert.deepEqual(over.failures.map((gate) => gate.id), ["memory.rss_absolute"]);
+  assert.equal(over.gates.find((gate) => gate.id === "memory.rss_absolute").threshold, "peak RSS after warmup (reopen transients included) <= 512 MiB");
 });
 
 // ---------------------------------------------------------------- boundaries
@@ -425,12 +432,12 @@ test("end to end: a short loopback run restarts the broker and writes evidence",
     assert.equal(report.journal.rotation_error, null);
     assert.equal(report.load.sent + report.load.skipped, report.profile.planned_messages);
 
-    // gates: only the two known findings may fail
-    const known = new Set(["memory.rss_growth", "journal.model_accuracy"]);
-    const unexpectedFailures = report.failures.map((gate) => gate.id).filter((id) => !known.has(id));
-    assert.deepEqual(unexpectedFailures, [], `unexpected failing gates: ${JSON.stringify(unexpectedFailures)}`);
-    assert.equal(report.status, report.failures.length === 0 ? "pass" : "fail");
-    assert.equal(result.status, report.status === "pass" ? 0 : 1);
+    // gates: with the absolute memory cap and the re-baselined record model, a clean
+    // short run must pass every gate
+    const failed = report.failures.map((gate) => gate.id);
+    assert.deepEqual(failed, [], `unexpected failing gates: ${JSON.stringify(failed)}`);
+    assert.equal(report.status, "pass");
+    assert.equal(result.status, 0);
 
     // evidence completeness
     for (const name of ["report.md", "MANIFEST.md", "samples.jsonl", "acks.bin", "acks.json", "setup.json", "health.json", "retention-pre.json", "retention-post.json", "apply-copy.json", "ready-start.json", "ready-restart.json", "ready-final-reopen.json"]) {
