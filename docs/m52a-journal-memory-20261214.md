@@ -1,22 +1,25 @@
 # M5.2a 1a — Node journal resident memory
 
 Date: 2026-12-14.
-Status: **journal fix implemented and verified; the rerun removes the journal-related
-memory failure (end RSS 1,383.6 → 81.6 MiB, restart 1,994 → 806 ms) but
-`memory.rss_growth` still fails at +15.235% because of per-message allocation churn in
-the accept path (§5), not retained records.** The M5.2a findings F1/F2 in
-`docs/m52-soak-20261214.md` stand as measured; this slice addresses F1 only (resident
-memory). No gate, threshold or baseline constant is changed. Not pushed.
+Status: **journal fix implemented and verified; two reruns remove the journal-related
+memory failure (end RSS 1,383.6 → 81.6/83.3 MiB, restart 1,994 → 806/926 ms) but
+`memory.rss_growth` still fails (+15.235% / +18.666%). The accept-path serialisation
+change is byte-exact and CPU-neutral-to-better, but §5 shows the remaining budget is not
+in the append write: it is the dedup/replay index and the wire parse.** The M5.2a
+findings F1/F2 in `docs/m52-soak-20261214.md` stand as measured; this slice addresses
+F1 only (resident memory). No gate, threshold or baseline constant is changed.
+Not pushed.
 
 | | |
 |---|---|
-| Base | `feat/m52-soak-20261214` @ `f2ddb40` |
+| Base | `feat/m52-soak-20261214` @ `f2ddb40` (merged `de0c6d8`) |
 | Worktree | `..\mail-fabric-m52a-mem` |
 | Branch | `feat/m52a-mem-20261214` (local) |
-| Commits | `ff5972f` journal index; `63e2db6` parser detachment + memory test + test clock |
-| Rerun | `soak-20261214-082947-d9d0b4` (30 min @15 msg/s, same runner/flags as `soak-20261214-065535-0afe77`) |
-| Measured code | `63e2db6` (`report.environment.git.commit`); the report's `dirty: true` is only the then-untracked result document, committed as `fdc756b` — no measured source file was uncommitted |
-| Evidence | `<user-profile>\obs\evidence\m52-soak-20261214\soak-20261214-082947-d9d0b4\` |
+| Commits | `ff5972f` journal index; `63e2db6` parser detachment + memory test + test clock; `fdc756b`/`aa73989` result docs; `1000b5f` scratch-buffer append |
+| Rerun 1 | `soak-20261214-082947-d9d0b4` (30 min @15 msg/s, code `63e2db6`) |
+| Rerun 2 | `soak-20261214-091431-2ae067` (30 min @15 msg/s, code `1000b5f`, label `smoke-30m-accept`) |
+| Measured code | rerun 1 `63e2db6` (report `dirty:true` only from the then-untracked result doc); rerun 2 `1000b5f` (`dirty:false`) |
+| Evidence | `<user-profile>\obs\evidence\m52-soak-20261214\<run-id>\` |
 
 ## 1. What was resident, and why
 
@@ -84,6 +87,15 @@ It was a pre-existing wall-clock time bomb — records are `BASE_MS`-relative an
 24 h replay TTL was compared with the real clock, so the test fails after wall-clock
 `BASE_MS + 24 h`. Reproduced unchanged on the base branch at 2026-12-14 08:26 +08 (test
 `rotation bounds segment size and preserves dedup, spool order and replay`).
+
+`journal.mjs` (`1000b5f`) — append path: serialisation and fsync are separate steps. The
+exact `JSON.stringify(record) + "\n"` bytes are encoded into a per-journal scratch buffer
+(grown on demand, 8 KiB initial) and written with `writeAllSync`; the append no longer
+allocates a fresh ~2.7 KiB Buffer per accepted record. Bytes on disk are unchanged, and
+`journal-memory.test.mjs` now pins the file against `JSON.stringify(record) + "\n"`
+(including unicode, escapes and a record larger than the initial buffer). Durability is
+unchanged: short writes are retried, fsync completes before `accept()` returns, and a
+throw leaves no ack.
 
 ## 3. Micro evidence (synthetic reopen, same corpus shape as the soak)
 
@@ -162,54 +174,85 @@ Comparison with the M5.2a run (same profile; records and bytes nearly equal):
 | `journal.model_accuracy` | +6.352% | +6.352% |
 | Failing rows | `journal.model_accuracy`, `memory.rss_growth` | `journal.model_accuracy`, `memory.rss_growth` |
 
-The journal-related failure is gone; the remaining memory failure is quantified in §5
-and is a different cost (per-message allocation in the accept path), not retained
-records. No threshold was changed.
+The journal-related failure is gone; the remaining memory failure is quantified in §5.
+No threshold was changed.
 
-## 5. Remaining constraints and non-claims
+## 4b. Accept-path rerun (`smoke-30m-accept`, code `1000b5f`)
 
-**The journal index is not the remaining failure.** It retains ~180–420 B/record
-(dedup key + capped replay), and the measured steady slope is 245.6 B/record. The
-remaining RSS growth is per-record **allocation churn in the accept path**, which raises
-V8 heap capacity rather than retaining data:
+`1000b5f` writes the append line from a reused scratch buffer (§2). Same command and
+profile as §4, label `smoke-30m-accept`. Run `soak-20261214-091431-2ae067`; measured code
+`1000b5f`, `report.environment.git.dirty:false`.
 
-- isolated 15,000 accepts of a 2.7 KB record (fsynced, no broker): RSS +22.6 MB
-  (~1.5 KB/record), `heapTotal` 25.6 MB, `heapUsed` 8.1 MB;
-- the same loop without the journal (only the 2.7 KB JSON serialisation): +5.1 MB.
+**Result: 14 pass / 2 fail / 2 info** — the same two rows fail
+(`memory.rss_growth`, `journal.model_accuracy`). Everything else is green:
 
-So ~1.1–1.5 KB/record is the write path `JSON.stringify(record)` + `Buffer.from(line)`
-+ open/write/fsync/close, not a leak: after the replay cache reaches capacity the slope
-decelerates and RSS oscillates with GC (the end sample is a post-GC 81.6 MiB; the
-minute before it the process oscillated 81.6–88.3 MiB).
+| Metric | Rerun 1 (`…082947`, before) | Rerun 2 (`…091431`, after) |
+|---|---:|---:|
+| Records / bytes | 31,402 / 84,994,108 | 31,401 / 84,991,401 |
+| Warmup / end RSS | 70.8 / 81.6 MiB | 70.2 / 83.3 MiB |
+| `memory.rss_growth` | +15.235% | +18.666% |
+| Slope | 245.6 B/record | 215.0 B/record |
+| Peak RSS | 96.1 MiB | 96.4 MiB |
+| p95 / p99 | 16.436 / 391.184 ms | 4.243 / 10.716 ms |
+| `restart.ready` / records | 806 ms / 18,001=18,001 | 926 ms / 18,000=18,000 |
+| `journal.observed.bytes_per_record` | 2,706.65 | 2,706.65 |
+| CPU avg / peak | 4.8% / 136.7% | 3.3% / 8.5% |
 
-Why the relative gate still fails: the +10% budget over a 70.8 MiB warmup baseline is
-7.1 MB. Between warmup (4,645 records) and end (31,402 records) the *required* index
-alone grows ~3.8 MB (dedup keys for 26.8k new records; replay entries 4.6k → 10k cap),
-leaving ~3.2 MB for transient heap growth — the restart's fresh-process reopen plus
-per-record churn exceed that. The midpoint restart also compares two different process
-lifetimes: the end sample comes from a process that started after 18,001 records and
-never saw the warmup phase.
+The append change is byte-exact (`bytes_per_record` unchanged) and does **not** move
+`memory.rss_growth`: the two end samples differ by 1.7 MiB while the 10 s RSS series
+oscillates by ±3 MiB, and the slope is slightly better (215 vs 246 B/record). CPU and
+latency are better, but those are not the failing gate. Conclusion: the append write path
+is not where the remaining 4–6 MB is.
 
-Options, for the owner to pick (none applied):
+## 5. Where the remaining budget is (measured, not retained records)
 
-1. Cut the accept-path allocation: the parsed envelope is already available as bytes in
-   the frame (the decoder exposes the raw body), so the journal could write the raw
-   envelope member instead of re-serialising it, and write header/body with `writev`
-   instead of building one 2.7 KB string then a Buffer. This touches
-   `server.mjs`/`frame.mjs`/`journal.accept` and needs crash/recovery and cross-read
-   tests; it is the only option that can plausibly move `memory.rss_growth` under 10%
-   without touching a gate.
-2. Re-baseline the relative memory gate (e.g. an absolute cap) — this is an M5.1
-   baseline change and requires explicit owner approval; not done.
-3. Report the journal fix as complete and treat the remaining churn as a documented
-   follow-up; the runtime gates, data safety, rotation and restart are all green.
+The journal index is not the remaining failure either. It retains ~180–420 B/record
+(dedup key + capped replay), and the steady slope is 215–246 B/record. Isolation of the
+accept path (15,000 iterations, `obs/evidence/m52a-mem-20261214/wip/accept-decomp.mjs`):
+
+| Component | RSS after gc | Per record |
+|---|---:|---:|
+| open/write/fsync/close with a preallocated 2.7 KB buffer | +2.8 MB | 190 B |
+| envelope build + `JSON.stringify` only | +4.8 MB | 320 B |
+| dedup `Set` + replay `Map` updates (incl. envelope build) | +12.4 MB | 830 B |
+| full accept (before/after `1000b5f`) | +21.6–23.0 MB | 1.4–1.5 KB |
+
+The reusable buffer removed the ~2.7 KiB per-record Buffer allocation, but the isolated
+full-accept RSS is unchanged (21.6 vs 22.6 MB, within noise): the write syscalls are only
+~190 B/record, and the rest is wire parse + serialisation + the index. The largest
+removable component is the index (Set/Map capacity and string keys).
+
+Budget for rerun 2: warmup 73,621,504 B → end must be ≤ 80,983,654 B; observed end
+87,363,584 B, i.e. **−6,379,930 B (≈203 B/record) needed**. No accept-path change of the
+measured size can supply that (the whole write path is 190 B/record and the Buffer
+allocation is already gone).
+
+Why the relative gate is hard at this baseline: the midpoint restart compares two process
+lifetimes (the end sample comes from a process that started after 18,000 records and
+never saw the warmup phase), and the end sample lands on a GC phase; the RSS series
+oscillates by ±3 MiB, the same order as the remaining gap.
+
+Options, for the owner to pick (none applied, no further code change made):
+
+1. **Compact exact dedup/replay index** (Buffer of keys + open-addressing table; compare
+   the stored key bytes on lookup, not hashes alone). This is the only remaining code
+   lever large enough (the index is ~0.5–0.8 KB/record of capacity in isolation) and it
+   is a separate slice with its own differential tests; it touches `journal.has`,
+   `accept`, `isReplay` and the replay rebuild.
+2. Re-baseline the relative memory gate (e.g. an absolute cap) — an M5.1 baseline change,
+   requires explicit owner approval; not done.
+3. Accept the journal fix and the documented residual; the runtime gates, data safety,
+   rotation and restart are all green.
 
 Non-claims:
 
+- The accept-path optimisation (`1000b5f`) is byte-exact and CPU-neutral-to-better but did
+  not move `memory.rss_growth`; it is kept because it removes a per-record allocation and
+  pins the bytes with a test, not because it closes the gate.
 - The dedup key set is still linear (~76 B/record): fine for 31.4k records and a
   100 msg/s / 30 min run (~180k → ~14 MB), but a 24 h run at 15 msg/s (~1.3M records)
-  would retain ~100 MB of keys. A compact hash index is future work, not part of this
-  slice.
+  would retain ~100 MB of keys. A compact hash index is the remaining code option above,
+  not part of this slice.
 - No 100 msg/s run, no 24 h run, no Go/Rust broker, no multi-host, no production or
   live mailbox path. Go/Rust journals were not touched and their memory is not measured
   here.
@@ -225,22 +268,25 @@ Non-claims:
 | Check | Command | Result (2026-12-14) |
 |---|---|---|
 | Journal retention suite | `node --test packages/core/impl/node/test/journal-retention.test.mjs` | 10/10 pass |
-| Journal memory guard | `node --test packages/core/impl/node/test/journal-memory.test.mjs` | 1/1 pass (~207 B/record, limit 1,024) |
-| Full suite | `npm test` | 354 tests, 353 pass, 1 skipped (Windows unix socket), 0 fail |
+| Journal memory guard | `node --test packages/core/impl/node/test/journal-memory.test.mjs` | 2/2 pass (index ≤1,024 B/record, measured ~207; append bytes == `JSON.stringify(record)+newline`) |
+| Full suite | `npm test` | 355 tests, 354 pass, 1 skipped (Windows unix socket), 0 fail |
 | Spec lint | `npm run lint:spec` | PASS, 135/135 |
 | Freeze | `npm run verify:freeze` | PASS, 20/20 spec artifacts; manifest `2ee04aec…` |
 | Boundary | `npm run boundary:check` | PASS |
 | OSS hygiene | `npm run hygiene:check` | PASS after base `de0c6d8` (merged): 0 findings; this slice adds no private-path token and does not edit the M5.2a report |
-| Rerun | `node scripts/soak/soak.mjs run --minutes 30 --rate 15 …` | see §4: 14 pass / 2 fail / 2 info (`memory.rss_growth` +15.235%, `journal.model_accuracy` +6.352%) |
+| Rerun 1 | `node scripts/soak/soak.mjs run --minutes 30 --rate 15 …` | see §4: 14 pass / 2 fail / 2 info (`memory.rss_growth` +15.235%, `journal.model_accuracy` +6.352%) |
+| Rerun 2 | same command, `--label smoke-30m-accept` | see §4b: 14 pass / 2 fail / 2 info (`memory.rss_growth` +18.666%, `journal.model_accuracy` +6.352%) |
 
 ## 7. Rollback
 
 - Revert `ff5972f` and `63e2db6` (journal + strict parser + the two tests + the
   `npm test` registration). The journal file format did not change: a state directory
   written by this build is readable by the base build and vice versa (the tests cover
-  reopen and cross-read via `transport-spool`).
+  reopen, rotation, replay and compaction).
 - Reverting only `63e2db6` keeps the streaming index but brings back the reopen parse
   churn and slice pinning (keys/replay retain whole lines): use both commits or neither.
+- `1000b5f` is independent and byte-preserving: revert it alone to restore the per-record
+  Buffer allocation (the bytes on disk and the semantics are identical either way).
 - No run state is shared: each soak run owns its run/evidence directory; the M5.2a
   evidence `soak-20261214-065535-0afe77` is untouched.
 
@@ -258,8 +304,8 @@ Non-claims:
    quoting them.
 3. **Dedup index is still linear** (≈100 B/record): fine at 31.5k records and for a
    100 msg/s / 30 min run (≈180k records, ≈18 MB) but a 24 h run at 15 msg/s would
-   store ≈1.3M keys (≈130 MB). If the 512 MiB absolute RSS cap becomes a gate, the
-   next step is a compact hash index (or an on-disk dedup structure), not a bigger host.
+   store ≈1.3M keys (≈130 MB). It is also the only remaining code lever for the relative
+   memory gate (§5, option 1: compact exact Buffer + open-addressing index).
 4. A 100 msg/s / 30 min gate-profile run is now memory-feasible; it still needs the
    host and owner GO (M5.2a §2 deviation remains recorded).
 5. Go/Rust journals are not touched; their resident-memory shape is not measured here.
