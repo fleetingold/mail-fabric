@@ -252,7 +252,10 @@ function rememberReplay(replay, record, nowMs, replayTtlMs, replayCapacity) {
   if (nowMs - receivedMs > replayTtlMs) return;
   const key = replayKey(record.origin_realm, record.envelope.from.key_id, record.envelope.nonce);
   if (replay.has(key)) return;
-  replay.set(key, { expiresAt: receivedMs + replayTtlMs, receivedAt: record.received_at });
+  // Only the expiry is read from the cache. Keeping the received_at string here
+  // would be harmless with a flat parser, but a parsed JSON string can be a slice
+  // of the (2-3 KiB) journal line and would retain that line for every entry.
+  replay.set(key, { expiresAt: receivedMs + replayTtlMs });
   if (replay.size > replayCapacity) {
     const oldest = replay.keys().next().value;
     replay.delete(oldest);
@@ -293,6 +296,9 @@ function loadSegment(dir, meta, { keys, replay, nowMs, replayTtlMs, replayCapaci
     if (keys.has(record.key)) {
       throw new JournalError(`journal contains duplicate dedup key ${record.key}`);
     }
+    // `record.key` is a short string the strict parser detaches from the line, so
+    // storing it cannot pin the record body. (A slice here would keep whole
+    // 2-3 KiB lines alive for every retained key; journal-memory.test.mjs guards it.)
     keys.add(record.key);
     rememberReplay(replay, record, nowMs, replayTtlMs, replayCapacity);
     segment.records += 1;
@@ -603,7 +609,6 @@ export class Journal {
     const replayKeyValue = replayKey(originRealm, keyId, nonce);
     this.replay.set(replayKeyValue, {
       expiresAt: now.getTime() + replayTtlMs,
-      receivedAt,
     });
     while (this.replay.size > replayCapacity) {
       const oldest = this.replay.keys().next().value;
@@ -618,6 +623,9 @@ export class Journal {
   list() {
     const items = [];
     for (const segment of this.segments) {
+      // An empty active segment may not exist on disk yet (open creates the
+      // directory, not the file); it has no records to read.
+      if (segment.bytes === 0) continue;
       forEachJournalLine(path.join(this.dir, segment.name), (line, lineNumber) => {
         if (line.length === 0) throw new JournalError(`journal ${segment.name} line ${lineNumber} is empty`);
         const record = parseRecord(line, lineNumber, segment.name);
