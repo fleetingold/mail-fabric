@@ -24,6 +24,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { checkProbeGate, runVolumeProbe } from "./grant-quota-probe.mjs";
+
 import {
   GRANT_LEASE_FORMAT,
   GRANT_LIMITS,
@@ -227,64 +229,21 @@ export function shardLeasePath(stateDir, shard) {
   return path.join(sharedDirPath(stateDir), `shard-${String(shard).padStart(2, "0")}.lease`);
 }
 
-function probeSharedStore(dir) {
-  try {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const probe = path.join(dir, `.probe.${process.pid}.${crypto.randomUUID()}.tmp`);
-    const renamed = `${probe}.done`;
-    let fd = null;
-    try {
-      fd = fs.openSync(probe, "wx", 0o600);
-      fs.writeFileSync(fd, "mf-grant-quota-probe\n", "utf8");
-      fs.fsyncSync(fd);
-      fs.closeSync(fd);
-      fd = null;
-      fs.renameSync(probe, renamed);
-      if (fs.readFileSync(renamed, "utf8") !== "mf-grant-quota-probe\n") {
-        throw new Error("rename did not preserve the probe bytes");
-      }
-      fs.unlinkSync(renamed);
-    } finally {
-      if (fd !== null) {
-        try {
-          fs.closeSync(fd);
-        } catch {
-          // best effort
-        }
-      }
-      for (const file of [probe, renamed]) {
-        try {
-          fs.unlinkSync(file);
-        } catch {
-          // best effort
-        }
-      }
-    }
-
-    const probeLock = path.join(dir, ".probe.lock");
-    fs.writeFileSync(probeLock, "held\n", { flag: "wx", mode: 0o600 });
-    let exclusive = false;
-    try {
-      fs.writeFileSync(probeLock, "again\n", { flag: "wx", mode: 0o600 });
-    } catch (err) {
-      exclusive = err.code === "EEXIST";
-    } finally {
-      try {
-        fs.unlinkSync(probeLock);
-      } catch {
-        // best effort
-      }
-    }
-    if (!exclusive) throw new Error("exclusive create is not exclusive on this volume");
-    return { ok: true };
-  } catch (err) {
-    if (err instanceof GrantQuotaError) throw err;
+function requireProbeForInit(stateDir) {
+  const dir = sharedDirPath(stateDir);
+  const result = runVolumeProbe(dir, { scope: "same-host" });
+  if (result.status !== "PASS" || result.persisted !== true) {
+    const failed = result.checks
+      .filter((entry) => entry.status === "FAIL" || entry.status === "NOT_RUN")
+      .map((entry) => ({ id: entry.id, status: entry.status }));
     fail(
       "E_POLICY",
       "quota_store_unsupported",
-      `shared grant quota store probe failed in ${dir}: ${err.message}`
+      `shared grant quota store probe did not pass in ${dir}: status=${result.status}${result.persisted === true ? "" : " (evidence was not persisted)"}`,
+      { detail: { probe_status: result.status, persisted: result.persisted === true, checks: failed } }
     );
   }
+  return result;
 }
 
 function validateManifest(raw, config) {
@@ -315,6 +274,15 @@ export function loadSharedManifest(stateDir, config = null) {
   if (!fs.existsSync(file)) {
     manifestUnavailable("shared grant quota store is not initialized", { path: file });
   }
+  const gate = checkProbeGate(stateDir, "same-host");
+  if (gate.ok !== true) {
+    fail(
+      "E_POLICY",
+      "quota_store_unsupported",
+      `shared grant quota store is not authorized by a capability probe: ${gate.detail ?? gate.reason}`,
+      { detail: { reason: gate.reason, detail: gate.detail ?? null } }
+    );
+  }
   return validateManifest(
     readJsonFile(file, "grant_quota_shared_not_initialized", "shared grant quota manifest"),
     config
@@ -326,7 +294,7 @@ export function initSharedStore(stateDir, config, { realm = null, now }) {
   if (fs.existsSync(sharedManifestPath(stateDir))) {
     fail("E_POLICY", "grant_quota_exists", "shared grant quota store is already initialized");
   }
-  probeSharedStore(sharedDirPath(stateDir));
+  requireProbeForInit(stateDir);
   const manifest = {
     format: GRANT_SHARED_FORMAT,
     shard_count: config.shared.shard_count,

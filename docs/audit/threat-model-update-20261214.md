@@ -1,5 +1,10 @@
 # Threat model update — M4.2 pre-public-beta
 
+> **M4.5 note (2026-12-14):** this delta was prepared at base `0c904df`. The current audit base is
+> `2566dbe`; read
+> [third-party-audit-package-20261214.md](./third-party-audit-package-20261214.md) §5 for superseded
+> facts before relying on an attack tree.
+
 Date: 2026-12-14. Base: `0c904df0e687c584c8ad52d74d2cbbec9d3b7707`.
 This is a **delta** against `docs/v2-p0/Mail-Fabric-v2-P0-威胁模型-STRIDE-20261211.md` (P0 design,
 2026-12-11). It is not a replacement and not an audit result.

@@ -11,6 +11,9 @@ packages/core/impl/rust/target/
 .env.*
 !.env.example
 *.pem
+# The release trust anchor is a public key and is committed on purpose. The
+# private half never matches this path and stays outside the repository.
+!scripts/release/keys/provenance-release.pub.pem
 *.key
 *.p12
 *.pfx

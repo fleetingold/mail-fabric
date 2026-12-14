@@ -57,6 +57,10 @@ var commands = map[string]commandSpec{
 	"grant-report": {required: []string{"grant-state-dir"}, allowed: []string{"grant-state-dir", "now"}},
 	"grant-show":   {required: []string{"grant-state-dir"}, allowed: []string{"grant-state-dir", "now"}},
 	"grant-verify": {required: []string{"grant-state-dir"}, allowed: []string{"grant-state-dir"}},
+	"grant-probe": {
+		required: []string{"grant-state-dir"},
+		allowed:  []string{"grant-state-dir", "scope", "peer", "now"},
+	},
 }
 
 var boolFlags = map[string]bool{"dry-run": true}
@@ -86,6 +90,7 @@ func usage() {
               [--now] [--dry-run]
   grant-report|grant-show --grant-state-dir <dir> [--now <RFC3339>]
   grant-verify --grant-state-dir <dir>
+  grant-probe --grant-state-dir <dir> [--scope same-host|multi-host] [--peer <host>] [--now]
   --version
 
   dimensions: peer, realm, role, topic, principal
@@ -274,6 +279,19 @@ func combinedDenial(grant map[string]any, dryRun bool) map[string]any {
 }
 
 func main() {
+	if len(os.Args) >= 4 && os.Args[1] == "__probe-child" {
+		payload, childErr := grantquota.ProbeChild(os.Args[2], os.Args[3])
+		if childErr != nil {
+			writeJSON(map[string]any{
+				"format": grantquota.ProbeChildFormat,
+				"ok":     false,
+				"error":  childErr.Message,
+			})
+			os.Exit(1)
+		}
+		writeJSON(payload)
+		return
+	}
 	flags, bools, command, err := parseArgs(os.Args[1:])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err.Error())
@@ -481,6 +499,31 @@ func main() {
 		result, grantErr = grantquota.Show(flags["grant-state-dir"], now)
 	case "grant-verify":
 		result, grantErr = grantquota.Verify(flags["grant-state-dir"])
+	case "grant-probe":
+		scope := flags["scope"]
+		if scope == "" {
+			scope = "same-host"
+		}
+		if scope != "same-host" && scope != "multi-host" {
+			failure("E_PROTO", "invalid_probe_scope", "probe scope must be same-host or multi-host", false, nil)
+			os.Exit(2)
+		}
+		probe := grantquota.RunProbeForStateDir(flags["grant-state-dir"], scope)
+		payload := probe.ToMap()
+		payload["ok"] = probe.Status == "PASS"
+		payload["op"] = "grant.probe"
+		payload["scope"] = scope
+		if peer := flags["peer"]; peer != "" {
+			payload["peer"] = peer
+		} else {
+			payload["peer"] = nil
+		}
+		payload["now"] = now
+		writeJSON(payload)
+		if probe.Status != "PASS" {
+			os.Exit(2)
+		}
+		return
 	case "report":
 		result, quotaErr = quota.Report(stateDir, now)
 	case "show":

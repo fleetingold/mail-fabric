@@ -136,6 +136,12 @@ type SharedConfig struct {
 	LockTimeoutMS int64 `json:"lock_timeout_ms"`
 }
 
+// PartitionConfig is the Shape D static-partition identity.
+type PartitionConfig struct {
+	BrokerCount int `json:"broker_count"`
+	BrokerIndex int `json:"broker_index"`
+}
+
 // MetricsConfig is part of the strict config shape.
 type MetricsConfig struct {
 	Enabled *bool `json:"enabled"`
@@ -143,14 +149,15 @@ type MetricsConfig struct {
 
 // Config is mf-grant-quota-config/1.
 type Config struct {
-	Format       string         `json:"format"`
-	Mode         string         `json:"mode"`
-	WindowMS     int64          `json:"window_ms"`
-	Absent       string         `json:"absent"`
-	DefaultLimit *int64         `json:"default_limit"`
-	Store        *StoreConfig   `json:"store"`
-	Shared       *SharedConfig  `json:"shared,omitempty"`
-	Metrics      *MetricsConfig `json:"metrics"`
+	Format       string           `json:"format"`
+	Mode         string           `json:"mode"`
+	WindowMS     int64            `json:"window_ms"`
+	Absent       string           `json:"absent"`
+	DefaultLimit *int64           `json:"default_limit"`
+	Store        *StoreConfig     `json:"store"`
+	Shared       *SharedConfig    `json:"shared,omitempty"`
+	Partition    *PartitionConfig `json:"partition,omitempty"`
+	Metrics      *MetricsConfig   `json:"metrics"`
 }
 
 // Bucket is one per-grant fixed-window counter, bound to the role lease that
@@ -284,27 +291,45 @@ func NormalizeConfig(raw *Config) (*Config, *Error) {
 		return nil, invalidConfig("config.store must be an object")
 	}
 	var store *StoreConfig
+	var shared *SharedConfig
+	var partition *PartitionConfig
 	switch raw.Store.Kind {
 	case "local":
 		if raw.Shared != nil {
 			return nil, invalidConfig("config.shared must be absent/null when store.kind=local")
+		}
+		if raw.Partition != nil {
+			return nil, invalidConfig("config.partition must be absent/null when store.kind=local")
 		}
 		store = &StoreConfig{Kind: "local"}
 	case "shared":
 		if raw.Shared == nil {
 			return nil, invalidConfig("config.shared is required when store.kind=shared")
 		}
+		if raw.Partition != nil {
+			return nil, invalidConfig("config.partition must be absent/null when store.kind=shared")
+		}
 		store = &StoreConfig{Kind: "shared"}
-	default:
-		return nil, invalidConfig("config.store.kind must be local or shared")
-	}
-	var shared *SharedConfig
-	if store.Kind == "shared" {
 		normalized, sharedErr := normalizeSharedConfig(raw.Shared)
 		if sharedErr != nil {
 			return nil, sharedErr
 		}
 		shared = normalized
+	case "partitioned":
+		if raw.Partition == nil {
+			return nil, invalidConfig("config.partition is required when store.kind=partitioned")
+		}
+		if raw.Shared != nil {
+			return nil, invalidConfig("config.shared must be absent/null when store.kind=partitioned")
+		}
+		store = &StoreConfig{Kind: "partitioned"}
+		normalized, partitionErr := normalizePartitionConfig(raw.Partition)
+		if partitionErr != nil {
+			return nil, partitionErr
+		}
+		partition = normalized
+	default:
+		return nil, invalidConfig("config.store.kind must be local, shared or partitioned")
 	}
 	if raw.Metrics == nil || raw.Metrics.Enabled == nil {
 		return nil, invalidConfig("config.metrics.enabled must be a boolean")
@@ -318,8 +343,19 @@ func NormalizeConfig(raw *Config) (*Config, *Error) {
 		DefaultLimit: defaultLimit,
 		Store:        store,
 		Shared:       shared,
+		Partition:    partition,
 		Metrics:      &MetricsConfig{Enabled: &enabled},
 	}, nil
+}
+
+func normalizePartitionConfig(raw *PartitionConfig) (*PartitionConfig, *Error) {
+	if raw.BrokerCount < 1 || raw.BrokerCount > 256 {
+		return nil, invalidConfig("config.partition.broker_count must be an integer in [1, 256]")
+	}
+	if raw.BrokerIndex < 0 || raw.BrokerIndex >= raw.BrokerCount {
+		return nil, invalidConfig("config.partition.broker_index must be an integer in [0, broker_count)")
+	}
+	return &PartitionConfig{BrokerCount: raw.BrokerCount, BrokerIndex: raw.BrokerIndex}, nil
 }
 
 func normalizeSharedConfig(raw *SharedConfig) (*SharedConfig, *Error) {
@@ -906,9 +942,20 @@ func Check(stateDir string, request Request, options Options) (map[string]any, *
 		return checkShared(stateDir, config, req, *limit, nowISO, nowMS, options)
 	}
 
-	if _, statErr := os.Stat(stateDir); statErr != nil {
+	localDir := stateDir
+	storeLimit := *limit
+	if config.Store.Kind == "partitioned" {
+		manifest, manifestErr := loadPartitionManifest(stateDir, config)
+		if manifestErr != nil {
+			return nil, manifestErr
+		}
+		storeLimit = PartitionShare(*limit, manifest.BrokerCount, manifest.BrokerIndex)
+		localDir = partitionDir(stateDir)
+	}
+
+	if _, statErr := os.Stat(localDir); statErr != nil {
 		return nil, unavailable("grant_quota_not_initialized", "grant quota store is not initialized",
-			map[string]any{"path": stateDir})
+			map[string]any{"path": localDir})
 	}
 	timeout := DefaultLockTimeout
 	if options.LockTimeoutMS > 0 {
@@ -918,13 +965,13 @@ func Check(stateDir string, request Request, options Options) (map[string]any, *
 	if options.LockStaleMS > 0 {
 		stale = time.Duration(options.LockStaleMS) * time.Millisecond
 	}
-	lock, lockErr := acquireLock(stateDir, timeout, stale)
+	lock, lockErr := acquireLock(localDir, timeout, stale)
 	if lockErr != nil {
 		return nil, lockErr
 	}
 	defer lock.release()
 
-	state, stateErr := Load(stateDir)
+	state, stateErr := Load(localDir)
 	if stateErr != nil {
 		return nil, stateErr
 	}
@@ -961,7 +1008,7 @@ func Check(stateDir string, request Request, options Options) (map[string]any, *
 			auditDenial(state, nowISO, req, lease, "E_UNAVAILABLE", leaseReason, leaseRetry, "would_reject")
 			state.UpdatedAt = nowISO
 			if !options.DryRun {
-				if saveErr := Save(stateDir, state); saveErr != nil {
+				if saveErr := Save(localDir, state); saveErr != nil {
 					return nil, saveErr
 				}
 			}
@@ -977,7 +1024,7 @@ func Check(stateDir string, request Request, options Options) (map[string]any, *
 		auditDenial(state, nowISO, req, lease, "E_UNAVAILABLE", leaseReason, leaseRetry, "reject")
 		state.UpdatedAt = nowISO
 		if !options.DryRun {
-			if saveErr := Save(stateDir, state); saveErr != nil {
+			if saveErr := Save(localDir, state); saveErr != nil {
 				return nil, saveErr
 			}
 		}
@@ -988,7 +1035,7 @@ func Check(stateDir string, request Request, options Options) (map[string]any, *
 		return decision(false, "E_UNAVAILABLE", leaseReason, true, leaseRetry, nowISO, summary), nil
 	}
 
-	effectiveLimit := *limit
+	effectiveLimit := storeLimit
 	if hasCurrentWindowBucket && bucket.Limit < effectiveLimit {
 		effectiveLimit = bucket.Limit
 	}
@@ -1031,7 +1078,7 @@ func Check(stateDir string, request Request, options Options) (map[string]any, *
 		}
 		state.UpdatedAt = nowISO
 		if !options.DryRun {
-			if saveErr := Save(stateDir, state); saveErr != nil {
+			if saveErr := Save(localDir, state); saveErr != nil {
 				return nil, saveErr
 			}
 		}
@@ -1055,7 +1102,7 @@ func Check(stateDir string, request Request, options Options) (map[string]any, *
 		auditDenial(state, nowISO, req, lease, "E_RATE_LIMIT", "grant_rate_limit_exceeded", retryAfter, "reject")
 		state.UpdatedAt = nowISO
 		if !options.DryRun {
-			if saveErr := Save(stateDir, state); saveErr != nil {
+			if saveErr := Save(localDir, state); saveErr != nil {
 				return nil, saveErr
 			}
 		}
@@ -1089,7 +1136,7 @@ func Check(stateDir string, request Request, options Options) (map[string]any, *
 	state.Counters.Accepted++
 	state.UpdatedAt = nowISO
 	if !options.DryRun {
-		if saveErr := Save(stateDir, state); saveErr != nil {
+		if saveErr := Save(localDir, state); saveErr != nil {
 			return nil, saveErr
 		}
 	}
@@ -1188,6 +1235,30 @@ func Init(stateDir string, realm *string, now string, config *Config, mode strin
 			"config_written": wroteConfig,
 			"store":          "shared",
 			"shard_count":    manifest.ShardCount,
+			"probe_status":   "PASS",
+		}, nil
+	}
+	if normalized.Store.Kind == "partitioned" {
+		manifest, initErr := initPartitionStore(stateDir, normalized, realm, at)
+		if initErr != nil {
+			return nil, initErr
+		}
+		var defaultLimit any
+		if normalized.DefaultLimit != nil {
+			defaultLimit = *normalized.DefaultLimit
+		}
+		return map[string]any{
+			"ok":             true,
+			"op":             "grant.init",
+			"realm":          realm,
+			"mode":           normalized.Mode,
+			"window_ms":      WindowMS,
+			"absent":         normalized.Absent,
+			"default_limit":  defaultLimit,
+			"config_written": wroteConfig,
+			"store":          "partitioned",
+			"broker_count":   manifest.BrokerCount,
+			"broker_index":   manifest.BrokerIndex,
 		}, nil
 	}
 	if saveErr := Save(stateDir, newState(realm, at)); saveErr != nil {
@@ -1215,12 +1286,17 @@ func withMode(config *Config, mode string) (*Config, *Error) {
 	}
 	var store *StoreConfig
 	var shared *SharedConfig
+	var partition *PartitionConfig
 	if config.Store != nil {
 		store = &StoreConfig{Kind: config.Store.Kind}
 	}
 	if config.Shared != nil {
 		copied := *config.Shared
 		shared = &copied
+	}
+	if config.Partition != nil {
+		copied := *config.Partition
+		partition = &copied
 	}
 	return NormalizeConfig(&Config{
 		Format:       ConfigFormat,
@@ -1230,6 +1306,7 @@ func withMode(config *Config, mode string) (*Config, *Error) {
 		DefaultLimit: config.DefaultLimit,
 		Store:        store,
 		Shared:       shared,
+		Partition:    partition,
 		Metrics:      &MetricsConfig{Enabled: config.Metrics.Enabled},
 	})
 }
@@ -1307,6 +1384,9 @@ func configSummary(config *Config) map[string]any {
 	if config.Shared != nil {
 		result["shared"] = sharedConfigMap(config.Shared)
 	}
+	if config.Partition != nil {
+		result["partition"] = partitionConfigMap(config.Partition)
+	}
 	return result
 }
 
@@ -1332,6 +1412,34 @@ func Report(stateDir, now string) (map[string]any, *Error) {
 	}
 	if config.Store != nil && config.Store.Kind == "shared" {
 		return reportShared(stateDir, config, at)
+	}
+	if config.Store != nil && config.Store.Kind == "partitioned" {
+		manifest, manifestErr := loadPartitionManifest(stateDir, config)
+		if manifestErr != nil {
+			return nil, manifestErr
+		}
+		state, stateErr := Load(partitionDir(stateDir))
+		if stateErr != nil {
+			return nil, stateErr
+		}
+		var defaultLimit any
+		if config.DefaultLimit != nil {
+			defaultLimit = *config.DefaultLimit
+		}
+		result := summaryState(state)
+		result["ok"] = true
+		result["store"] = "partitioned"
+		result["partition"] = partitionManifestMap(manifest)
+		result["config"] = map[string]any{
+			"mode":          config.Mode,
+			"window_ms":     WindowMS,
+			"absent":        config.Absent,
+			"default_limit": defaultLimit,
+			"store":         map[string]any{"kind": "partitioned"},
+			"partition":     partitionConfigMap(config.Partition),
+		}
+		result["now"] = at
+		return result, nil
 	}
 	state, err := Load(stateDir)
 	if err != nil {
@@ -1367,6 +1475,25 @@ func Show(stateDir, now string) (map[string]any, *Error) {
 	if config.Store != nil && config.Store.Kind == "shared" {
 		return showShared(stateDir, config, at)
 	}
+	if config.Store != nil && config.Store.Kind == "partitioned" {
+		manifest, manifestErr := loadPartitionManifest(stateDir, config)
+		if manifestErr != nil {
+			return nil, manifestErr
+		}
+		state, stateErr := Load(partitionDir(stateDir))
+		if stateErr != nil {
+			return nil, stateErr
+		}
+		stateMap := summaryState(state)
+		stateMap["store"] = "partitioned"
+		return map[string]any{
+			"ok":        true,
+			"config":    configSummary(config),
+			"state":     stateMap,
+			"partition": partitionManifestMap(manifest),
+			"now":       at,
+		}, nil
+	}
 	state, err := Load(stateDir)
 	if err != nil {
 		return nil, err
@@ -1387,6 +1514,29 @@ func Verify(stateDir string) (map[string]any, *Error) {
 	}
 	if config.Store != nil && config.Store.Kind == "shared" {
 		return verifyShared(stateDir, config)
+	}
+	if config.Store != nil && config.Store.Kind == "partitioned" {
+		manifest, manifestErr := loadPartitionManifest(stateDir, config)
+		if manifestErr != nil {
+			return nil, manifestErr
+		}
+		state, stateErr := Load(partitionDir(stateDir))
+		if stateErr != nil {
+			return nil, stateErr
+		}
+		return map[string]any{
+			"ok":           true,
+			"valid":        true,
+			"store":        "partitioned",
+			"mode":         config.Mode,
+			"window_ms":    WindowMS,
+			"absent":       config.Absent,
+			"realm":        manifest.Realm,
+			"broker_count": manifest.BrokerCount,
+			"broker_index": manifest.BrokerIndex,
+			"buckets":      len(state.Buckets),
+			"audit":        len(state.Audit),
+		}, nil
 	}
 	state, err := Load(stateDir)
 	if err != nil {

@@ -1,5 +1,11 @@
 # Self-audit findings and negative checklist — M4.2 pre-public-beta
 
+> **M4.5 note (2026-12-14):** this file was prepared at base `0c904df`. The current audit base is
+> `2566dbe`; read
+> [third-party-audit-package-20261214.md](./third-party-audit-package-20261214.md) §5 and §8 for
+> superseded findings. In particular: F-01 size admission is fixed (schema half remains open),
+> F-03's release key/public key is provisioned, and F-07 is narrowed (Rust Windows pipe DACL fixed).
+
 Date: 2026-12-14. Base: `0c904df0e687c584c8ad52d74d2cbbec9d3b7707`.
 Status: **self-assessment**, not an independent audit. Findings are inputs to the audit, not audit conclusions.
 

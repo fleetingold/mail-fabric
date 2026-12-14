@@ -23,10 +23,11 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [naming-decision-20261211.md](./naming-decision-20261211.md) | Naming policy and not-selected candidates |
 | [m4-name-availability-20261212.md](./m4-name-availability-20261212.md) | Report-only name availability checks |
 
-## Audit preparation (M4.2, pre-public-beta)
+## Audit preparation (M4.2 → M4.5, pre-public-beta)
 
 | Document | Purpose |
 |---|---|
+| [audit/third-party-audit-package-20261214.md](./audit/third-party-audit-package-20261214.md) | **M4.5 executable package** (base `2566dbe`): scope, trust boundaries, evidence index, limitations, negative checklist, P0/P1, schedule/deliverables |
 | [audit/README.md](./audit/README.md) | Audit package status, base commit, evidence rules, non-claims |
 | [audit/audit-scope-20261214.md](./audit/audit-scope-20261214.md) | Third-party scope, trust boundaries, evidence index, logistics |
 | [audit/threat-model-update-20261214.md](./audit/threat-model-update-20261214.md) | STRIDE delta against the P0 model for the current code |
@@ -51,6 +52,7 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [m2-adapter-boundary-20261211.md](./m2-adapter-boundary-20261211.md) | DSH v1 adapter boundary |
 | [m3-monorepo-layout-20261212.md](./m3-monorepo-layout-20261212.md) | Monorepo layout slice |
 | [m4-oss-hygiene-20261212.md](./m4-oss-hygiene-20261212.md) | Open-source hygiene slice |
+| [m24-volume-probe-partition-20261214.md](./m24-volume-probe-partition-20261214.md) | M2.4 shared-volume capability probe (PASS gates shared mode) + explicit static partition fallback (`ceil(limit/N)` bound, exact split); multi-host NOT_RUN |
 | [worktrees.md](./worktrees.md) | Worktree ownership and merge gates |
 
 ## Protocol, transport and conformance
@@ -69,6 +71,7 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [rust-rik-cli-20261213.md](./rust-rik-cli-20261213.md) | Rust offline RIK grant/revoke bundle CLI (JCS+Ed25519 bundle, strict import, dedupe/idempotency/epoch fence/sticky revoke, dry-run, atomic write + audit; no wire/protocol change) |
 | [rik-wire-design-20261213.md](./rik-wire-design-20261213.md) | RIK wire first-slice design: bundle-carried grant/revoke announcements, auto-import, dedup/replay/sync, off→observe→enforce migration (design only) |
 | [rik-revoke-rotation-20261214.md](./rik-revoke-rotation-20261214.md) | RIK M1.3: online revoke (`enforce-revoke`, local store + sidecar + verifier) and RIK rotation (`mf-rik-rotation/1` dual signature + `mf-rik-keyring/1` chain, overlap/rollback; Node/Go; Rust NOT_IMPLEMENTED) |
+| [m14-key-provider-dpapi-20261214.md](./m14-key-provider-dpapi-20261214.md) | RIK M1.4 first slice: Node RIK seed key-provider seam (`plaintext` default + Windows DPAPI CurrentUser read path), fail-closed error map, no seed in logs/evidence, CLI provider flags; Rust/Go parity deferred |
 | [toolchain-conformance-20261211.md](./toolchain-conformance-20261211.md) | Post-freeze toolchain conformance |
 | [l2-conformance-20261211.md](./l2-conformance-20261211.md) | L2 behavior slice |
 | [l3-close-20261211.md](./l3-close-20261211.md) | L3 security/state-machine close-out |

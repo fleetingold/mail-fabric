@@ -249,6 +249,39 @@ test("a committed public key verifies the signature and the policy key id pins i
   }
 });
 
+test("export-public refuses to replace the policy trust anchor with a different key", () => {
+  const dir = tempDir();
+  const keyName =
+    "provenance-test-" +
+    `${process.pid}-${crypto.randomBytes(6).toString("hex")}.pub.pem`;
+  const repoKeyPath = path.join(POLICY_KEY_DIR, keyName);
+  try {
+    const keys = generateKey(path.join(dir, "keys"));
+    const policy = readPolicy();
+    policy.releaseKey = {
+      publicKeyPath: `scripts/release/keys/${keyName}`,
+      keyId: `sha256:${"0".repeat(64)}`,
+    };
+    const policyPath = path.join(dir, "policy.json");
+    fs.writeFileSync(policyPath, `${JSON.stringify(policy, null, 2)}\n`);
+    const result = run("provenance.mjs", [
+      "export-public",
+      "--policy",
+      policyPath,
+      "--key",
+      keys.privateKey,
+      "--out",
+      repoKeyPath,
+    ]);
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /does not match policy releaseKey\.keyId/);
+    assert.ok(!fs.existsSync(repoKeyPath));
+  } finally {
+    fs.rmSync(repoKeyPath, { force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("export-public writes only the public key and matches a test signature", () => {
   const dir = tempDir();
   try {
@@ -302,4 +335,14 @@ test("the policy requires a signature for public and candidate artifacts", () =>
     policy.releaseKey.publicKeyPath,
     "scripts/release/keys/provenance-release.pub.pem"
   );
+});
+
+test("the committed release public key is an Ed25519 key matching releaseKey.keyId", () => {
+  const policy = readPolicy();
+  assert.match(policy.releaseKey.keyId, /^sha256:[0-9a-f]{64}$/);
+  const publicPath = path.join(ROOT, policy.releaseKey.publicKeyPath);
+  assert.ok(fs.existsSync(publicPath), `missing committed public key: ${publicPath}`);
+  const result = run("provenance.mjs", ["keyid", "--public-key", publicPath]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), policy.releaseKey.keyId);
 });

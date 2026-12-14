@@ -403,6 +403,36 @@ fn shared_config_is_explicitly_rejected_by_rust() {
 }
 
 #[test]
+fn partitioned_config_is_explicitly_rejected_by_rust() {
+    let work = TempDir::new("partitioned");
+    let dir = work.path().join("grant");
+    fs::create_dir_all(&dir).unwrap();
+    let config = json!({
+        "format": "mf-grant-quota-config/1",
+        "mode": "enforce",
+        "window_ms": 60000,
+        "absent": "unlimited",
+        "default_limit": null,
+        "store": {"kind": "partitioned"},
+        "partition": {"broker_count": 4, "broker_index": 1},
+        "metrics": {"enabled": true}
+    });
+    let path = config_file(work.path(), &config);
+    let (code, error) = run_error(&[
+        "grant-init",
+        "--grant-state-dir",
+        dir.to_str().unwrap(),
+        "--config",
+        path.to_str().unwrap(),
+        "--now",
+        T0,
+    ]);
+    assert_eq!(code, 2);
+    assert_eq!(error["error"]["code"], "E_POLICY");
+    assert_eq!(error["error"]["reason"], "grant_quota_partitioned_not_implemented");
+}
+
+#[test]
 fn corrupt_state_fails_closed() {
     let work = TempDir::new("corrupt");
     let dir = work.path().join("grant");

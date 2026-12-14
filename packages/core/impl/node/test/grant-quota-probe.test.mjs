@@ -1,0 +1,261 @@
+// M2.4 shared-volume capability probe tests. They use temporary directories
+// and a fake child process; no DSH/mailbox/production state is read.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+import {
+  GRANT_WINDOW_MS,
+  checkGrantQuota,
+  defaultSharedConfig,
+  initGrantQuota,
+} from "../src/grant-quota.mjs";
+import {
+  PROBE_FORMAT,
+  REQUIRED_SAME_HOST_CHECKS,
+  checkProbeGate,
+  probeFilePath,
+  readProbeEvidence,
+  runVolumeProbe,
+} from "../src/grant-quota-probe.mjs";
+
+const CLI = fileURLToPath(new URL("../src/quota-cli.mjs", import.meta.url));
+const FAKE_CHILD = fileURLToPath(new URL("./fixtures/probe-fake-child.mjs", import.meta.url));
+const T0 = "2026-12-14T04:00:00.000Z";
+const T1 = "2026-12-14T04:00:01.000Z";
+const GRANT = "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70";
+const LEASE = "lease-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70";
+
+function tempDir(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mf-probe-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function roleLease() {
+  return {
+    role: "ops",
+    role_epoch: 1,
+    fence: 1,
+    lease_id: LEASE,
+    expires_at: new Date(Date.parse(T0) + 4 * GRANT_WINDOW_MS).toISOString(),
+  };
+}
+
+function sharedConfig() {
+  return defaultSharedConfig({ mode: "enforce", shardCount: 1 });
+}
+
+function withFakeMode(mode, fn) {
+  const previous = process.env.MF_PROBE_FAKE;
+  process.env.MF_PROBE_FAKE = mode;
+  try {
+    return fn();
+  } finally {
+    if (previous === undefined) delete process.env.MF_PROBE_FAKE;
+    else process.env.MF_PROBE_FAKE = previous;
+  }
+}
+
+function runCli(args) {
+  const result = spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8" });
+  const line = result.stdout.trim().split(/\r?\n/).filter(Boolean).pop() ?? "";
+  let json = null;
+  if (line) {
+    try {
+      json = JSON.parse(line);
+    } catch {
+      json = null;
+    }
+  }
+  return { status: result.status, json, stdout: result.stdout, stderr: result.stderr };
+}
+
+test("probe passes on a local writable directory and persists evidence", (t) => {
+  const dir = tempDir(t);
+  const shared = path.join(dir, "shared");
+  const result = runVolumeProbe(shared);
+  assert.equal(result.format, PROBE_FORMAT);
+  assert.equal(result.status, "PASS");
+  assert.equal(result.scope, "same-host");
+  assert.equal(result.persisted, true);
+  assert.equal(result.checks.length, 15);
+  const ids = result.checks.map((entry) => entry.id);
+  assert.equal(new Set(ids).size, ids.length);
+  for (const id of REQUIRED_SAME_HOST_CHECKS) {
+    const entry = result.checks.find((candidate) => candidate.id === id);
+    assert.equal(entry.status, "PASS", `${id} should pass: ${JSON.stringify(entry.detail)}`);
+  }
+  const dirFsync = result.checks.find((entry) => entry.id === "dir_fsync");
+  assert.ok(["PASS", "UNSUPPORTED"].includes(dirFsync.status));
+  for (const id of ["cross_host_visibility", "cross_host_clock_offset"]) {
+    assert.equal(result.checks.find((entry) => entry.id === id).status, "NOT_RUN");
+  }
+  assert.equal(fs.existsSync(probeFilePath(dir)), true);
+  const leftovers = fs.readdirSync(shared).filter((name) => name.startsWith(".probe-"));
+  assert.deepEqual(leftovers, []);
+  const loaded = readProbeEvidence(dir);
+  assert.equal(loaded.present, true);
+  assert.equal(loaded.valid, true);
+  assert.equal(loaded.evidence.status, "PASS");
+  assert.equal(checkProbeGate(dir).ok, true);
+});
+
+test("probe fails closed when the shared path is not a directory", (t) => {
+  const dir = tempDir(t);
+  fs.writeFileSync(path.join(dir, "shared"), "not a directory", "utf8");
+  const result = runVolumeProbe(path.join(dir, "shared"));
+  assert.equal(result.status, "FAIL");
+  assert.equal(result.checks.find((entry) => entry.id === "store_dir").status, "FAIL");
+  assert.equal(result.persisted, false);
+  const gate = checkProbeGate(dir);
+  assert.equal(gate.ok, false);
+  assert.equal(gate.reason, "probe_missing");
+  assert.throws(
+    () => initGrantQuota(dir, { realm: "win-a", now: T0, config: sharedConfig() }),
+    (err) => {
+      assert.equal(err.code, "E_POLICY");
+      assert.equal(err.reason, "quota_store_unsupported");
+      return true;
+    }
+  );
+});
+
+test("a child that reports no cross-process visibility makes the probe FAIL", (t) => {
+  const dir = tempDir(t);
+  const result = withFakeMode("visibility_fail", () =>
+    runVolumeProbe(path.join(dir, "shared"), { childPath: FAKE_CHILD })
+  );
+  assert.equal(result.status, "FAIL");
+  assert.equal(result.checks.find((entry) => entry.id === "multi_process_visibility").status, "FAIL");
+  assert.equal(result.persisted, true);
+  assert.equal(readProbeEvidence(dir).evidence.status, "FAIL");
+  assert.equal(checkProbeGate(dir).ok, false);
+  assert.equal(checkProbeGate(dir).reason, "probe_not_pass");
+});
+
+test("a child clock far from the parent makes the probe FAIL", (t) => {
+  const dir = tempDir(t);
+  const result = withFakeMode("clock_fail", () =>
+    runVolumeProbe(path.join(dir, "shared"), { childPath: FAKE_CHILD })
+  );
+  assert.equal(result.status, "FAIL");
+  const offset = result.checks.find((entry) => entry.id === "cross_process_clock_offset");
+  assert.equal(offset.status, "FAIL");
+  assert.ok(offset.detail.offset_ms >= 60_000 - 5_000);
+});
+
+test("a crashed child fails the cross-process checks", (t) => {
+  const dir = tempDir(t);
+  const result = withFakeMode("crash", () =>
+    runVolumeProbe(path.join(dir, "shared"), { childPath: FAKE_CHILD })
+  );
+  assert.equal(result.status, "FAIL");
+  for (const id of [
+    "multi_process_visibility",
+    "exclusive_lock",
+    "lock_timeout",
+    "stale_takeover",
+    "cross_process_clock_offset",
+  ]) {
+    assert.equal(result.checks.find((entry) => entry.id === id).status, "FAIL", id);
+  }
+});
+
+test("multi-host probe is NOT_RUN without a second host and does not overwrite same-host evidence", (t) => {
+  const dir = tempDir(t);
+  const sameHost = runVolumeProbe(path.join(dir, "shared"));
+  assert.equal(sameHost.status, "PASS");
+  const multiHost = runVolumeProbe(path.join(dir, "shared"), { scope: "multi-host" });
+  assert.equal(multiHost.scope, "multi-host");
+  assert.equal(multiHost.status, "NOT_RUN");
+  for (const id of ["cross_host_visibility", "cross_host_clock_offset"]) {
+    assert.equal(multiHost.checks.find((entry) => entry.id === id).status, "NOT_RUN");
+  }
+  const evidence = readProbeEvidence(dir);
+  assert.equal(evidence.evidence.status, "PASS");
+  assert.equal(fs.existsSync(path.join(dir, "shared", "probe.multi-host.json")), true);
+});
+
+test("shared mode requires PASS probe evidence and fails closed without it", (t) => {
+  const dir = tempDir(t);
+  initGrantQuota(dir, { realm: "win-a", now: T0, config: sharedConfig() });
+  const request = { grant_id: GRANT, limit: 1, role_lease: roleLease() };
+  assert.equal(checkGrantQuota(dir, request, { now: T1, brokerId: "p" }).allowed, true);
+
+  const evidencePath = probeFilePath(dir);
+  fs.unlinkSync(evidencePath);
+  assert.throws(
+    () => checkGrantQuota(dir, request, { now: T1, brokerId: "p" }),
+    (err) => {
+      assert.equal(err.code, "E_POLICY");
+      assert.equal(err.reason, "quota_store_unsupported");
+      assert.equal(err.detail.reason, "probe_missing");
+      return true;
+    }
+  );
+
+  fs.writeFileSync(evidencePath, "{not json", "utf8");
+  assert.throws(
+    () => checkGrantQuota(dir, request, { now: T1, brokerId: "p" }),
+    (err) => {
+      assert.equal(err.detail.reason, "probe_invalid");
+      return true;
+    }
+  );
+
+  const failed = runVolumeProbe(path.join(dir, "shared"));
+  assert.equal(failed.status, "PASS");
+  const parsed = JSON.parse(fs.readFileSync(evidencePath, "utf8"));
+  parsed.status = "FAIL";
+  fs.writeFileSync(evidencePath, `${JSON.stringify(parsed)}\n`, "utf8");
+  assert.throws(
+    () => checkGrantQuota(dir, request, { now: T1, brokerId: "p" }),
+    (err) => {
+      assert.equal(err.detail.reason, "probe_not_pass");
+      return true;
+    }
+  );
+});
+
+test("grant-probe CLI reports PASS/NOT_RUN and exits 2 when not PASS", (t) => {
+  const dir = tempDir(t);
+  const pass = runCli(["grant-probe", "--grant-state-dir", dir, "--now", T0]);
+  assert.equal(pass.status, 0);
+  assert.equal(pass.json.ok, true);
+  assert.equal(pass.json.status, "PASS");
+  assert.equal(pass.json.scope, "same-host");
+  assert.equal(pass.json.peer, null);
+  assert.equal(pass.json.op, "grant.probe");
+
+  const multi = runCli(["grant-probe", "--grant-state-dir", dir, "--scope", "multi-host", "--peer", "host-b", "--now", T0]);
+  assert.equal(multi.status, 2);
+  assert.equal(multi.json.ok, false);
+  assert.equal(multi.json.status, "NOT_RUN");
+  assert.equal(multi.json.peer, "host-b");
+  assert.equal(multi.json.checks.find((entry) => entry.id === "cross_host_visibility").status, "NOT_RUN");
+
+  const invalid = runCli(["grant-probe", "--grant-state-dir", dir, "--scope", "planetary"]);
+  assert.equal(invalid.status, 2);
+  assert.equal(invalid.json.error.reason, "invalid_probe_scope");
+
+  const unknown = runCli(["grant-probe", "--grant-state-dir", dir, "--bogus", "1"]);
+  assert.equal(unknown.status, 3);
+});
+
+test("probe evidence has bounded, exact check ids and canonical timestamps", (t) => {
+  const dir = tempDir(t);
+  const result = runVolumeProbe(path.join(dir, "shared"));
+  assert.match(result.started_at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  assert.match(result.finished_at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  assert.ok(result.elapsed_ms >= 0);
+  assert.equal(result.checks.length, 15);
+  for (const entry of result.checks) {
+    assert.equal(typeof entry.id, "string");
+    assert.ok(["PASS", "FAIL", "NOT_RUN", "UNSUPPORTED"].includes(entry.status));
+  }
+});

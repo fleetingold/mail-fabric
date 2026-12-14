@@ -158,7 +158,7 @@ fn config_int(value: &Value, label: &str, min: i64, max: i64) -> Result<i64, Quo
 
 pub fn normalize_config(raw: &Value) -> Result<GrantConfig, QuotaError> {
     let map = require_object(raw, "config")?;
-    assert_config_keys(map, &CONFIG_KEYS, &["shared"], "config")?;
+    assert_config_keys(map, &CONFIG_KEYS, &["shared", "partition"], "config")?;
     let format = map["format"]
         .as_str()
         .ok_or_else(|| invalid_config("config.format must be a string"))?;
@@ -214,12 +214,24 @@ pub fn normalize_config(raw: &Value) -> Result<GrantConfig, QuotaError> {
             "Rust grant quota implements the local (Shape A) store only; shared shards are Node/Go Shape B",
         ));
     }
+    if store_kind == "partitioned" {
+        return Err(QuotaError::new(
+            "E_POLICY",
+            "grant_quota_partitioned_not_implemented",
+            "Rust grant quota implements the local (Shape A) store only; static partitions are Node/Go Shape D",
+        ));
+    }
     if store_kind != "local" {
         return Err(invalid_config("config.store.kind must be local"));
     }
     if map.contains_key("shared") {
         return Err(invalid_config(
             "config.shared must be absent for the local store",
+        ));
+    }
+    if map.contains_key("partition") {
+        return Err(invalid_config(
+            "config.partition must be absent for the local store",
         ));
     }
     let metrics = require_object(&map["metrics"], "config.metrics")?;
