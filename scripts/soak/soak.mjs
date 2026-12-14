@@ -115,6 +115,10 @@ async function waitForJsonLine(file, prefix, { startOffset = 0, timeoutMs = 60_0
   throw new Error(`timed out waiting for ${prefix.trim()} in ${file}\n${tail(file)}`);
 }
 
+function fullScan(dir) {
+  return new JournalCounter(dir).scan();
+}
+
 function runCli(args, { timeoutMs = 600_000 } = {}) {
   const result = spawnSync(process.execPath, args, {
     cwd: L.ROOT,
@@ -563,10 +567,13 @@ async function runSoak(options) {
   let workersAlive = 0;
   let loadStart = null;
   let loadEndMono = null;
-  let restartTask = null;
   let restartResult = null;
   let restartError = null;
   let restartInProgress = false;
+  const restarts = [];
+  let deletedTotal = 0;
+  let retainedAtOpenMax = 0;
+  let retentionInvariantOk = true;
   let stopReason = null;
   let phasesClosed = false;
   let journal = null;
@@ -576,7 +583,6 @@ async function runSoak(options) {
   let maintenancePost = null;
   let applyCopy = null;
   let fatal = null;
-  let restartTimer = null;
   let watchdogTimer = null;
   let abortResolve = null;
   const abortSignal = new Promise((resolve) => {
@@ -757,10 +763,11 @@ async function runSoak(options) {
     ctx.clients = [];
   };
 
-  const performRestart = async () => {
+  const performRestart = async (cycle) => {
     restartInProgress = true;
     const began = monotonicMs();
-    event("restart.begin");
+    const reason = profile.retention.enabled ? "retention" : "midpoint";
+    event("restart.begin", { cycle, reason });
     pacer.pause();
     const barrier = await pacer.barrier({ expectedParked: workersAlive, timeoutMs: 60_000 });
     if (!barrier.ok) throw new Error(`pacer barrier timed out: in_flight=${barrier.in_flight} parked=${barrier.parked}`);
@@ -768,11 +775,29 @@ async function runSoak(options) {
     sampler?.stop();
     sampler = null;
     closeClients();
-    const recordsBefore = journal.scan().records;
+    // Authoritative count: a fresh full scan. The incremental counter is cheap enough
+    // for 10 s samples but its offsets can drift by a line across a rotate+apply cycle,
+    // and the retention invariant must not depend on that.
+    const recordsBefore = fullScan(realm.dirs.broker).records;
     const stopped = await closeBroker(ctx.broker);
     ctx.broker = null;
-    event("restart.stopped", { records: recordsBefore, stop_ms: stopped.stop_ms });
+    event("restart.stopped", { cycle, records: recordsBefore, stop_ms: stopped.stop_ms });
     if (!stopped.stopped) throw new Error(`broker ${stopped.pid} did not stop`);
+
+    // Bounded retention: the broker applies the cap at open (`apply_on_open`), so the
+    // read-only dry-run runs here, between stop and start, while the directory is
+    // quiescent. Its projected record count is the S6 check for the apply that follows.
+    let plan = null;
+    let projected = null;
+    if (profile.retention.enabled) {
+      const phase = `cycle-${String(cycle).padStart(2, "0")}`;
+      plan = runDryRun(ctx, phase);
+      writeJson(path.join(evidenceDir, `retention-${phase}.json`), plan);
+      if (!plan.ok) throw new Error(`cycle ${cycle}: retention dry-run failed: ${plan.errors.join("; ")}`);
+      projected = plan.plan?.totals?.projected_records ?? null;
+      if (projected === null) throw new Error(`cycle ${cycle}: retention dry-run carried no projected_records`);
+      event("retention.pre_apply", { cycle, records: recordsBefore, projected, deletes: plan.plan?.deletes ?? null });
+    }
 
     const startBegan = Date.now();
     ctx.broker = startBroker(realm);
@@ -780,8 +805,8 @@ async function runSoak(options) {
     const newReady = await awaitReady(ctx.broker);
     const startMs = Date.now() - startBegan;
     ctx.endpoints.push(newReady.endpoint ?? null);
-    writeJson(path.join(evidenceDir, "ready-restart.json"), newReady);
-    event("restart.ready", { endpoint: newReady.endpoint, start_ms: startMs, records: newReady.journal?.records ?? null });
+    writeJson(path.join(evidenceDir, `ready-restart-${String(cycle).padStart(2, "0")}.json`), newReady);
+    event("restart.ready", { cycle, endpoint: newReady.endpoint, start_ms: startMs, records: newReady.journal?.records ?? null });
     if (!/^tls:\/\/127\.0\.0\.1:\d+$/.test(newReady.endpoint ?? "")) {
       throw new Error(`restart endpoint is not loopback TLS: ${newReady.endpoint}`);
     }
@@ -794,6 +819,23 @@ async function runSoak(options) {
     await waitForSampler(sampler, 8000);
 
     const recordsAfter = newReady.journal?.records ?? null;
+    let deleted = 0;
+    if (projected !== null) {
+      if (recordsAfter !== projected) {
+        throw new Error(`cycle ${cycle}: broker reopened with ${recordsAfter} records, dry-run projected ${projected}`);
+      }
+      deleted = recordsBefore - recordsAfter;
+      deletedTotal += deleted;
+      retainedAtOpenMax = Math.max(retainedAtOpenMax, recordsAfter);
+      const invariantOk = recordsAfter + deletedTotal === ctx.counters.accepted;
+      retentionInvariantOk = retentionInvariantOk && invariantOk;
+      if (!invariantOk) {
+        throw new Error(
+          `cycle ${cycle}: retention accounting mismatch: retained ${recordsAfter} + deleted ${deletedTotal} != accepted ${ctx.counters.accepted}`
+        );
+      }
+      event("retention.applied", { cycle, deleted, deleted_total: deletedTotal, retained: recordsAfter });
+    }
     const retryClient = await connectClient(realm, newReady.endpoint);
     let dedup;
     try {
@@ -810,8 +852,8 @@ async function runSoak(options) {
       dedup = {
         state: retryAck.state ?? null,
         code: retryAck.code ?? null,
-        journal_unchanged: recordsAfterRetry === recordsBefore,
-        records_before_retry: recordsBefore,
+        journal_unchanged: recordsAfterRetry === recordsAfter,
+        records_before_retry: recordsAfter,
         records_after_retry: recordsAfterRetry,
         retry_id: lastAcceptedEnvelope?.id ?? null,
         probe: { state: freshAck.state ?? null, code: freshAck.code ?? null },
@@ -827,6 +869,8 @@ async function runSoak(options) {
     writeCurrent("running");
     event("restart.resume", { pause_ms: pauseMs });
     return {
+      cycle,
+      reason,
       enabled: true,
       ready: true,
       endpoint: newReady.endpoint,
@@ -836,6 +880,8 @@ async function runSoak(options) {
       pause_ms: pauseMs,
       records_before: recordsBefore,
       records_after: recordsAfter,
+      deleted,
+      projected,
       dedup,
       journal_at_restart: {
         truncated_bytes: newReady.journal?.truncated_bytes ?? null,
@@ -916,30 +962,25 @@ async function runSoak(options) {
     const workers = ctx.clients.map((_, slot) => worker(slot));
     const loadPromise = Promise.allSettled(workers);
 
-    if (profile.restart === "midpoint") {
-      const delay = Math.max(0, profile.restart_at_ms - (monotonicMs() - loadStart));
-      restartTask = new Promise((resolve) => {
-        restartTimer = setTimeout(() => {
-          restartTimer = null;
-          if (phasesClosed || stopReason !== null) {
-            resolve(null);
-            return;
-          }
-          performRestart()
-            .then((value) => {
-              restartResult = value;
-              resolve(value);
-            })
-            .catch((err) => {
-              restartError = err;
-              restartInProgress = false;
-              noteError(err);
-              pacer.stop();
-              resolve(null);
-            });
-        }, delay);
-      });
-    }
+    const restartSchedule = profile.restart_times_ms ?? [];
+    const restartLoop = (async () => {
+      for (let index = 0; index < restartSchedule.length; index += 1) {
+        const waitMs = Math.max(0, loadStart + restartSchedule[index] - monotonicMs());
+        const raced = await Promise.race([sleep(waitMs).then(() => "time"), abortSignal.then(() => "abort")]);
+        if (raced === "abort" || phasesClosed || stopReason !== null) return;
+        try {
+          const value = await performRestart(index + 1);
+          restarts.push(value);
+          restartResult = value;
+        } catch (err) {
+          restartError = err;
+          restartInProgress = false;
+          noteError(err);
+          pacer.stop();
+          return;
+        }
+      }
+    })();
 
     const watchdog = new Promise((resolve) => {
       const limit = profile.load_ms * 2 + 30 * 60_000;
@@ -950,7 +991,7 @@ async function runSoak(options) {
     });
 
     const outcome = await Promise.race([
-      Promise.all([loadPromise, restartTask ?? Promise.resolve(null)]).then(() => "done"),
+      Promise.all([loadPromise, restartLoop]).then(() => "done"),
       abortSignal.then(() => "abort"),
       watchdog,
     ]);
@@ -962,15 +1003,8 @@ async function runSoak(options) {
     if (outcome === "abort") event("abort.stop", { reason: stopReason });
     phasesClosed = true;
     pacer.stop();
-    // A restart that has not fired yet must not be awaited: its timer would block the
-    // abort path until the midpoint. A restart already in progress is awaited.
-    if (restartTimer !== null) {
-      clearTimeout(restartTimer);
-      restartTimer = null;
-      restartTask = null;
-    }
     await loadPromise;
-    if (restartTask !== null) await restartTask;
+    await restartLoop;
     if (restartError !== null && stopReason === null) throw restartError;
     event("load.end", {
       sent: ctx.counters.sent,
@@ -991,29 +1025,11 @@ async function runSoak(options) {
     ctx.broker = null;
     event("broker.stopped", stopped);
     if (!stopped.stopped) throw new Error(`broker ${stopped.pid} did not stop after the load`);
-    journal.scan();
+    const recordsBeforeFinal = fullScan(realm.dirs.broker).records;
 
-    // Final reopen: the strongest durability check — the broker recounts the journal
-    // from disk and reports recovery facts, with retention still dry-run only.
-    ctx.broker = startBroker(realm);
-    const reopenReady = await awaitReady(ctx.broker);
-    writeJson(path.join(evidenceDir, "ready-final-reopen.json"), reopenReady);
-    finalReopen = {
-      at: nowIso(),
-      ok: true,
-      records: reopenReady.journal?.records ?? null,
-      truncated_bytes: reopenReady.journal?.truncated_bytes ?? null,
-      rotation_error: reopenReady.journal?.rotation_error ?? null,
-      retention: reopenReady.journal?.retention ?? null,
-      segments: reopenReady.journal?.segments?.length ?? null,
-      pid: reopenReady.pid,
-    };
-    event("broker.final_reopen", { records: finalReopen.records, truncated_bytes: finalReopen.truncated_bytes });
-    const reopenStop = await closeBroker(ctx.broker);
-    ctx.broker = null;
-    finalReopen.stop_ms = reopenStop.stop_ms;
-    writeJson(path.join(evidenceDir, "final-reopen.json"), finalReopen);
-
+    // Post-run dry-run while the directory is quiescent, before the final reopen: it is
+    // the plan the final open's `apply_on_open` (when retention is bounded) will carry
+    // out, so every apply in the run has a preceding dry-run and a projection check.
     maintenancePost = runDryRun(ctx, "post");
     writeJson(path.join(evidenceDir, "retention-post.json"), maintenancePost);
     event("maintenance.post", {
@@ -1022,6 +1038,48 @@ async function runSoak(options) {
       over_cap: maintenancePost.plan?.over_cap ?? null,
       deletes: maintenancePost.plan?.deletes ?? null,
     });
+    if (!maintenancePost.ok) throw new Error(`post-run retention dry-run failed: ${maintenancePost.errors.join("; ")}`);
+    const projectedFinal = maintenancePost.plan?.totals?.projected_records ?? null;
+
+    // Final reopen: the strongest durability check — the broker recounts the journal
+    // from disk and reports recovery facts, applying the capped retention if enabled.
+    ctx.broker = startBroker(realm);
+    const reopenReady = await awaitReady(ctx.broker);
+    writeJson(path.join(evidenceDir, "ready-final-reopen.json"), reopenReady);
+    finalReopen = {
+      at: nowIso(),
+      ok: true,
+      records: reopenReady.journal?.records ?? null,
+      records_before: recordsBeforeFinal,
+      projected: projectedFinal,
+      truncated_bytes: reopenReady.journal?.truncated_bytes ?? null,
+      rotation_error: reopenReady.journal?.rotation_error ?? null,
+      retention: reopenReady.journal?.retention ?? null,
+      segments: reopenReady.journal?.segments?.length ?? null,
+      pid: reopenReady.pid,
+    };
+    if (profile.retention.enabled && projectedFinal !== null) {
+      if (finalReopen.records !== projectedFinal) {
+        throw new Error(`final reopen has ${finalReopen.records} records, the post dry-run projected ${projectedFinal}`);
+      }
+      const deletedFinal = recordsBeforeFinal - finalReopen.records;
+      deletedTotal += deletedFinal;
+      retainedAtOpenMax = Math.max(retainedAtOpenMax, finalReopen.records);
+      finalReopen.deleted = deletedFinal;
+      const invariantOk = finalReopen.records + deletedTotal === ctx.counters.accepted;
+      retentionInvariantOk = retentionInvariantOk && invariantOk;
+      if (!invariantOk) {
+        throw new Error(
+          `final reopen: retention accounting mismatch: retained ${finalReopen.records} + deleted ${deletedTotal} != accepted ${ctx.counters.accepted}`
+        );
+      }
+      event("retention.applied", { cycle: "final", deleted: deletedFinal, deleted_total: deletedTotal, retained: finalReopen.records });
+    }
+    event("broker.final_reopen", { records: finalReopen.records, truncated_bytes: finalReopen.truncated_bytes });
+    const reopenStop = await closeBroker(ctx.broker);
+    ctx.broker = null;
+    finalReopen.stop_ms = reopenStop.stop_ms;
+    writeJson(path.join(evidenceDir, "final-reopen.json"), finalReopen);
 
     applyCopy = applyOnCopy(ctx);
     writeJson(path.join(evidenceDir, "apply-copy.json"), applyCopy);
@@ -1039,7 +1097,6 @@ async function runSoak(options) {
     noteError(err);
     event("run.error", { code: err?.code ?? null, message: String(err?.message ?? err).slice(0, 400) });
   } finally {
-    if (restartTimer !== null) clearTimeout(restartTimer);
     if (watchdogTimer !== null) clearTimeout(watchdogTimer);
     try {
       pacer?.stop();
@@ -1067,7 +1124,12 @@ async function runSoak(options) {
   }
 
   // ------------------------------------------------------------ assemble
-  const endScan = journal?.scan() ?? null;
+  const incrementalEnd = journal?.scan() ?? null;
+  const fullEnd = journal === null ? null : fullScan(realm.dirs.broker);
+  const endScan =
+    fullEnd === null
+      ? null
+      : { ...fullEnd, rescans: incrementalEnd?.rescans ?? 0, rotations: incrementalEnd?.rotations ?? 0 };
   const measuredStartMs = profile.warmup_ms;
   const measuredEndMs = loadEndMono === null || loadStart === null ? null : loadEndMono - loadStart;
 
@@ -1226,13 +1288,84 @@ async function runSoak(options) {
     },
   };
 
+  const restartSchedule = profile.restart_times_ms ?? [];
+  const maxOf = (values) => (values.length === 0 ? null : Math.max(...values));
   const restart =
-    restartResult ??
-    ({
-      enabled: profile.restart === "midpoint",
-      ready: false,
-      note: profile.restart === "midpoint" ? "restart did not run" : "disabled by --restart off",
+    restartSchedule.length === 0
+      ? {
+          enabled: false,
+          ready: false,
+          count: 0,
+          note: profile.restart === "midpoint" ? "no restart scheduled" : "disabled by --restart off",
+        }
+      : restarts.length === 0
+        ? { enabled: true, ready: false, count: 0, note: "restart did not run" }
+        : {
+            enabled: true,
+            ready: restarts.every((item) => item.ready === true),
+            count: restarts.length,
+            scheduled: restartSchedule.length,
+            ready_ms: maxOf(restarts.map((item) => item.ready_ms)),
+            stop_ms: maxOf(restarts.map((item) => item.stop_ms)),
+            start_ms: maxOf(restarts.map((item) => item.start_ms)),
+            pause_ms: restarts.reduce((total, item) => total + (item.pause_ms ?? 0), 0),
+            records_before: restarts[0].records_before,
+            records_after: restarts[restarts.length - 1].records_after,
+            deleted_total: deletedTotal,
+            dedup: restarts[restarts.length - 1].dedup,
+            journal_at_restart: restarts[restarts.length - 1].journal_at_restart,
+            list: restarts.map((item) => ({
+              cycle: item.cycle,
+              reason: item.reason,
+              stop_ms: item.stop_ms,
+              start_ms: item.start_ms,
+              ready_ms: item.ready_ms,
+              pause_ms: Math.round(item.pause_ms ?? 0),
+              records_before: item.records_before,
+              records_after: item.records_after,
+              deleted: item.deleted,
+              projected: item.projected,
+              dedup_state: item.dedup?.state ?? null,
+              journal_unchanged: item.dedup?.journal_unchanged ?? null,
+            })),
+          };
+
+  const retention = {
+    enabled: profile.retention.enabled,
+    cap_records: profile.retention.cap_records,
+    cap_bytes: profile.retention.cap_bytes,
+    segment_bytes: profile.retention.segment_bytes,
+    every_minutes: profile.retention.every_minutes,
+    apply_on_open: profile.retention.apply_on_open,
+    cycles: restarts.filter((item) => item.reason === "retention").length,
+    deleted_total: deletedTotal,
+    segment_records: profile.retention.segment_records,
+    effective_cap_records: profile.retention.effective_cap_records,
+    retained_at_open_max: retainedAtOpenMax,
+    invariant_ok: retentionInvariantOk,
+    invariant: "retained records + deleted records == accepted acks",
+  };
+
+  if (restarts.length > 0) {
+    writeJson(path.join(evidenceDir, "restarts.json"), {
+      schema: "mf-soak-restarts/1",
+      run_id: runId,
+      scheduled: restartSchedule,
+      restarts: restarts.map((item) => ({
+        cycle: item.cycle,
+        reason: item.reason,
+        stop_ms: item.stop_ms,
+        start_ms: item.start_ms,
+        ready_ms: item.ready_ms,
+        pause_ms: item.pause_ms,
+        records_before: item.records_before,
+        records_after: item.records_after,
+        deleted: item.deleted,
+        projected: item.projected,
+        dedup: item.dedup,
+      })),
     });
+  }
 
   const result = {
     schema: "mf-soak-report/1",
@@ -1284,6 +1417,7 @@ async function runSoak(options) {
     latency: latencySummary,
     journal: journalResult,
     restart,
+    retention,
     final_reopen: finalReopen,
     maintenance: { pre: maintenancePre, post: maintenancePost, apply_copy: applyCopy },
     memory,
@@ -1307,6 +1441,7 @@ async function runSoak(options) {
     latency: latencySummary,
     journal: journalResult,
     restart,
+    retention,
     finalReopen,
     maintenance: { pre: maintenancePre, post: maintenancePost, apply_copy: applyCopy },
     memory,
