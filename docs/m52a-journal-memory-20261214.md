@@ -15,6 +15,7 @@ memory). No gate, threshold or baseline constant is changed. Not pushed.
 | Branch | `feat/m52a-mem-20261214` (local) |
 | Commits | `ff5972f` journal index; `63e2db6` parser detachment + memory test + test clock |
 | Rerun | `soak-20261214-082947-d9d0b4` (30 min @15 msg/s, same runner/flags as `soak-20261214-065535-0afe77`) |
+| Measured code | `63e2db6` (`report.environment.git.commit`); the report's `dirty: true` is only the then-untracked result document, committed as `fdc756b` — no measured source file was uncommitted |
 | Evidence | `<user-profile>\obs\evidence\m52-soak-20261214\soak-20261214-082947-d9d0b4\` |
 
 ## 1. What was resident, and why
@@ -117,12 +118,16 @@ Run: `soak-20261214-082947-d9d0b4`; evidence
 the M5.1 gate profile (same deviation as the M5.2a run; recorded in
 `deviations_from_gate_profile`).
 
-**Result: 16 of 18 gates pass; 2 fail.** Failing rows:
+**Result: 14 pass / 2 fail / 2 info** (18 report rows). Failing rows:
 
 | Gate | Observed | Why |
 |---|---|---|
 | `memory.rss_growth` | warmup 74,256,384 B (70.8 MiB) → end 85,569,536 B (81.6 MiB), **+15.235%**; peak 100,765,696 B (96.1 MiB); slope 245.6 B/record; 212 samples | §5 — remaining accept-path churn, not retained records |
 | `journal.model_accuracy` | 2,706.65 B/record vs 2,545, **+6.352%** | M5.2a F2 (corpus), unchanged and not this slice |
+
+The two `info` rows are `memory.rss_peak_growth` (peak 100,765,696 B, +35.7%) and
+`memory.rss_absolute` (96.1 MiB against the 512 MiB proposal); M5.1 §5.2 does not
+judge them.
 
 Key passing rows (same run):
 
@@ -138,6 +143,13 @@ Key passing rows (same run):
 | `validity.loopback_only` / `offered_rate` / `sampler_coverage` | 2 loopback TLS endpoints / 15.00 msg/s, 31,401 sent + 99 skipped = 31,500 planned / 212 samples, last at 0 ms |
 | `disk.reserve` | min free 41.2 GiB vs 1 GiB reserve, `over_cap=false` |
 
+The `latency.p99` 391 ms does not belong to the broker or the journal: split into
+10-minute windows the measured p99 is 95.5 / 97.4 / 15.3 / 5,095 ms, and the tail sits
+at load 1,884 s and 1,979 s (about 6 s each) where client dispatch lateness reaches
+5.22 s — the **client process itself stalled**. Source not attributed (the host had
+other load in that window); recorded as a client pause, not as evidence for or against
+the broker's ack path.
+
 Comparison with the M5.2a run (same profile; records and bytes nearly equal):
 
 | Metric | `soak-20261214-065535-0afe77` (base) | `soak-20261214-082947-d9d0b4` (this) |
@@ -148,7 +160,7 @@ Comparison with the M5.2a run (same profile; records and bytes nearly equal):
 | Peak RSS | 1,387.3 MiB | 96.1 MiB |
 | `restart.ready` | 1,994 ms | 806 ms |
 | `journal.model_accuracy` | +6.352% | +6.352% |
-| Other gates | 16 pass / 2 fail | 16 pass / 2 fail |
+| Failing rows | `journal.model_accuracy`, `memory.rss_growth` | `journal.model_accuracy`, `memory.rss_growth` |
 
 The journal-related failure is gone; the remaining memory failure is quantified in §5
 and is a different cost (per-message allocation in the accept path), not retained
@@ -203,9 +215,10 @@ Non-claims:
   here.
 - The runner's preflight estimates (`profile.mjs` `ESTIMATED_*`) are pre-fix numbers and
   are not evidence; they are left unchanged in this slice.
-- `npm run hygiene:check` fails on a pre-existing finding in
-  `docs/m52-soak-20261214.md:170` (literal `%USERPROFILE%`), reproduced unchanged on
-  base `f2ddb40`; this slice adds no finding and does not edit the M5.2a result document.
+- `npm run hygiene:check` was failing on a pre-existing private-path token in
+  `docs/m52-soak-20261214.md:170` when this slice started; the base branch fixes it in
+  `de0c6d8` (merged here), and the check is clean afterwards. This slice adds no finding
+  and does not edit the M5.2a result document.
 
 ## 6. Verification
 
@@ -217,8 +230,8 @@ Non-claims:
 | Spec lint | `npm run lint:spec` | PASS, 135/135 |
 | Freeze | `npm run verify:freeze` | PASS, 20/20 spec artifacts; manifest `2ee04aec…` |
 | Boundary | `npm run boundary:check` | PASS |
-| OSS hygiene | `npm run hygiene:check` | FAIL — pre-existing `docs/m52-soak-20261214.md:170` (literal `%USERPROFILE%`), reproduced on base `f2ddb40`; this slice adds no finding |
-| Rerun | `node scripts/soak/soak.mjs run --minutes 30 --rate 15 …` | see §4: 16 pass / 2 fail (`memory.rss_growth` +15.235%, `journal.model_accuracy` +6.352%) |
+| OSS hygiene | `npm run hygiene:check` | PASS after base `de0c6d8` (merged): 0 findings; this slice adds no private-path token and does not edit the M5.2a report |
+| Rerun | `node scripts/soak/soak.mjs run --minutes 30 --rate 15 …` | see §4: 14 pass / 2 fail / 2 info (`memory.rss_growth` +15.235%, `journal.model_accuracy` +6.352%) |
 
 ## 7. Rollback
 
