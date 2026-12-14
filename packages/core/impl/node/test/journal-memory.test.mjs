@@ -19,6 +19,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { Journal, JOURNAL_FILE } from "../src/transport/journal.mjs";
 
 const LIB = fileURLToPath(new URL("../src/transport/journal.mjs", import.meta.url));
 const RECORDS = 4000;
@@ -120,5 +121,79 @@ test("opening a journal retains an index, not every record body", () => {
     );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Byte-exactness guard for the reused append buffer. The journal line is a
+// measured quantity (bytes-per-record in the soak report), so the buffer path must
+// write exactly what `JSON.stringify(record) + "\n"` used to write: no raw wire
+// bytes, no extra whitespace, no escaping change. The third envelope is larger
+// than the initial scratch buffer, which forces the grow path.
+test("accept writes exactly JSON.stringify(record) + newline, including scratch growth", () => {
+  const dir = tempDir("bytes");
+  try {
+    const journal = Journal.open(dir);
+    const baseMs = Date.parse("2026-12-14T00:00:00.000Z");
+    const envelopes = [
+      {
+        id: "0193f1a2-7c4d-7e8f-9a01-000000000001",
+        from: { realm: "win-a", key_id: "rik-win-a-1" },
+        nonce: "N000000000000000000001",
+        topic: "journal-bytes",
+        body_type: "text",
+        body: "plain",
+      },
+      {
+        id: "0193f1a2-7c4d-7e8f-9a01-000000000002",
+        from: { realm: "win-a", key_id: "rik-win-a-1" },
+        nonce: "N000000000000000000002",
+        topic: "journal-bytes",
+        body_type: "text",
+        body: "line\n\"quoted\" \\ \u00e9 \u4e2d \ud83d\ude00",
+        ext: { nested: { flag: true, n: 1.5 } },
+      },
+      {
+        id: "0193f1a2-7c4d-7e8f-9a01-000000000003",
+        from: { realm: "win-a", key_id: "rik-win-a-1" },
+        nonce: "N000000000000000000003",
+        topic: "journal-bytes",
+        body_type: "text",
+        body: "y".repeat(20 * 1024),
+        cert: "A".repeat(1180),
+      },
+    ];
+    const expected = [];
+    for (const [index, envelope] of envelopes.entries()) {
+      const receivedAt = new Date(baseMs + index * 1000).toISOString();
+      journal.accept({
+        originRealm: "win-a",
+        msgId: envelope.id,
+        keyId: "rik-win-a-1",
+        nonce: envelope.nonce,
+        envelope,
+        receivedAt,
+        now: new Date(receivedAt),
+      });
+      expected.push(
+        `${JSON.stringify({
+          v: 0,
+          type: "accepted",
+          key: `win-a:${envelope.id}`,
+          msg_id: envelope.id,
+          origin_realm: "win-a",
+          received_at: receivedAt,
+          envelope,
+        })}\n`
+      );
+    }
+    const actual = fs.readFileSync(path.join(dir, JOURNAL_FILE));
+    assert.equal(actual.equals(Buffer.from(expected.join(""), "utf8")), true, "journal bytes changed");
+    const reopened = Journal.open(dir);
+    assert.deepEqual(
+      reopened.list().map((item) => item.msg_id),
+      envelopes.map((envelope) => envelope.id)
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -28,8 +28,8 @@
 // incomplete sealed segment is fail-closed: it is evidence of damage, not a
 // candidate for cleanup.
 //
-// Crash recovery: a complete line is only ever written with one write and
-// fsynced before an ack is sent. If a crash leaves an incomplete trailing line
+// Crash recovery: a complete line is written (short writes retried) and fsynced
+// before an ack is sent. If a crash leaves an incomplete trailing line
 // in the active file, that line was never a committed/acknowledged record;
 // startup truncates just that tail (and fsyncs) and continues. A malformed
 // complete line remains fail-closed. Recovery is reported in
@@ -67,6 +67,11 @@ const NEWLINE_BYTES = Buffer.from("\n");
 // (262 KiB), so only lines larger than a chunk ever need an extra concat.
 const READ_CHUNK_BYTES = 256 * 1024;
 const TRUNCATE_CHUNK_BYTES = 64 * 1024;
+// Reused append buffer. The serialised record is encoded into this buffer and
+// written from it, instead of allocating a fresh ~2.7 KB Buffer per accept. The
+// bytes written are exactly `JSON.stringify(record) + "\n"`; the buffer is only
+// a scratch space and never retained as state.
+const APPEND_SCRATCH_BYTES = 8 * 1024;
 
 export class JournalError extends Error {
   constructor(message) {
@@ -433,6 +438,8 @@ export class Journal {
     this.nextSequence = options.nextSequence;
     this.rotationError = null;
     this.lastMaintenance = null;
+    // Lazily allocated; only the append path uses it.
+    this.writeScratch = null;
   }
 
   static open(
@@ -593,9 +600,24 @@ export class Journal {
       this.rotate();
       active = this.activeSegment();
     }
+    // Encode the exact line into a reused buffer and write the buffer: same bytes
+    // as the old `writeFileSync(fd, line)`, without one fresh Buffer allocation per
+    // record. `writeAllSync` retries short writes; fsync still happens before the
+    // caller may ack, and a throw leaves no ack.
+    let scratch = this.writeScratch;
+    if (scratch === null || scratch.length < lineBytes) {
+      let size = scratch === null ? APPEND_SCRATCH_BYTES : scratch.length;
+      while (size < lineBytes) size *= 2;
+      scratch = Buffer.allocUnsafe(size);
+      this.writeScratch = scratch;
+    }
+    const encoded = scratch.write(line, 0, "utf8");
+    if (encoded !== lineBytes) {
+      throw new JournalError("journal append line did not fit the write buffer");
+    }
     const fd = fs.openSync(this.file, "a", 0o600);
     try {
-      fs.writeFileSync(fd, line, "utf8");
+      writeAllSync(fd, scratch.subarray(0, lineBytes));
       fs.fsyncSync(fd);
     } finally {
       fs.closeSync(fd);
