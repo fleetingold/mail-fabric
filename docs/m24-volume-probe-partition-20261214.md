@@ -195,7 +195,7 @@ manifest mismatch; zero share; observe/dry-run; role-lease fence.
 ## 6. Verification
 
 Commands run in this worktree on 2026-12-14 (evidence kept outside the repo in
-`C:\Users\USER\obs\evidence\mail-fabric-m24-20261214\`):
+an owner-local `obs/evidence/mail-fabric-m24-20261214/` directory):
 
 ```powershell
 npm run grant-quota:probe                 # 9 pass
@@ -217,8 +217,8 @@ Result:
 
 - Wire/transport/`spec/` diff is empty (exit 0, no output).
 - `npm run hygiene:check` fails on this base with 3 pre-existing
-  `%USERPROFILE%` findings in `docs/m52b-cold-standby-drill-20261214.md`; the
-  same 3 findings fail on a clean `2566dbe` checkout. `master` `8447943` (later)
+  user-profile-variable findings in `docs/m52b-cold-standby-drill-20261214.md`;
+  the same 3 findings fail on a clean `2566dbe` checkout. `master` `8447943` (later)
   sanitizes that file. The M2.4 slice introduces no new finding and does not
   edit that file.
 - No production/WSL/3090 command was executed; no push.
