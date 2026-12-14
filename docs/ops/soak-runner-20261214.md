@@ -37,6 +37,7 @@ The default is the M5.1 gate profile, so `npm run soak` is the 30-minute smoke.
 | Sampling | OS + journal every 10 s | `--sample-ms` |
 | Restart | midpoint of the measured window | `--restart off` disables it (the restart gate then fails: the gate run requires it) |
 | Journal policy | one segment = cap/8, cap = 2 × expected growth (min 8 MiB), age 1 day, `apply_on_open=false` | derived from the profile so the run cannot rotate itself out of its own data |
+| Bounded retention | off | `--retention-cap-records n` turns it on: cap = n records, segment = cap/10, `apply_on_open=true`, and a restart every `--restart-every-min` (default 60) minutes, each preceded by the read-only dry-run |
 
 Anything that differs from the gate profile is written to the report as
 `deviations_from_gate_profile`; it is never silently re-labelled.
@@ -86,7 +87,7 @@ but never decide it.
 | `validity.loopback_only` | every broker endpoint matched `tls://127.0.0.1:<port>` | ready line |
 | `validity.offered_rate` | `sent + skipped == planned` and achieved rate within 2% of the declared rate | client counters, pause-adjusted span |
 | `validity.sampler_coverage` | ≥ 2 OS samples, last one within 3 sample intervals of the end | samples |
-| `data.safety.no_lost_acks` | journal records == client accepted acks, before and after the final reopen | journal counter + ready line |
+| `data.safety.no_lost_acks` | without retention: journal records == client accepted acks, before and after the final reopen. With bounded retention: retained + deleted == accepted, and the reopen count equals the end count | journal counter (fresh full scan at each boundary) + ready line |
 | `data.safety.dedup_retry` | retry after restart returns `duplicate` and adds no record | ack + journal counter |
 | `errors.unexpected` | zero `E_INTERNAL`/`E_PROTO`/unclassified | client errors |
 | `errors.retryable_ratio` | retryable / (accepted + retryable) ≤ 0.1% | client errors |
@@ -95,9 +96,10 @@ but never decide it.
 | `journal.rotation_health` | `rotation_error` null, `truncated_bytes` 0, no segment rewrites | reopen line + counter |
 | `maintenance.dryrun_immutable` | both dry-runs exit 0, applied empty, zero file changes | dry-run wrapper |
 | `maintenance.apply_on_copy` | apply on a copy: no errors, records == projected_records | CLI on a copy |
-| `memory.rss_growth` | RSS at the end ≤ RSS after warmup + 10% | OS sampler |
-| `memory.rss_peak_growth` (info) | no threshold in M5.1 | OS sampler |
-| `memory.rss_absolute` (info) | 512 MiB; **not a gate** until the owner approves it | OS sampler |
+| `memory.rss_absolute` | peak RSS after the warmup boundary, reopen transients included, ≤ 512 MiB (owner-approved 2026-12-14; the relative +10% row is retired) | OS sampler |
+| `memory.rss_end` (info) | no threshold; reported separately from the peak | OS sampler |
+| `memory.rss_slope` (info) | no threshold; RSS per retained record, the retention cost of the design | OS sampler |
+| `data.safety.bounded` (only when retention is on) | retained at open ≤ cap + the never-deleted active segment, at every cycle, and the deleted total is exact | restart record + journal counter |
 | `disk.reserve` | free space never below the reserve and `over_cap=false` | `statfs` + post dry-run |
 | `restart.ready` | ready line within 60 s and no accepted record lost | restart record |
 
@@ -108,7 +110,7 @@ Everything is outside the repository.
 | Path | Content |
 |---|---|
 | `<user-profile>\AppData\Local\mf-soak\runs\<run-id>\` | synthetic keys, TLS material, broker state/journal, logs, `run.json`, `apply-copy-policy.json` |
-| `<user-profile>\obs\evidence\m52-soak-20261214\<run-id>\` | `report.json`, `report.md`, `MANIFEST.md`, `setup.json`, `profile.json`, `health.json`, `ready-*.json`, `samples.jsonl`, `acks.bin`, `acks.json`, `retention-pre.json`, `retention-post.json`, `apply-copy.json`, `final-reopen.json` |
+| `<user-profile>\obs\evidence\m52-soak-20261214\<run-id>\` | `report.json`, `report.md`, `MANIFEST.md`, `setup.json`, `profile.json`, `health.json`, `ready-start.json`, `ready-restart-<cycle>.json`, `ready-final-reopen.json`, `samples.jsonl`, `acks.bin`, `acks.json`, `retention-pre.json`, `retention-cycle-<n>.json`, `retention-post.json`, `apply-copy.json`, `final-reopen.json`, `restarts.json` |
 | `<user-profile>\AppData\Local\mf-soak\current.json` | last run: run id, pids, state (used by `status`/`stop`) |
 
 `report.json` is the authoritative record; `report.md` is a rendering of it. If the renderer
@@ -123,11 +125,11 @@ so the percentiles can be recomputed exactly from the evidence instead of being 
 ## 6. Commands
 
 ```powershell
-# the 30-minute smoke (M5.1 gate profile)
+# the 30-minute smoke (M5.1 gate profile, 100 msg/s)
 node scripts/soak/soak.mjs run
 
-# a 24 h run at a reduced rate (the rate is a flag; the report records the deviation)
-node scripts/soak/soak.mjs run --hours 24 --rate 10
+# a 24 h run with bounded retention: 100k retained records, an hourly apply cycle
+node scripts/soak/soak.mjs run --hours 24 --rate 10 --retention-cap-records 100000 --restart-every-min 60
 
 # report the resolved profile, preflight and evidence paths without running
 node scripts/soak/soak.mjs run --minutes 30 --dry-run
