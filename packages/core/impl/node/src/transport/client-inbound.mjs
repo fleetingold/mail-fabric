@@ -19,8 +19,16 @@
 // Semantics:
 //   available -> leased (lease_id + lease_expires_at + attempt) -> completed
 //   leased past expiry -> available (redelivered on a later claim)
+//   lease release/ack expiry -> available (redelivered on a later claim)
 //   ack-complete is idempotent for the same (lease_id, consumer, outcome);
-//   stale/expired/foreign leases fail closed as E_LEASE_EXPIRED.
+//   its status is one of acked/duplicate/expired/not_found.
+//
+// Two leases are deliberately distinct and never interchangeable:
+//   - the DSH single-consumer guard lease (local file/token/mode/PID/TTL) is
+//     NOT a delivery lease and is never accepted as a deliveryToken/lease_id;
+//   - the MF delivery/claim lease returned by receive-claim is NOT a consumer
+//     guard token and never satisfies the DSH guard;
+//   - both have independent TTLs and error codes; there is no token exchange.
 //
 // Crash recovery: state is written with temp file + fsync + rename under an
 // O_EXCL lock; a claim that crashed before its state write never existed, a
@@ -53,6 +61,7 @@ export const DEFAULT_LOCK_STALE_MS = 30_000;
 
 const SEGMENT_PATTERN = /^transport-journal\.([0-9]+)\.jsonl$/;
 const CONSUMER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:@+-]{0,127}$/;
+const PRINCIPAL_PATTERN = /^[a-z][a-z0-9-]{2,127}$/;
 const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const LEASE_ID = /^lease-[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -75,7 +84,26 @@ const RECORD_KEYS = Object.freeze([
   "completed_at",
   "completed_lease_id",
   "completed_consumer",
+  "expired_lease_ids",
 ]);
+
+// Subset of the frozen spec/errors.v0.json table used by this local API. The
+// code/num/retryable/terminal/informational values are normative and are
+// checked against the frozen table in the tests. This is a local API mapping,
+// not a change to the wire error model.
+export const INBOUND_ERROR_CODES = Object.freeze({
+  E_PROTO: Object.freeze({ code: "E_PROTO", num: 1000, retryable: false, terminal: true, informational: false }),
+  E_UNSUPPORTED: Object.freeze({ code: "E_UNSUPPORTED", num: 1002, retryable: false, terminal: true, informational: false }),
+  E_PRINCIPAL_UNKNOWN: Object.freeze({ code: "E_PRINCIPAL_UNKNOWN", num: 2003, retryable: false, terminal: true, informational: false }),
+  E_LEASE_EXPIRED: Object.freeze({ code: "E_LEASE_EXPIRED", num: 3005, retryable: false, terminal: true, informational: false }),
+  E_QUOTA: Object.freeze({ code: "E_QUOTA", num: 3001, retryable: false, terminal: true, informational: false }),
+  E_RATE_LIMIT: Object.freeze({ code: "E_RATE_LIMIT", num: 3002, retryable: true, terminal: false, informational: false }),
+  E_TTL_EXPIRED: Object.freeze({ code: "E_TTL_EXPIRED", num: 3003, retryable: false, terminal: true, informational: false }),
+  E_DELIVERY_FAILED: Object.freeze({ code: "E_DELIVERY_FAILED", num: 4002, retryable: false, terminal: true, informational: false }),
+  E_DUPLICATE: Object.freeze({ code: "E_DUPLICATE", num: 4003, retryable: false, terminal: false, informational: true }),
+  E_INTERNAL: Object.freeze({ code: "E_INTERNAL", num: 5000, retryable: true, terminal: false, informational: false }),
+  E_UNAVAILABLE: Object.freeze({ code: "E_UNAVAILABLE", num: 5001, retryable: true, terminal: false, informational: false }),
+});
 
 const sleepBuffer = new Int32Array(new SharedArrayBuffer(4));
 
@@ -83,13 +111,44 @@ export class InboundError extends Error {
   constructor(message, code = "E_INTERNAL", detail = null) {
     super(message);
     this.name = "InboundError";
-    this.code = code;
+    const meta = INBOUND_ERROR_CODES[code] ?? INBOUND_ERROR_CODES.E_INTERNAL;
+    this.code = meta.code;
+    this.num = meta.num;
+    this.retryable = meta.retryable;
+    this.terminal = meta.terminal;
+    this.informational = meta.informational;
     this.detail = detail;
   }
 }
 
 function fail(message, code = "E_INTERNAL", detail = null) {
   throw new InboundError(message, code, detail);
+}
+
+function codeFields(code) {
+  if (code === null || code === undefined) {
+    return { code: null, num: null, retryable: false, terminal: false, informational: false };
+  }
+  const meta = INBOUND_ERROR_CODES[code] ?? INBOUND_ERROR_CODES.E_INTERNAL;
+  return {
+    code: meta.code,
+    num: meta.num,
+    retryable: meta.retryable,
+    terminal: meta.terminal,
+    informational: meta.informational,
+  };
+}
+
+export function errorJson(err) {
+  return {
+    code: err.code ?? "E_INTERNAL",
+    num: err.num ?? INBOUND_ERROR_CODES.E_INTERNAL.num,
+    retryable: err.retryable ?? INBOUND_ERROR_CODES.E_INTERNAL.retryable,
+    terminal: err.terminal ?? INBOUND_ERROR_CODES.E_INTERNAL.terminal,
+    informational: err.informational ?? INBOUND_ERROR_CODES.E_INTERNAL.informational,
+    message: err.message,
+    ...(err.detail ? { detail: err.detail } : {}),
+  };
 }
 
 function sleepSync(ms) {
@@ -146,8 +205,11 @@ function normalizeConsumer(consumer) {
 }
 
 function normalizeLeaseId(leaseId) {
+  // Assertion: only an MF-issued delivery lease is acceptable here. A DSH
+  // single-consumer guard token is a different lease domain and is never
+  // translated into, or accepted as, a deliveryToken/lease_id.
   if (typeof leaseId !== "string" || !LEASE_ID.test(leaseId)) {
-    fail("lease_id must be a lease-<uuidv7> string", "E_PROTO");
+    fail("lease_id must be a Mail-Fabric delivery lease-<uuidv7> string (not a DSH guard token)", "E_PROTO");
   }
   return leaseId;
 }
@@ -333,6 +395,12 @@ function clearCompletion(record) {
   record.completed_consumer = null;
 }
 
+function recordExpiredLease(record, leaseId) {
+  if (typeof leaseId === "string" && LEASE_ID.test(leaseId) && !record.expired_lease_ids.includes(leaseId)) {
+    record.expired_lease_ids.push(leaseId);
+  }
+}
+
 function validateStateRecord(record, key) {
   if (!record || typeof record !== "object" || Array.isArray(record)) {
     fail(`client inbound state record ${key} is not an object`, "E_INTERNAL");
@@ -375,12 +443,25 @@ function validateStateRecord(record, key) {
   if (!Number.isSafeInteger(record.attempt) || record.attempt < 0) {
     fail(`client inbound state record ${key} has an invalid attempt`, "E_INTERNAL");
   }
+  if (!Array.isArray(record.expired_lease_ids)) {
+    fail(`client inbound state record ${key} has invalid expired_lease_ids`, "E_INTERNAL");
+  }
+  const expiredLeaseIds = new Set();
+  for (const expiredLeaseId of record.expired_lease_ids) {
+    if (typeof expiredLeaseId !== "string" || !LEASE_ID.test(expiredLeaseId) || expiredLeaseIds.has(expiredLeaseId)) {
+      fail(`client inbound state record ${key} has an invalid expired lease id`, "E_INTERNAL");
+    }
+    expiredLeaseIds.add(expiredLeaseId);
+  }
   if (record.state === "leased") {
     if (typeof record.consumer !== "string" || !CONSUMER_PATTERN.test(record.consumer)) {
       fail(`client inbound state record ${key} has an invalid lease consumer`, "E_INTERNAL");
     }
     if (typeof record.lease_id !== "string" || !LEASE_ID.test(record.lease_id)) {
       fail(`client inbound state record ${key} has an invalid lease_id`, "E_INTERNAL");
+    }
+    if (expiredLeaseIds.has(record.lease_id)) {
+      fail(`client inbound state record ${key} has an active lease in expired_lease_ids`, "E_INTERNAL");
     }
     if (typeof record.claimed_at !== "string") {
       fail(`client inbound state record ${key} is missing claimed_at`, "E_INTERNAL");
@@ -409,6 +490,9 @@ function validateStateRecord(record, key) {
     parseTimestamp(record.completed_at, `client inbound state record ${key} completed_at`);
     if (typeof record.completed_lease_id !== "string" || !LEASE_ID.test(record.completed_lease_id)) {
       fail(`client inbound state record ${key} has an invalid completed_lease_id`, "E_INTERNAL");
+    }
+    if (expiredLeaseIds.has(record.completed_lease_id)) {
+      fail(`client inbound state record ${key} has a completed lease in expired_lease_ids`, "E_INTERNAL");
     }
     if (
       typeof record.completed_consumer !== "string" ||
@@ -603,6 +687,7 @@ function syncJournalRecords(state, records) {
       completed_at: null,
       completed_lease_id: null,
       completed_consumer: null,
+      expired_lease_ids: [],
     };
     synced += 1;
   }
@@ -614,6 +699,7 @@ function expireLeases(state, nowMs) {
   for (const record of Object.values(state.messages)) {
     if (record.state !== "leased") continue;
     if (Date.parse(record.lease_expires_at) <= nowMs) {
+      recordExpiredLease(record, record.lease_id);
       record.state = "available";
       clearLease(record);
       expired += 1;
@@ -641,11 +727,129 @@ function compareAvailable(left, right) {
   return left.dedup_key < right.dedup_key ? -1 : left.dedup_key > right.dedup_key ? 1 : 0;
 }
 
+function normalizePeerMapping(mapping) {
+  if (mapping === null || mapping === undefined) {
+    return { principal: null, mapped: false, peers: [], roles: [] };
+  }
+  if (typeof mapping !== "object" || Array.isArray(mapping)) {
+    fail("peers mapping must be an object", "E_PROTO");
+  }
+  const roleBindings = mapping.roleBindings ?? [];
+  const peerBindings = mapping.peerBindings ?? [];
+  if (!Array.isArray(roleBindings) || !Array.isArray(peerBindings)) {
+    fail("peers mapping roleBindings/peerBindings must be arrays", "E_PROTO");
+  }
+  const principal = mapping.principal ?? null;
+  if (principal === null || principal === "") {
+    // No explicit principal means no mapping: never invent session ids or
+    // presence rows from realm names.
+    return { principal: null, mapped: false, peers: [], roles: [] };
+  }
+  if (typeof principal !== "string" || !PRINCIPAL_PATTERN.test(principal)) {
+    fail("peers mapping principal must match ^[a-z][a-z0-9-]{2,127}$", "E_PROTO");
+  }
+  const roles = roleBindings.map((row, index) => {
+    if (!row || typeof row !== "object" || Array.isArray(row)) {
+      fail(`peers mapping roleBindings[${index}] must be an object`, "E_PROTO");
+    }
+    const role = row.role;
+    const sessionId = row.sessionId;
+    const rowPrincipal = row.principal;
+    if (typeof role !== "string" || role.length === 0) {
+      fail(`peers mapping roleBindings[${index}].role is required`, "E_PROTO");
+    }
+    if (typeof sessionId !== "string" || sessionId.length === 0) {
+      fail(`peers mapping roleBindings[${index}].sessionId is required`, "E_PROTO");
+    }
+    if (rowPrincipal !== undefined && (typeof rowPrincipal !== "string" || !PRINCIPAL_PATTERN.test(rowPrincipal))) {
+      fail(`peers mapping roleBindings[${index}].principal is invalid`, "E_PROTO");
+    }
+    return {
+      role,
+      sessionId,
+      ...(rowPrincipal !== undefined ? { principal: rowPrincipal } : {}),
+    };
+  });
+  const peers = peerBindings.map((row, index) => {
+    if (!row || typeof row !== "object" || Array.isArray(row)) {
+      fail(`peers mapping peerBindings[${index}] must be an object`, "E_PROTO");
+    }
+    if (typeof row.realm !== "string" || !isRealm(row.realm)) {
+      fail(`peers mapping peerBindings[${index}].realm is invalid`, "E_PROTO");
+    }
+    if (typeof row.sessionId !== "string" || row.sessionId.length === 0) {
+      fail(`peers mapping peerBindings[${index}].sessionId is required`, "E_PROTO");
+    }
+    if (row.agent !== undefined && (typeof row.agent !== "string" || row.agent.length === 0)) {
+      fail(`peers mapping peerBindings[${index}].agent is invalid`, "E_PROTO");
+    }
+    return {
+      realm: row.realm,
+      sessionId: row.sessionId,
+      ...(row.agent !== undefined ? { agent: row.agent } : {}),
+    };
+  });
+  const mapped = roles.length > 0 || peers.length > 0;
+  return {
+    principal: mapped ? principal : null,
+    mapped,
+    peers: mapped ? peers : [],
+    roles: mapped ? roles : [],
+  };
+}
+
+// Explicit peer projection for a DSH-style seam: rows are emitted only from an
+// explicit principal + roleBindings/peerBindings declaration. Without a
+// mapping the result is empty and mapped:false; it never synthesizes a session
+// id, status, online flag or presence from a realm name.
+export function projectPeers({ peers, mapping = null } = {}) {
+  if (!Array.isArray(peers)) {
+    fail("peers must be an array", "E_PROTO");
+  }
+  const knownRealms = new Set();
+  for (let index = 0; index < peers.length; index++) {
+    const row = peers[index];
+    if (!row || typeof row !== "object" || Array.isArray(row) || typeof row.realm !== "string" || !isRealm(row.realm)) {
+      fail(`peers[${index}] must have a valid realm`, "E_PROTO");
+    }
+    knownRealms.add(row.realm);
+  }
+  const normalized = normalizePeerMapping(mapping);
+  if (!normalized.mapped) {
+    return {
+      principal: null,
+      mapped: false,
+      peers: [],
+      roles: [],
+      counts: { peers: 0, roles: 0 },
+      online_inferred: false,
+      liveness: "not_reported",
+    };
+  }
+  for (const row of normalized.peers) {
+    if (!knownRealms.has(row.realm)) {
+      fail(`peer mapping references unknown realm ${row.realm}`, "E_PRINCIPAL_UNKNOWN", {
+        reason: "peer_realm_unknown",
+        realm: row.realm,
+      });
+    }
+  }
+  return {
+    principal: normalized.principal,
+    mapped: true,
+    peers: normalized.peers.map((row) => ({ ...row })),
+    roles: normalized.roles.map((row) => ({ ...row })),
+    counts: { peers: normalized.peers.length, roles: normalized.roles.length },
+    online_inferred: false,
+    liveness: "not_reported",
+  };
+}
+
 export function listPeers(options = {}) {
   if (!options || typeof options !== "object" || Array.isArray(options)) {
     fail("listPeers options must be an object", "E_PROTO");
   }
-  const { realm, trust = null, trustFile = null } = options;
+  const { realm, trust = null, trustFile = null, mapping = null } = options;
   if (!isRealm(realm)) {
     fail("realm must match ^[a-z][a-z0-9-]{2,31}$", "E_PROTO");
   }
@@ -679,6 +883,10 @@ export function listPeers(options = {}) {
     if (name === realm) self = row;
     else peers.push(row);
   }
+  const projection = projectPeers({
+    peers: [...(self ? [self] : [{ realm }]), ...peers],
+    mapping,
+  });
   return {
     ok: true,
     v: 0,
@@ -689,6 +897,8 @@ export function listPeers(options = {}) {
     source: "trust_store",
     online_inferred: false,
     liveness: "not_reported",
+    mapped: projection.mapped,
+    mapping: projection,
   };
 }
 
@@ -754,6 +964,16 @@ export function receiveClaim(options = {}) {
       writeState(dir, state);
     }
     const counts = countStates(state);
+    // Compatibility projection: envelopes and deliveries are index-aligned
+    // with each other and with items. leaseExpiresAt is an absolute ISO-8601
+    // UTC timestamp (not a relative TTL).
+    const envelopes = items.map((item) => item.envelope);
+    const deliveries = items.map((item) => ({
+      messageId: item.msg_id,
+      deliveryToken: item.receipt.lease_id,
+      leaseExpiresAt: item.receipt.lease_expires_at,
+      attempt: item.receipt.attempt,
+    }));
     return {
       ok: true,
       v: 0,
@@ -763,6 +983,8 @@ export function receiveClaim(options = {}) {
       lease_ttl_ms: ttl,
       count: items.length,
       items,
+      envelopes,
+      deliveries,
       stats: {
         available_remaining: counts.available,
         leased: counts.leased,
@@ -772,6 +994,73 @@ export function receiveClaim(options = {}) {
       },
     };
   });
+}
+
+function makeAckResult({
+  status,
+  record = null,
+  msgId = null,
+  leaseValue,
+  consumerValue,
+  outcome,
+  duplicate = false,
+  completedAt = null,
+  redeliver = false,
+  code = null,
+}) {
+  const fields = codeFields(code);
+  const messageId = record ? record.msg_id : msgId ?? null;
+  const ok = status === "acked" || status === "duplicate";
+  return {
+    ok,
+    v: 0,
+    type: "mf-client-ack-complete",
+    status,
+    messageId,
+    msg_id: messageId,
+    ...(record ? { origin_realm: record.origin_realm, dedup_key: record.dedup_key } : {}),
+    lease_id: leaseValue,
+    deliveryToken: leaseValue,
+    consumer: consumerValue,
+    outcome,
+    state: ok ? "completed" : null,
+    duplicate,
+    completed_at: completedAt,
+    retry: false,
+    redeliver,
+    ...fields,
+  };
+}
+
+function makeReleaseResult({
+  status,
+  record = null,
+  msgId = null,
+  leaseValue,
+  consumerValue,
+  redeliver = false,
+  code = null,
+}) {
+  const fields = codeFields(code);
+  const messageId = record ? record.msg_id : msgId ?? null;
+  const released = status === "released";
+  return {
+    ok: released,
+    v: 0,
+    type: "mf-client-release",
+    status,
+    messageId,
+    msg_id: messageId,
+    ...(record ? { origin_realm: record.origin_realm, dedup_key: record.dedup_key } : {}),
+    lease_id: leaseValue,
+    deliveryToken: leaseValue,
+    consumer: consumerValue,
+    state: released ? "available" : null,
+    released,
+    retry: false,
+    redeliver,
+    ...fields,
+  };
 }
 
 export function ackComplete(options = {}) {
@@ -791,7 +1080,12 @@ export function ackComplete(options = {}) {
   const consumerValue = normalizeConsumer(consumer);
   const leaseValue = normalizeLeaseId(leaseId);
   if (!ALLOWED_OUTCOMES.has(outcome)) {
-    fail(`unsupported ack outcome: ${String(outcome)}`, "E_UNSUPPORTED");
+    // A rejected/unsupported outcome is not an ack and never decides DSH
+    // dead-letter state; the lease remains untouched and expires normally.
+    fail(`unsupported ack outcome: ${String(outcome)}`, "E_UNSUPPORTED", {
+      reason: "unsupported_outcome",
+      outcome: String(outcome),
+    });
   }
   if (msgId !== null && (typeof msgId !== "string" || !UUID_V7.test(msgId))) {
     fail("msg_id must be a UUIDv7 when supplied", "E_PROTO");
@@ -805,83 +1099,211 @@ export function ackComplete(options = {}) {
     const state = loadState(dir);
     const expired = expireLeases(state, nowMs);
     let dirty = expired > 0;
+    let active = null;
     let completed = null;
-    let leased = null;
+    let expiredRecord = null;
     for (const record of Object.values(state.messages)) {
-      if (record.state === "completed" && record.completed_lease_id === leaseValue) {
-        completed = record;
+      if (record.state === "leased" && record.lease_id === leaseValue) active = record;
+      if (record.state === "completed" && record.completed_lease_id === leaseValue) completed = record;
+      if (record.expired_lease_ids.includes(leaseValue)) expiredRecord = record;
+    }
+    if (active) {
+      if (active.consumer !== consumerValue || (msgId !== null && active.msg_id !== msgId)) {
+        if (dirty) writeState(dir, state);
+        return makeAckResult({
+          status: "not_found",
+          record: null,
+          msgId: msgId ?? null,
+          leaseValue,
+          consumerValue,
+          outcome,
+          code: "E_DELIVERY_FAILED",
+        });
       }
-      if (record.state === "leased" && record.lease_id === leaseValue) {
-        leased = record;
-      }
+      active.state = "completed";
+      clearLease(active);
+      active.completed_at = nowIso;
+      active.completed_lease_id = leaseValue;
+      active.completed_consumer = consumerValue;
+      writeState(dir, state);
+      return makeAckResult({
+        status: "acked",
+        record: active,
+        leaseValue,
+        consumerValue,
+        outcome,
+        completedAt: active.completed_at,
+      });
     }
     if (completed) {
-      if (completed.completed_consumer !== consumerValue) {
+      if (completed.completed_consumer !== consumerValue || (msgId !== null && completed.msg_id !== msgId)) {
         if (dirty) writeState(dir, state);
-        fail("lease does not belong to this consumer", "E_LEASE_EXPIRED", {
-          reason: "consumer_mismatch",
+        return makeAckResult({
+          status: "not_found",
+          record: null,
+          msgId: msgId ?? null,
+          leaseValue,
+          consumerValue,
+          outcome,
+          code: "E_DELIVERY_FAILED",
         });
       }
+      if (dirty) writeState(dir, state);
+      return makeAckResult({
+        status: "duplicate",
+        record: completed,
+        leaseValue,
+        consumerValue,
+        outcome,
+        duplicate: true,
+        completedAt: completed.completed_at,
+        code: "E_DUPLICATE",
+      });
+    }
+    if (expiredRecord) {
+      if (msgId !== null && expiredRecord.msg_id !== msgId) {
+        if (dirty) writeState(dir, state);
+        return makeAckResult({
+          status: "not_found",
+          record: null,
+          msgId: msgId ?? null,
+          leaseValue,
+          consumerValue,
+          outcome,
+          code: "E_DELIVERY_FAILED",
+        });
+      }
+      if (dirty) writeState(dir, state);
+      return makeAckResult({
+        status: "expired",
+        record: expiredRecord,
+        leaseValue,
+        consumerValue,
+        outcome,
+        redeliver: true,
+        code: "E_LEASE_EXPIRED",
+      });
+    }
+    if (dirty) writeState(dir, state);
+    return makeAckResult({
+      status: "not_found",
+      record: null,
+      msgId: msgId ?? null,
+      leaseValue,
+      consumerValue,
+      outcome,
+      code: "E_DELIVERY_FAILED",
+    });
+  });
+}
+
+export function releaseClaim(options = {}) {
+  if (!options || typeof options !== "object" || Array.isArray(options)) {
+    fail("releaseClaim options must be an object", "E_PROTO");
+  }
+  const {
+    stateDir,
+    consumer,
+    leaseId,
+    msgId = null,
+    now = new Date(),
+    lockTimeoutMs,
+    lockStaleMs,
+  } = options;
+  const consumerValue = normalizeConsumer(consumer);
+  const leaseValue = normalizeLeaseId(leaseId);
+  if (msgId !== null && (typeof msgId !== "string" || !UUID_V7.test(msgId))) {
+    fail("msg_id must be a UUIDv7 when supplied", "E_PROTO");
+  }
+  const nowDate = normalizeNow(now);
+  const nowMs = nowDate.getTime();
+  const dir = ensureInboundDir(stateDir);
+  const lockOptions = normalizeLockOptions(lockTimeoutMs, lockStaleMs);
+  return withLock(dir, lockOptions, () => {
+    const state = loadState(dir);
+    const expired = expireLeases(state, nowMs);
+    let dirty = expired > 0;
+    let active = null;
+    let completed = null;
+    let expiredRecord = null;
+    for (const record of Object.values(state.messages)) {
+      if (record.state === "leased" && record.lease_id === leaseValue) active = record;
+      if (record.state === "completed" && record.completed_lease_id === leaseValue) completed = record;
+      if (record.expired_lease_ids.includes(leaseValue)) expiredRecord = record;
+    }
+    if (active) {
+      if (active.consumer !== consumerValue || (msgId !== null && active.msg_id !== msgId)) {
+        if (dirty) writeState(dir, state);
+        return makeReleaseResult({
+          status: "not_found",
+          msgId: msgId ?? null,
+          leaseValue,
+          consumerValue,
+          code: "E_DELIVERY_FAILED",
+        });
+      }
+      recordExpiredLease(active, leaseValue);
+      active.state = "available";
+      clearLease(active);
+      writeState(dir, state);
+      return makeReleaseResult({
+        status: "released",
+        record: active,
+        leaseValue,
+        consumerValue,
+        redeliver: true,
+      });
+    }
+    if (expiredRecord) {
+      if (msgId !== null && expiredRecord.msg_id !== msgId) {
+        if (dirty) writeState(dir, state);
+        return makeReleaseResult({
+          status: "not_found",
+          msgId: msgId ?? null,
+          leaseValue,
+          consumerValue,
+          code: "E_DELIVERY_FAILED",
+        });
+      }
+      if (dirty) writeState(dir, state);
+      return makeReleaseResult({
+        status: "expired",
+        record: expiredRecord,
+        leaseValue,
+        consumerValue,
+        redeliver: true,
+        code: "E_LEASE_EXPIRED",
+      });
+    }
+    if (completed) {
       if (msgId !== null && completed.msg_id !== msgId) {
         if (dirty) writeState(dir, state);
-        fail("lease does not belong to this message", "E_LEASE_EXPIRED", {
-          reason: "msg_id_mismatch",
+        return makeReleaseResult({
+          status: "not_found",
+          msgId: msgId ?? null,
+          leaseValue,
+          consumerValue,
+          code: "E_DELIVERY_FAILED",
         });
       }
       if (dirty) writeState(dir, state);
-      return {
-        ok: true,
-        v: 0,
-        type: "mf-client-ack-complete",
-        msg_id: completed.msg_id,
-        origin_realm: completed.origin_realm,
-        dedup_key: completed.dedup_key,
-        lease_id: leaseValue,
-        consumer: consumerValue,
-        outcome: "completed",
-        state: "completed",
-        duplicate: true,
-        completed_at: completed.completed_at,
-      };
-    }
-    if (!leased) {
-      if (dirty) writeState(dir, state);
-      fail("lease is not active (expired, completed or superseded)", "E_LEASE_EXPIRED", {
-        reason: "lease_not_active",
+      return makeReleaseResult({
+        status: "expired",
+        record: completed,
+        leaseValue,
+        consumerValue,
+        redeliver: false,
+        code: "E_LEASE_EXPIRED",
       });
     }
-    if (leased.consumer !== consumerValue) {
-      if (dirty) writeState(dir, state);
-      fail("lease does not belong to this consumer", "E_LEASE_EXPIRED", {
-        reason: "consumer_mismatch",
-      });
-    }
-    if (msgId !== null && leased.msg_id !== msgId) {
-      if (dirty) writeState(dir, state);
-      fail("lease does not belong to this message", "E_LEASE_EXPIRED", {
-        reason: "msg_id_mismatch",
-      });
-    }
-    leased.state = "completed";
-    clearLease(leased);
-    leased.completed_at = nowIso;
-    leased.completed_lease_id = leaseValue;
-    leased.completed_consumer = consumerValue;
-    writeState(dir, state);
-    return {
-      ok: true,
-      v: 0,
-      type: "mf-client-ack-complete",
-      msg_id: leased.msg_id,
-      origin_realm: leased.origin_realm,
-      dedup_key: leased.dedup_key,
-      lease_id: leaseValue,
-      consumer: consumerValue,
-      outcome: "completed",
-      state: "completed",
-      duplicate: false,
-      completed_at: leased.completed_at,
-    };
+    if (dirty) writeState(dir, state);
+    return makeReleaseResult({
+      status: "not_found",
+      msgId: msgId ?? null,
+      leaseValue,
+      consumerValue,
+      code: "E_DELIVERY_FAILED",
+    });
   });
 }
 
@@ -968,6 +1390,7 @@ export function maintainInbound(options = {}) {
     for (const info of expiredLeases) {
       const record = state.messages[info.dedup_key];
       if (record && record.state === "leased" && record.lease_id === info.lease_id) {
+        recordExpiredLease(record, record.lease_id);
         record.state = "available";
         clearLease(record);
         dirty = true;

@@ -17,10 +17,13 @@ import { TransportClient } from "../src/transport/client.mjs";
 import { TrustStore } from "../src/transport/trust.mjs";
 import {
   listPeers,
+  projectPeers,
   receiveClaim,
   ackComplete,
+  releaseClaim,
   maintainInbound,
   InboundError,
+  INBOUND_ERROR_CODES,
   CLIENT_INBOUND_DIR,
   CLIENT_INBOUND_STATE_FILE,
 } from "../src/transport/client-inbound.mjs";
@@ -145,9 +148,15 @@ test("peers reports trust-store realm identities without liveness", () => {
   assert.equal(result.count, 1);
   assert.equal(result.online_inferred, false);
   assert.equal(result.liveness, "not_reported");
+  assert.equal(result.mapped, false);
+  assert.deepEqual(result.mapping.peers, []);
+  assert.deepEqual(result.mapping.roles, []);
+  assert.equal(result.mapping.mapped, false);
+  assert.equal(result.mapping.principal, null);
   for (const peer of result.peers) {
     assert.equal("online" in peer, false);
     assert.equal("status" in peer, false);
+    assert.equal("presence" in peer, false);
   }
 
   const noSelf = listPeers({ realm: "win-a", trust: new TrustStore(trustDocument([rikB])) });
@@ -190,6 +199,17 @@ test("receive-claim returns stable msg_id/envelope/claim receipt and no duplicat
     assert.equal(item.receipt.state, "claimed");
   }
 
+  assert.equal(first.envelopes.length, first.items.length);
+  assert.equal(first.deliveries.length, first.items.length);
+  for (const [index, delivery] of first.deliveries.entries()) {
+    assert.deepEqual(first.envelopes[index], first.items[index].envelope);
+    assert.equal(delivery.messageId, first.items[index].msg_id);
+    assert.equal(delivery.deliveryToken, first.items[index].receipt.lease_id);
+    assert.equal(delivery.leaseExpiresAt, first.items[index].receipt.lease_expires_at);
+    assert.match(delivery.leaseExpiresAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    assert.equal(delivery.attempt, 1);
+  }
+
   const second = receiveClaim({
     stateDir: dir,
     consumer: "consumer-b",
@@ -199,6 +219,8 @@ test("receive-claim returns stable msg_id/envelope/claim receipt and no duplicat
   });
   assert.equal(second.count, 0);
   assert.equal(second.stats.leased, 2);
+  assert.deepEqual(second.envelopes, []);
+  assert.deepEqual(second.deliveries, []);
 
   const own = receiveClaim({
     stateDir: dir,
@@ -236,13 +258,19 @@ test("lease expiry redelivers with a new lease and rejects the stale ack", () =>
   });
   assert.equal(early.count, 0);
 
-  assert.throws(
-    () => ackComplete({ stateDir: dir, consumer: "consumer-a", leaseId: lease1, now: iso(1000) }),
-    (err) =>
-      err instanceof InboundError &&
-      err.code === "E_LEASE_EXPIRED" &&
-      err.detail?.reason === "lease_not_active"
-  );
+  const expiredAck = ackComplete({
+    stateDir: dir,
+    consumer: "consumer-a",
+    leaseId: lease1,
+    now: iso(1000),
+  });
+  assert.equal(expiredAck.ok, false);
+  assert.equal(expiredAck.status, "expired");
+  assert.equal(expiredAck.code, "E_LEASE_EXPIRED");
+  assert.equal(expiredAck.num, 3005);
+  assert.equal(expiredAck.terminal, true);
+  assert.equal(expiredAck.redeliver, true);
+  assert.equal(expiredAck.retry, false);
 
   const redelivered = receiveClaim({
     stateDir: dir,
@@ -258,10 +286,14 @@ test("lease expiry redelivers with a new lease and rejects the stale ack", () =>
   assert.equal(redelivered.items[0].receipt.attempt, 2);
   assert.equal(redelivered.items[0].receipt.lease_expires_at, iso(2000));
 
-  assert.throws(
-    () => ackComplete({ stateDir: dir, consumer: "consumer-a", leaseId: lease1, now: iso(1001) }),
-    (err) => err instanceof InboundError && err.code === "E_LEASE_EXPIRED"
-  );
+  const staleAck = ackComplete({
+    stateDir: dir,
+    consumer: "consumer-a",
+    leaseId: lease1,
+    now: iso(1001),
+  });
+  assert.equal(staleAck.status, "expired");
+  assert.equal(staleAck.code, "E_LEASE_EXPIRED");
   const stillLeased = receiveClaim({
     stateDir: dir,
     consumer: "consumer-a",
@@ -278,8 +310,11 @@ test("lease expiry redelivers with a new lease and rejects the stale ack", () =>
     msgId: envelope.id,
     now: iso(1002),
   });
+  assert.equal(ack.status, "acked");
   assert.equal(ack.duplicate, false);
   assert.equal(ack.state, "completed");
+  assert.equal(ack.code, null);
+  assert.equal(ack.num, null);
 
   const afterComplete = receiveClaim({
     stateDir: dir,
@@ -312,9 +347,11 @@ test("ack-complete retry is idempotent and duplicate ack returns the same comple
     now: iso(100),
   });
   assert.equal(first.ok, true);
+  assert.equal(first.status, "acked");
   assert.equal(first.duplicate, false);
   assert.equal(first.state, "completed");
   assert.equal(first.completed_at, iso(100));
+  assert.equal(first.code, null);
 
   const retry = ackComplete({
     stateDir: dir,
@@ -323,14 +360,27 @@ test("ack-complete retry is idempotent and duplicate ack returns the same comple
     now: iso(5000),
   });
   assert.equal(retry.ok, true);
+  assert.equal(retry.status, "duplicate");
   assert.equal(retry.duplicate, true);
   assert.equal(retry.state, "completed");
   assert.equal(retry.completed_at, first.completed_at);
+  assert.equal(retry.code, "E_DUPLICATE");
+  assert.equal(retry.num, 4003);
+  assert.equal(retry.informational, true);
 
-  assert.throws(
-    () => ackComplete({ stateDir: dir, consumer: "consumer-b", leaseId, now: iso(5100) }),
-    (err) => err instanceof InboundError && err.code === "E_LEASE_EXPIRED"
-  );
+  const wrongConsumer = ackComplete({
+    stateDir: dir,
+    consumer: "consumer-b",
+    leaseId,
+    now: iso(5100),
+  });
+  assert.equal(wrongConsumer.ok, false);
+  assert.equal(wrongConsumer.status, "not_found");
+  assert.equal(wrongConsumer.code, "E_DELIVERY_FAILED");
+  assert.equal(wrongConsumer.num, 4002);
+  assert.equal(wrongConsumer.retry, false);
+  assert.equal(wrongConsumer.redeliver, false);
+
   assert.throws(
     () =>
       ackComplete({
@@ -340,18 +390,31 @@ test("ack-complete retry is idempotent and duplicate ack returns the same comple
         outcome: "failed",
         now: iso(5200),
       }),
-    (err) => err instanceof InboundError && err.code === "E_UNSUPPORTED"
+    (err) => err instanceof InboundError && err.code === "E_UNSUPPORTED" && err.num === 1002
   );
   assert.throws(
     () =>
       ackComplete({
         stateDir: dir,
         consumer: "consumer-a",
-        leaseId: "lease-00000000-0000-7000-8000-000000000000",
-        now: iso(5300),
+        leaseId: "guard-token-not-a-delivery-lease",
+        now: iso(5200),
       }),
-    (err) => err instanceof InboundError && err.code === "E_LEASE_EXPIRED"
+    (err) => err instanceof InboundError && err.code === "E_PROTO" && err.num === 1000
   );
+
+  const unknownLease = ackComplete({
+    stateDir: dir,
+    consumer: "consumer-a",
+    leaseId: "lease-00000000-0000-7000-8000-000000000000",
+    now: iso(5300),
+  });
+  assert.equal(unknownLease.ok, false);
+  assert.equal(unknownLease.status, "not_found");
+  assert.equal(unknownLease.code, "E_DELIVERY_FAILED");
+  assert.equal(unknownLease.num, 4002);
+  assert.equal(unknownLease.retry, false);
+  assert.equal(unknownLease.redeliver, false);
 
   const later = receiveClaim({
     stateDir: dir,
@@ -510,16 +573,21 @@ test("state survives a restart: an active lease is held and completed messages a
   assert.notEqual(lease2, lease1);
   assert.equal(redelivered.items[0].receipt.attempt, 2);
 
-  assert.throws(
-    () => ackComplete({ stateDir: dir, consumer: "consumer-a", leaseId: lease1, now: iso(1001) }),
-    (err) => err instanceof InboundError && err.code === "E_LEASE_EXPIRED"
-  );
+  const stale = ackComplete({
+    stateDir: dir,
+    consumer: "consumer-a",
+    leaseId: lease1,
+    now: iso(1001),
+  });
+  assert.equal(stale.status, "expired");
+  assert.equal(stale.code, "E_LEASE_EXPIRED");
   const done = ackComplete({
     stateDir: dir,
     consumer: "consumer-b",
     leaseId: lease2,
     now: iso(1002),
   });
+  assert.equal(done.status, "acked");
   assert.equal(done.duplicate, false);
   const retry = ackComplete({
     stateDir: dir,
@@ -527,6 +595,7 @@ test("state survives a restart: an active lease is held and completed messages a
     leaseId: lease2,
     now: iso(1003),
   });
+  assert.equal(retry.status, "duplicate");
   assert.equal(retry.duplicate, true);
   assert.equal(retry.completed_at, iso(1002));
 
@@ -714,7 +783,249 @@ test("transport server accepted envelope is claimable through the client inbound
   }
 });
 
-test("CLI returns stable error JSON and exit code 2 for an expired ack", async () => {
+test("inbound error codes match the frozen spec/errors.v0.json table", () => {
+  const spec = JSON.parse(
+    fs.readFileSync(new URL("../../../../../spec/errors.v0.json", import.meta.url), "utf8")
+  );
+  const byCode = new Map(spec.codes.map((entry) => [entry.code, entry]));
+  const expected = [
+    "E_PROTO",
+    "E_UNSUPPORTED",
+    "E_LEASE_EXPIRED",
+    "E_DUPLICATE",
+    "E_PRINCIPAL_UNKNOWN",
+    "E_DELIVERY_FAILED",
+    "E_RATE_LIMIT",
+    "E_QUOTA",
+    "E_TTL_EXPIRED",
+    "E_UNAVAILABLE",
+    "E_INTERNAL",
+  ];
+  assert.deepEqual(Object.keys(INBOUND_ERROR_CODES).sort(), expected.slice().sort());
+  for (const code of expected) {
+    const entry = byCode.get(code);
+    assert.ok(entry, `spec/errors.v0.json is missing ${code}`);
+    const meta = INBOUND_ERROR_CODES[code];
+    assert.equal(meta.code, entry.code);
+    assert.equal(meta.num, entry.num);
+    assert.equal(meta.retryable, entry.retryable);
+    assert.equal(meta.terminal, entry.terminal);
+    assert.equal(meta.informational, entry.informational);
+  }
+});
+
+test("release forfeits an active lease immediately and allows immediate redelivery", () => {
+  const dir = tempDir("release");
+  const [envelope] = seedMessages(dir, 1);
+  const first = receiveClaim({
+    stateDir: dir,
+    consumer: "consumer-a",
+    ttlMs: 60_000,
+    limit: 1,
+    now: iso(0),
+  });
+  const lease1 = first.items[0].receipt.lease_id;
+
+  const wrong = releaseClaim({
+    stateDir: dir,
+    consumer: "consumer-b",
+    leaseId: lease1,
+    msgId: envelope.id,
+    now: iso(100),
+  });
+  assert.equal(wrong.status, "not_found");
+  assert.equal(wrong.ok, false);
+  assert.equal(wrong.code, "E_DELIVERY_FAILED");
+  const still = receiveClaim({
+    stateDir: dir,
+    consumer: "consumer-b",
+    ttlMs: 60_000,
+    limit: 1,
+    now: iso(200),
+  });
+  assert.equal(still.count, 0);
+
+  const released = releaseClaim({
+    stateDir: dir,
+    consumer: "consumer-a",
+    leaseId: lease1,
+    msgId: envelope.id,
+    now: iso(300),
+  });
+  assert.equal(released.status, "released");
+  assert.equal(released.ok, true);
+  assert.equal(released.released, true);
+  assert.equal(released.state, "available");
+  assert.equal(released.redeliver, true);
+  assert.equal(released.code, null);
+
+  const redelivered = receiveClaim({
+    stateDir: dir,
+    consumer: "consumer-b",
+    ttlMs: 60_000,
+    limit: 1,
+    now: iso(301),
+  });
+  assert.equal(redelivered.count, 1);
+  assert.equal(redelivered.items[0].msg_id, envelope.id);
+  assert.equal(redelivered.items[0].receipt.attempt, 2);
+  const lease2 = redelivered.items[0].receipt.lease_id;
+  assert.notEqual(lease2, lease1);
+
+  const staleAck = ackComplete({
+    stateDir: dir,
+    consumer: "consumer-a",
+    leaseId: lease1,
+    now: iso(302),
+  });
+  assert.equal(staleAck.status, "expired");
+  assert.equal(staleAck.code, "E_LEASE_EXPIRED");
+  assert.equal(staleAck.num, 3005);
+  assert.equal(staleAck.redeliver, true);
+
+  const repeatedRelease = releaseClaim({
+    stateDir: dir,
+    consumer: "consumer-a",
+    leaseId: lease1,
+    now: iso(303),
+  });
+  assert.equal(repeatedRelease.status, "expired");
+  assert.equal(repeatedRelease.redeliver, true);
+
+  const ack = ackComplete({
+    stateDir: dir,
+    consumer: "consumer-b",
+    leaseId: lease2,
+    now: iso(304),
+  });
+  assert.equal(ack.status, "acked");
+  assert.equal(ack.code, null);
+
+  const releaseCompleted = releaseClaim({
+    stateDir: dir,
+    consumer: "consumer-b",
+    leaseId: lease2,
+    now: iso(305),
+  });
+  assert.equal(releaseCompleted.status, "expired");
+  assert.equal(releaseCompleted.redeliver, false);
+  assert.equal(releaseCompleted.code, "E_LEASE_EXPIRED");
+});
+
+test("peer projection requires explicit principal + mappings and fabricates no session or presence", () => {
+  const rikA = makeRik("win-a", "rik-win-a-1");
+  const rikB = makeRik("wsl-b", "rik-wsl-b-1");
+  const dir = tempDir("peers-map");
+  const trustFile = writeTrustFile(dir, [rikA, rikB]);
+
+  const unmapped = listPeers({ realm: "win-a", trustFile, mapping: {} });
+  assert.equal(unmapped.mapped, false);
+  assert.equal(unmapped.mapping.mapped, false);
+  assert.equal(unmapped.mapping.principal, null);
+  assert.deepEqual(unmapped.mapping.peers, []);
+  assert.deepEqual(unmapped.mapping.roles, []);
+  assert.deepEqual(unmapped.mapping.counts, { peers: 0, roles: 0 });
+  assert.equal(unmapped.mapping.online_inferred, false);
+
+  const principalWithoutBindings = listPeers({
+    realm: "win-a",
+    trustFile,
+    mapping: { principal: "dsh-bridge" },
+  });
+  assert.equal(principalWithoutBindings.mapped, false);
+  assert.deepEqual(principalWithoutBindings.mapping.peers, []);
+  assert.deepEqual(principalWithoutBindings.mapping.roles, []);
+
+  const mapping = {
+    principal: "dsh-bridge",
+    roleBindings: [{ role: "ops", sessionId: "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70" }],
+    peerBindings: [{ realm: "wsl-b", sessionId: "sess_0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71" }],
+  };
+  const mapped = listPeers({ realm: "win-a", trustFile, mapping });
+  assert.equal(mapped.mapped, true);
+  assert.equal(mapped.mapping.principal, "dsh-bridge");
+  assert.deepEqual(mapped.mapping.peers, [
+    { realm: "wsl-b", sessionId: "sess_0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f71" },
+  ]);
+  assert.deepEqual(mapped.mapping.roles, [
+    { role: "ops", sessionId: "session-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70" },
+  ]);
+  assert.deepEqual(mapped.mapping.counts, { peers: 1, roles: 1 });
+  for (const row of [...mapped.mapping.peers, ...mapped.mapping.roles]) {
+    assert.equal("status" in row, false);
+    assert.equal("online" in row, false);
+    assert.equal("presence" in row, false);
+  }
+  assert.equal(mapped.mapping.online_inferred, false);
+  assert.equal(mapped.mapping.liveness, "not_reported");
+
+  assert.throws(
+    () =>
+      projectPeers({
+        peers: [{ realm: "win-a" }, { realm: "wsl-b" }],
+        mapping: {
+          principal: "dsh-bridge",
+          peerBindings: [{ realm: "unknown-realm", sessionId: "sess_x" }],
+        },
+      }),
+    (err) => err instanceof InboundError && err.code === "E_PRINCIPAL_UNKNOWN" && err.num === 2003
+  );
+  assert.throws(
+    () =>
+      projectPeers({
+        peers: [{ realm: "win-a" }],
+        mapping: { principal: "BAD", roleBindings: [{ role: "ops", sessionId: "s1" }] },
+      }),
+    (err) => err instanceof InboundError && err.code === "E_PROTO" && err.num === 1000
+  );
+});
+
+test("rejected/unsupported ack outcome does not ack, mutate or decide DSH dead-letter", () => {
+  const dir = tempDir("rejected");
+  seedMessages(dir, 1);
+  const claim = receiveClaim({
+    stateDir: dir,
+    consumer: "consumer-a",
+    ttlMs: 60_000,
+    limit: 1,
+    now: iso(0),
+  });
+  const leaseId = claim.items[0].receipt.lease_id;
+
+  assert.throws(
+    () =>
+      ackComplete({
+        stateDir: dir,
+        consumer: "consumer-a",
+        leaseId,
+        outcome: "rejected",
+        now: iso(100),
+      }),
+    (err) =>
+      err instanceof InboundError &&
+      err.code === "E_UNSUPPORTED" &&
+      err.num === 1002 &&
+      err.terminal === true
+  );
+
+  const state = readState(dir);
+  const record = Object.values(state.messages)[0];
+  assert.equal(record.state, "leased");
+  assert.equal(record.lease_id, leaseId);
+  assert.equal("dead_letter" in record, false);
+  assert.equal("dead_letter" in state, false);
+
+  const ack = ackComplete({
+    stateDir: dir,
+    consumer: "consumer-a",
+    leaseId,
+    now: iso(101),
+  });
+  assert.equal(ack.status, "acked");
+  assert.equal(ack.ok, true);
+});
+
+test("CLI returns status JSON for ack states and spec error JSON for invalid ack input", async () => {
   const dir = tempDir("cli");
   seedMessages(dir, 1);
   const claim = receiveClaim({
@@ -725,6 +1036,71 @@ test("CLI returns stable error JSON and exit code 2 for an expired ack", async (
     now: iso(0),
   });
   const leaseId = claim.items[0].receipt.lease_id;
+
+  const expiredOut = await execFileAsync(
+    process.execPath,
+    [
+      MAIN,
+      "client-ack-complete",
+      "--state-dir",
+      dir,
+      "--consumer",
+      "consumer-a",
+      "--lease-id",
+      leaseId,
+      "--now",
+      iso(1001),
+    ],
+    { encoding: "utf8", timeout: 30_000 }
+  );
+  const expired = JSON.parse(expiredOut.stdout.trim());
+  assert.equal(expired.status, "expired");
+  assert.equal(expired.code, "E_LEASE_EXPIRED");
+  assert.equal(expired.num, 3005);
+  assert.equal(expired.redeliver, true);
+
+  const claimOut = await execFileAsync(
+    process.execPath,
+    [
+      MAIN,
+      "client-receive-claim",
+      "--state-dir",
+      dir,
+      "--consumer",
+      "consumer-a",
+      "--limit",
+      "1",
+      "--ttl-ms",
+      "60000",
+      "--now",
+      iso(1001),
+    ],
+    { encoding: "utf8", timeout: 30_000 }
+  );
+  const claimed = JSON.parse(claimOut.stdout.trim());
+  assert.equal(claimed.count, 1);
+  assert.equal(claimed.deliveries.length, claimed.envelopes.length);
+  const releaseOut = await execFileAsync(
+    process.execPath,
+    [
+      MAIN,
+      "client-release",
+      "--state-dir",
+      dir,
+      "--consumer",
+      "consumer-a",
+      "--lease-id",
+      claimed.deliveries[0].deliveryToken,
+      "--msg-id",
+      claimed.deliveries[0].messageId,
+      "--now",
+      iso(1002),
+    ],
+    { encoding: "utf8", timeout: 30_000 }
+  );
+  const released = JSON.parse(releaseOut.stdout.trim());
+  assert.equal(released.status, "released");
+  assert.equal(released.redeliver, true);
 
   await assert.rejects(
     execFileAsync(
@@ -737,9 +1113,9 @@ test("CLI returns stable error JSON and exit code 2 for an expired ack", async (
         "--consumer",
         "consumer-a",
         "--lease-id",
-        leaseId,
+        "guard-token-not-a-delivery-lease",
         "--now",
-        iso(1001),
+        iso(1002),
       ],
       { encoding: "utf8", timeout: 30_000 }
     ),
@@ -747,7 +1123,8 @@ test("CLI returns stable error JSON and exit code 2 for an expired ack", async (
       assert.equal(err.code, 2);
       const parsed = JSON.parse(err.stdout.trim());
       assert.equal(parsed.ok, false);
-      assert.equal(parsed.error.code, "E_LEASE_EXPIRED");
+      assert.equal(parsed.error.code, "E_PROTO");
+      assert.equal(parsed.error.num, 1000);
       return true;
     }
   );
@@ -768,4 +1145,7 @@ test("CLI returns stable error JSON and exit code 2 for an expired ack", async (
   assert.equal(peers.ok, true);
   assert.equal(peers.self.realm, "win-a");
   assert.equal(peers.peers.length, 0);
+  assert.equal(peers.mapped, false);
+  assert.deepEqual(peers.mapping.peers, []);
+  assert.deepEqual(peers.mapping.roles, []);
 });

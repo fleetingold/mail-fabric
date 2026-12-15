@@ -3,13 +3,18 @@
 // client-inbound-maintain. No network, no mailbox/role/presence/wake/ledger
 // access; only explicit --state-dir and --trust paths are used.
 
+import fs from "node:fs";
 import {
   listPeers,
   receiveClaim,
   ackComplete,
+  releaseClaim,
   maintainInbound,
   InboundError,
+  INBOUND_ERROR_CODES,
+  errorJson,
 } from "./transport/client-inbound.mjs";
+import { parseStrictJson } from "./transport/strict-json.mjs";
 import { TrustError } from "./transport/trust.mjs";
 
 function option(args, name, fallback = null) {
@@ -64,10 +69,23 @@ function requiredOption(args, command, name) {
   return value;
 }
 
+function readJsonFile(file, label) {
+  let document;
+  try {
+    document = parseStrictJson(fs.readFileSync(file), { requireObject: true });
+  } catch (err) {
+    throw new InboundError(`${label} is not strict JSON: ${err.message}`, "E_PROTO");
+  }
+  return document;
+}
+
 function peersCommand(args) {
   const realm = requiredOption(args, "client-peers", "--realm");
   const trustFile = requiredOption(args, "client-peers", "--trust");
-  writeJson(listPeers({ realm, trustFile }));
+  const mappingFile = option(args, "--mapping");
+  const options = { realm, trustFile };
+  if (mappingFile !== null) options.mapping = readJsonFile(mappingFile, "--mapping file");
+  writeJson(listPeers(options));
   return 0;
 }
 
@@ -100,6 +118,19 @@ function ackCompleteCommand(args) {
   return 0;
 }
 
+function releaseCommand(args) {
+  const stateDir = requiredOption(args, "client-release", "--state-dir");
+  const consumer = requiredOption(args, "client-release", "--consumer");
+  const leaseId = requiredOption(args, "client-release", "--lease-id");
+  const options = { stateDir, consumer, leaseId, ...lockOptions(args) };
+  const msgId = option(args, "--msg-id");
+  const now = nowOption(args);
+  if (msgId !== null) options.msgId = msgId;
+  if (now !== undefined) options.now = now;
+  writeJson(releaseClaim(options));
+  return 0;
+}
+
 function maintainCommand(args) {
   const stateDir = requiredOption(args, "client-inbound-maintain", "--state-dir");
   const options = { stateDir, apply: hasFlag(args, "--apply"), ...lockOptions(args) };
@@ -121,19 +152,29 @@ export async function runClientCli(args) {
         return receiveClaimCommand(args.slice(1));
       case "client-ack-complete":
         return ackCompleteCommand(args.slice(1));
+      case "client-release":
+        return releaseCommand(args.slice(1));
       case "client-inbound-maintain":
         return maintainCommand(args.slice(1));
       default:
         throw new InboundError(`unknown client command: ${command}`, "E_PROTO");
     }
   } catch (err) {
-    if (err instanceof InboundError || err instanceof TrustError) {
+    if (err instanceof InboundError) {
+      writeJson({ ok: false, error: errorJson(err) });
+      return 2;
+    }
+    if (err instanceof TrustError) {
+      const meta = INBOUND_ERROR_CODES[err.code] ?? INBOUND_ERROR_CODES.E_INTERNAL;
       writeJson({
         ok: false,
         error: {
-          code: err.code ?? "E_INTERNAL",
+          code: meta.code,
+          num: meta.num,
+          retryable: meta.retryable,
+          terminal: meta.terminal,
+          informational: meta.informational,
           message: err.message,
-          ...(err.detail ? { detail: err.detail } : {}),
         },
       });
       return 2;
