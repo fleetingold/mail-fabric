@@ -768,11 +768,11 @@ func CheckProbeGate(stateDir, scope string) *Error {
 		if errors.Is(err, os.ErrNotExist) {
 			return newError("E_POLICY", "quota_store_unsupported",
 				"shared grant quota store has no capability probe evidence", false,
-				map[string]any{"reason": "probe_missing"})
+				map[string]any{"reason": "probe_missing", "scope": scope, "probe_status": nil})
 		}
 		return newError("E_POLICY", "quota_store_unsupported",
 			"shared grant quota store probe evidence cannot be read", false,
-			map[string]any{"reason": "probe_unreadable"})
+			map[string]any{"reason": "probe_unreadable", "scope": scope, "probe_status": nil})
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
@@ -780,16 +780,19 @@ func CheckProbeGate(stateDir, scope string) *Error {
 	if err := decoder.Decode(&result); err != nil {
 		return newError("E_POLICY", "quota_store_unsupported",
 			"shared grant quota store probe evidence is invalid", false,
-			map[string]any{"reason": "probe_invalid", "detail": err.Error()})
+			map[string]any{"reason": "probe_invalid", "scope": scope, "probe_status": nil, "detail": err.Error()})
 	}
 	if err := validateProbeResult(&result, scope); err != nil {
 		return newError("E_POLICY", "quota_store_unsupported", err.Message, false,
-			map[string]any{"reason": "probe_invalid"})
+			map[string]any{"reason": "probe_invalid", "scope": scope, "probe_status": nil, "detail": err.Message})
 	}
 	if result.Status != "PASS" {
 		return newError("E_POLICY", "quota_store_unsupported",
 			"shared grant quota store probe did not pass", false,
-			map[string]any{"reason": "probe_not_pass", "detail": "probe status is " + result.Status})
+			map[string]any{
+				"reason": "probe_not_pass", "scope": scope,
+				"probe_status": result.Status, "detail": "probe status is " + result.Status,
+			})
 	}
 	byID := map[string]string{}
 	for _, entry := range result.Checks {
@@ -803,7 +806,10 @@ func CheckProbeGate(stateDir, scope string) *Error {
 		if byID[id] != "PASS" {
 			return newError("E_POLICY", "quota_store_unsupported",
 				"shared grant quota store probe check is not PASS", false,
-				map[string]any{"reason": "probe_not_pass", "detail": "check " + id + " is " + byID[id]})
+				map[string]any{
+					"reason": "probe_not_pass", "scope": scope,
+					"probe_status": result.Status, "detail": "check " + id + " is " + byID[id],
+				})
 		}
 	}
 	return nil

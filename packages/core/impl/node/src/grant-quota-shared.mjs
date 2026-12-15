@@ -229,7 +229,37 @@ export function shardLeasePath(stateDir, shard) {
   return path.join(sharedDirPath(stateDir), `shard-${String(shard).padStart(2, "0")}.lease`);
 }
 
-function requireProbeForInit(stateDir) {
+function sharedDeploymentScope(config) {
+  return config !== null &&
+    config !== undefined &&
+    config.shared !== null &&
+    config.shared !== undefined &&
+    config.shared.deployment === "multi-host"
+    ? "multi-host"
+    : "same-host";
+}
+
+function requireProbeForInit(stateDir, config) {
+  const scope = sharedDeploymentScope(config);
+  if (scope === "multi-host") {
+    const gate = checkProbeGate(stateDir, "multi-host");
+    if (gate.ok !== true) {
+      fail(
+        "E_POLICY",
+        "quota_store_unsupported",
+        `shared grant quota store multi-host probe did not pass: ${gate.detail ?? gate.reason}`,
+        {
+          detail: {
+            scope: "multi-host",
+            reason: gate.reason,
+            probe_status: gate.probe_status ?? null,
+            detail: gate.detail ?? null,
+          },
+        }
+      );
+    }
+    return gate.evidence;
+  }
   const dir = sharedDirPath(stateDir);
   const result = runVolumeProbe(dir, { scope: "same-host" });
   if (result.status !== "PASS" || result.persisted !== true) {
@@ -240,7 +270,14 @@ function requireProbeForInit(stateDir) {
       "E_POLICY",
       "quota_store_unsupported",
       `shared grant quota store probe did not pass in ${dir}: status=${result.status}${result.persisted === true ? "" : " (evidence was not persisted)"}`,
-      { detail: { probe_status: result.status, persisted: result.persisted === true, checks: failed } }
+      {
+        detail: {
+          scope: "same-host",
+          probe_status: result.status,
+          persisted: result.persisted === true,
+          checks: failed,
+        },
+      }
     );
   }
   return result;
@@ -274,13 +311,21 @@ export function loadSharedManifest(stateDir, config = null) {
   if (!fs.existsSync(file)) {
     manifestUnavailable("shared grant quota store is not initialized", { path: file });
   }
-  const gate = checkProbeGate(stateDir, "same-host");
+  const scope = sharedDeploymentScope(config);
+  const gate = checkProbeGate(stateDir, scope);
   if (gate.ok !== true) {
     fail(
       "E_POLICY",
       "quota_store_unsupported",
-      `shared grant quota store is not authorized by a capability probe: ${gate.detail ?? gate.reason}`,
-      { detail: { reason: gate.reason, detail: gate.detail ?? null } }
+      `shared grant quota store is not authorized by a ${scope} capability probe: ${gate.detail ?? gate.reason}`,
+      {
+        detail: {
+          scope,
+          reason: gate.reason,
+          probe_status: gate.probe_status ?? null,
+          detail: gate.detail ?? null,
+        },
+      }
     );
   }
   return validateManifest(
@@ -294,7 +339,7 @@ export function initSharedStore(stateDir, config, { realm = null, now }) {
   if (fs.existsSync(sharedManifestPath(stateDir))) {
     fail("E_POLICY", "grant_quota_exists", "shared grant quota store is already initialized");
   }
-  requireProbeForInit(stateDir);
+  requireProbeForInit(stateDir, config);
   const manifest = {
     format: GRANT_SHARED_FORMAT,
     shard_count: config.shared.shard_count,

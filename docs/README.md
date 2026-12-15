@@ -52,7 +52,7 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [m2-adapter-boundary-20261211.md](./m2-adapter-boundary-20261211.md) | DSH v1 adapter boundary |
 | [m3-monorepo-layout-20261212.md](./m3-monorepo-layout-20261212.md) | Monorepo layout slice |
 | [m4-oss-hygiene-20261212.md](./m4-oss-hygiene-20261212.md) | Open-source hygiene slice |
-| [m24-volume-probe-partition-20261214.md](./m24-volume-probe-partition-20261214.md) | M2.4 shared-volume capability probe (PASS gates shared mode) + explicit static partition fallback (`ceil(limit/N)` bound, exact split) + explicit second-host peer probe (`--peer-cmd`; NOT_RUN without a peer) |
+| [m24-volume-probe-partition-20261214.md](./m24-volume-probe-partition-20261214.md) | M2.4 shared-volume capability probe (scope-aware gate by `shared.deployment`: same-host PASS vs multi-host PASS with visible NOT_RUN) + explicit static partition fallback (`ceil(limit/N)` bound, exact split) + explicit second-host peer probe (`--peer-cmd`; NOT_RUN without a peer) |
 | [worktrees.md](./worktrees.md) | Worktree ownership and merge gates |
 
 ## Protocol, transport and conformance

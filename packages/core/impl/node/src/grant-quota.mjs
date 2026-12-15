@@ -86,6 +86,8 @@ const CONFIG_KEYS = ["format", "mode", "window_ms", "absent", "default_limit", "
 const CONFIG_OPTIONAL_KEYS = ["shared", "partition"];
 const STORE_KEYS = ["kind"];
 const SHARED_KEYS = ["shard_count", "lease_ttl_ms", "renew_ms", "reserve_block", "lock_timeout_ms"];
+const SHARED_OPTIONAL_KEYS = ["deployment"];
+const SHARED_DEPLOYMENTS = ["same-host", "multi-host"];
 const PARTITION_KEYS = ["broker_count", "broker_index"];
 const METRICS_KEYS = ["enabled"];
 const STATE_KEYS = ["format", "realm", "updated_at", "buckets", "counters", "audit"];
@@ -388,7 +390,14 @@ function normalizePartitionConfig(raw) {
 
 function normalizeSharedConfig(raw) {
   if (!isObject(raw)) invalidConfig("config.shared must be an object");
-  assertConfigExactKeys(raw, SHARED_KEYS, "config.shared");
+  assertConfigExactKeys(raw, SHARED_KEYS, "config.shared", SHARED_OPTIONAL_KEYS);
+  let deployment = "same-host";
+  if (raw.deployment !== undefined && raw.deployment !== null && raw.deployment !== "") {
+    if (!SHARED_DEPLOYMENTS.includes(raw.deployment)) {
+      invalidConfig("config.shared.deployment must be same-host or multi-host");
+    }
+    deployment = raw.deployment;
+  }
   const shardCount = raw.shard_count;
   if (!isSafeInteger(shardCount) || shardCount < 1 || shardCount > GRANT_LIMITS.shared_max_shards) {
     invalidConfig(`config.shared.shard_count must be an integer in [1, ${GRANT_LIMITS.shared_max_shards}]`);
@@ -416,6 +425,7 @@ function normalizeSharedConfig(raw) {
     invalidConfig("config.shared.lock_timeout_ms must be an integer in [1, 30000]");
   }
   return {
+    deployment,
     shard_count: shardCount,
     lease_ttl_ms: leaseTtl,
     renew_ms: renew,
@@ -436,7 +446,7 @@ export function defaultConfig({ mode = "off" } = {}) {
   });
 }
 
-export function defaultSharedConfig({ mode = "off", shardCount = 16 } = {}) {
+export function defaultSharedConfig({ mode = "off", shardCount = 16, deployment = "same-host" } = {}) {
   return normalizeConfig({
     format: GRANT_CONFIG_FORMAT,
     mode,
@@ -445,6 +455,7 @@ export function defaultSharedConfig({ mode = "off", shardCount = 16 } = {}) {
     default_limit: null,
     store: { kind: "shared" },
     shared: {
+      deployment,
       shard_count: shardCount,
       lease_ttl_ms: 5_000,
       renew_ms: 1_000,
@@ -479,6 +490,7 @@ export function serializeConfig(config) {
   };
   if (config.store.kind === "shared") {
     out.shared = {
+      deployment: config.shared.deployment,
       shard_count: config.shared.shard_count,
       lease_ttl_ms: config.shared.lease_ttl_ms,
       renew_ms: config.shared.renew_ms,
@@ -1460,6 +1472,7 @@ export function initGrantQuota(
       store: "shared",
       shard_count: manifest.shard_count,
       probe_status: "PASS",
+      probe_scope: normalized.shared.deployment,
     };
   }
   if (normalized.store.kind === "partitioned") {

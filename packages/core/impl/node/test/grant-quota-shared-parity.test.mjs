@@ -146,4 +146,56 @@ test("Node and Go shared-shard grant CLIs return semantically identical results"
   assert.equal(goError.status, 2);
   assert.equal(goError.json.error.code, nodeError.json.error.code);
   assert.equal(goError.json.error.reason, nodeError.json.error.reason);
+
+  // multi-host deployment selection is the same fail-closed gate in both.
+  const multiConfigRaw = config();
+  multiConfigRaw.shared = { ...multiConfigRaw.shared, deployment: "multi-host" };
+  const nodeMultiConfig = path.join(work, "node-multi-config.json");
+  const goMultiConfig = path.join(work, "go-multi-config.json");
+  fs.writeFileSync(nodeMultiConfig, JSON.stringify(multiConfigRaw), "utf8");
+  fs.writeFileSync(goMultiConfig, JSON.stringify(multiConfigRaw), "utf8");
+  const nodeMulti = path.join(work, "node-multi-grant");
+  const goMulti = path.join(work, "go-multi-grant");
+  const expectMultiGate = (nodeArgs, goArgs, expected) => {
+    const node = run(null, nodeArgs);
+    const go = run(binary, goArgs);
+    assert.equal(node.status, expected.status, node.stderr);
+    assert.equal(go.status, expected.status, go.stderr);
+    for (const result of [node, go]) {
+      assert.equal(result.json.error.code, "E_POLICY");
+      assert.equal(result.json.error.reason, "quota_store_unsupported");
+      assert.equal(result.json.error.detail.scope, "multi-host");
+      assert.equal(result.json.error.detail.reason, expected.reason);
+      assert.equal(result.json.error.detail.probe_status, expected.probeStatus);
+    }
+  };
+  expectMultiGate(
+    ["grant-init", "--grant-state-dir", nodeMulti, "--realm", "win-a", "--now", T0, "--config", nodeMultiConfig],
+    ["grant-init", "--grant-state-dir", goMulti, "--realm", "win-a", "--now", T0, "--config", goMultiConfig],
+    { status: 2, reason: "probe_missing", probeStatus: null }
+  );
+  // Same-host PASS is not accepted as multi-host evidence in either implementation.
+  const nodeSame = run(null, ["grant-probe", "--grant-state-dir", nodeMulti, "--scope", "same-host", "--now", T0]);
+  const goSame = run(binary, ["grant-probe", "--grant-state-dir", goMulti, "--scope", "same-host", "--now", T0]);
+  assert.equal(nodeSame.status, 0, nodeSame.stderr);
+  assert.equal(goSame.status, 0, goSame.stderr);
+  assert.equal(nodeSame.json.status, "PASS");
+  assert.equal(goSame.json.status, "PASS");
+  expectMultiGate(
+    ["grant-init", "--grant-state-dir", nodeMulti, "--now", T0],
+    ["grant-init", "--grant-state-dir", goMulti, "--now", T0],
+    { status: 2, reason: "probe_missing", probeStatus: null }
+  );
+  // No real second host: multi-host probe is NOT_RUN and remains visible.
+  const nodeNotRun = run(null, ["grant-probe", "--grant-state-dir", nodeMulti, "--scope", "multi-host", "--now", T0]);
+  const goNotRun = run(binary, ["grant-probe", "--grant-state-dir", goMulti, "--scope", "multi-host", "--now", T0]);
+  assert.equal(nodeNotRun.status, 2);
+  assert.equal(goNotRun.status, 2);
+  assert.equal(nodeNotRun.json.status, "NOT_RUN");
+  assert.equal(goNotRun.json.status, "NOT_RUN");
+  expectMultiGate(
+    ["grant-init", "--grant-state-dir", nodeMulti, "--now", T0],
+    ["grant-init", "--grant-state-dir", goMulti, "--now", T0],
+    { status: 2, reason: "probe_not_pass", probeStatus: "NOT_RUN" }
+  );
 });

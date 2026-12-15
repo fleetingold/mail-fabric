@@ -896,22 +896,44 @@ function validateProbeResult(raw) {
  */
 export function checkProbeGate(stateDir, scope = "same-host") {
   const loaded = readProbeEvidence(stateDir, scope);
-  if (!loaded.present) return { ok: false, reason: "probe_missing", detail: loaded.error };
-  if (!loaded.valid) return { ok: false, reason: "probe_invalid", detail: loaded.error };
+  if (!loaded.present) {
+    return { ok: false, reason: "probe_missing", scope, probe_status: null, detail: loaded.error };
+  }
+  if (!loaded.valid) {
+    return { ok: false, reason: "probe_invalid", scope, probe_status: null, detail: loaded.error };
+  }
   const evidence = loaded.evidence;
   if (evidence.status !== "PASS") {
-    return { ok: false, reason: "probe_not_pass", detail: `probe status is ${evidence.status}` };
+    return {
+      ok: false,
+      reason: "probe_not_pass",
+      scope,
+      probe_status: evidence.status,
+      detail: `probe status is ${evidence.status}`,
+    };
   }
   if (scope === "multi-host" && evidence.scope !== "multi-host") {
-    return { ok: false, reason: "probe_scope_mismatch", detail: "multi-host shared mode needs multi-host probe evidence" };
+    return {
+      ok: false,
+      reason: "probe_scope_mismatch",
+      scope,
+      probe_status: evidence.status,
+      detail: "multi-host shared mode needs multi-host probe evidence",
+    };
   }
   const required = scope === "multi-host" ? REQUIRED_MULTI_HOST_CHECKS : REQUIRED_SAME_HOST_CHECKS;
   const byId = new Map(evidence.checks.map((entry) => [entry.id, entry]));
   for (const id of required) {
     const entry = byId.get(id);
     if (entry === undefined || entry.status !== "PASS") {
-      return { ok: false, reason: "probe_not_pass", detail: `probe check ${id} is ${entry?.status ?? "missing"}` };
+      return {
+        ok: false,
+        reason: "probe_not_pass",
+        scope,
+        probe_status: evidence.status,
+        detail: `probe check ${id} is ${entry?.status ?? "missing"}`,
+      };
     }
   }
-  return { ok: true, evidence };
+  return { ok: true, scope, evidence };
 }

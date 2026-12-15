@@ -12,7 +12,13 @@ import {
   GRANT_WINDOW_MS,
   checkGrantQuota,
   defaultSharedConfig,
+  grantConfigPath,
   initGrantQuota,
+  normalizeConfig,
+  reportGrantQuota,
+  serializeConfig,
+  showGrantQuota,
+  verifyGrantQuota,
 } from "../src/grant-quota.mjs";
 import {
   PROBE_FORMAT,
@@ -406,6 +412,206 @@ test("shared mode requires PASS probe evidence and fails closed without it", (t)
       return true;
     }
   );
+});
+
+test("shared deployment config selects the probe scope and defaults legacy configs to same-host", (t) => {
+  const base = defaultSharedConfig({ mode: "enforce", shardCount: 1 });
+  assert.equal(base.shared.deployment, "same-host");
+  assert.equal(serializeConfig(base).shared.deployment, "same-host");
+  const legacyRaw = {
+    format: "mf-grant-quota-config/1",
+    mode: "enforce",
+    window_ms: GRANT_WINDOW_MS,
+    absent: "unlimited",
+    default_limit: null,
+    store: { kind: "shared" },
+    shared: {
+      shard_count: 1,
+      lease_ttl_ms: 5_000,
+      renew_ms: 1_000,
+      reserve_block: 0,
+      lock_timeout_ms: 2_000,
+    },
+    metrics: { enabled: true },
+  };
+  assert.equal(normalizeConfig(legacyRaw).shared.deployment, "same-host");
+  const multi = defaultSharedConfig({ mode: "enforce", shardCount: 1, deployment: "multi-host" });
+  assert.equal(multi.shared.deployment, "multi-host");
+  assert.equal(serializeConfig(multi).shared.deployment, "multi-host");
+  assert.throws(
+    () =>
+      normalizeConfig({
+        ...legacyRaw,
+        shared: { ...legacyRaw.shared, deployment: "global" },
+      }),
+    (err) => {
+      assert.equal(err.code, "E_POLICY");
+      assert.equal(err.reason, "grant_quota_config_invalid");
+      return true;
+    }
+  );
+  const legacyDir = tempDir(t);
+  const legacyInit = initGrantQuota(legacyDir, { realm: "win-a", now: T0, config: legacyRaw });
+  assert.equal(legacyInit.store, "shared");
+  assert.equal(legacyInit.probe_scope, "same-host");
+  assert.equal(legacyInit.probe_status, "PASS");
+  const legacyOnDisk = JSON.parse(fs.readFileSync(grantConfigPath(legacyDir), "utf8"));
+  assert.equal(legacyOnDisk.shared.deployment, "same-host");
+});
+
+test("multi-host shared deployment requires multi-host PASS and rejects same-host evidence", (t) => {
+  const dir = tempDir(t);
+  const config = defaultSharedConfig({
+    mode: "enforce",
+    shardCount: 1,
+    deployment: "multi-host",
+  });
+  const expectUnsupported = (fn, expected) =>
+    assert.throws(fn, (err) => {
+      assert.equal(err.code, "E_POLICY");
+      assert.equal(err.reason, "quota_store_unsupported");
+      assert.equal(err.detail.scope, "multi-host");
+      assert.equal(err.detail.reason, expected.reason);
+      assert.equal(err.detail.probe_status, expected.probe_status);
+      return true;
+    });
+
+  expectUnsupported(
+    () => initGrantQuota(dir, { realm: "win-a", now: T0, config }),
+    { reason: "probe_missing", probe_status: null }
+  );
+  // A same-host PASS cannot authorize a multi-host deployment.
+  const sameHost = runVolumeProbe(path.join(dir, "shared"));
+  assert.equal(sameHost.status, "PASS");
+  expectUnsupported(
+    () => initGrantQuota(dir, { realm: "win-a", now: T0 }),
+    { reason: "probe_missing", probe_status: null }
+  );
+  // A multi-host probe without a second host stays visibly NOT_RUN.
+  const multiNotRun = runVolumeProbe(path.join(dir, "shared"), { scope: "multi-host" });
+  assert.equal(multiNotRun.status, "NOT_RUN");
+  expectUnsupported(
+    () => initGrantQuota(dir, { realm: "win-a", now: T0 }),
+    { reason: "probe_not_pass", probe_status: "NOT_RUN" }
+  );
+  // Synthetic distinct peer gives a multi-host PASS, which authorizes init.
+  const multiPass = withFakePeerMode("pass", () =>
+    runVolumeProbe(path.join(dir, "shared"), {
+      scope: "multi-host",
+      peer: "host-b",
+      peerCmd: [process.execPath, FAKE_PEER],
+    })
+  );
+  assert.equal(multiPass.status, "PASS");
+  // Multi-host init does not require the same-host probe file.
+  fs.unlinkSync(path.join(dir, "shared", "probe.json"));
+  const init = initGrantQuota(dir, { realm: "win-a", now: T0 });
+  assert.equal(init.store, "shared");
+  assert.equal(init.probe_status, "PASS");
+  assert.equal(init.probe_scope, "multi-host");
+  assert.equal(
+    checkGrantQuota(dir, { grant_id: GRANT, limit: 1 }, { now: T1, brokerId: "p" }).allowed,
+    true
+  );
+  const configOnDisk = JSON.parse(fs.readFileSync(grantConfigPath(dir), "utf8"));
+  assert.equal(configOnDisk.shared.deployment, "multi-host");
+
+  // All shared read paths gate on the multi-host file, not same-host probe.json.
+  assert.equal(runVolumeProbe(path.join(dir, "shared")).status, "PASS");
+  fs.unlinkSync(path.join(dir, "shared", "probe.multi-host.json"));
+  const readPaths = [
+    () => checkGrantQuota(dir, { grant_id: GRANT, limit: 1 }, { now: T1, brokerId: "p" }),
+    () => reportGrantQuota(dir, { now: T1 }),
+    () => showGrantQuota(dir, { now: T1 }),
+    () => verifyGrantQuota(dir),
+  ];
+  for (const fn of readPaths) {
+    expectUnsupported(fn, { reason: "probe_missing", probe_status: null });
+  }
+  runVolumeProbe(path.join(dir, "shared"), { scope: "multi-host" });
+  for (const fn of readPaths) {
+    expectUnsupported(fn, { reason: "probe_not_pass", probe_status: "NOT_RUN" });
+  }
+});
+
+test("same-host shared deployment does not accept multi-host evidence", (t) => {
+  const dir = tempDir(t);
+  initGrantQuota(dir, {
+    realm: "win-a",
+    now: T0,
+    config: defaultSharedConfig({ mode: "enforce", shardCount: 1 }),
+  });
+  const multiPass = withFakePeerMode("pass", () =>
+    runVolumeProbe(path.join(dir, "shared"), {
+      scope: "multi-host",
+      peer: "host-b",
+      peerCmd: [process.execPath, FAKE_PEER],
+    })
+  );
+  assert.equal(multiPass.status, "PASS");
+  fs.unlinkSync(path.join(dir, "shared", "probe.json"));
+  for (const fn of [
+    () => checkGrantQuota(dir, { grant_id: GRANT, limit: 1 }, { now: T1, brokerId: "p" }),
+    () => reportGrantQuota(dir, { now: T1 }),
+    () => showGrantQuota(dir, { now: T1 }),
+    () => verifyGrantQuota(dir),
+  ]) {
+    assert.throws(fn, (err) => {
+      assert.equal(err.code, "E_POLICY");
+      assert.equal(err.reason, "quota_store_unsupported");
+      assert.equal(err.detail.scope, "same-host");
+      assert.equal(err.detail.reason, "probe_missing");
+      assert.equal(err.detail.probe_status, null);
+      return true;
+    });
+  }
+});
+
+test("grant-init CLI selects the gate from shared.deployment and exposes NOT_RUN", (t) => {
+  const dir = tempDir(t);
+  const configPath = path.join(dir, "multi-config.json");
+  fs.writeFileSync(
+    configPath,
+    JSON.stringify(defaultSharedConfig({ mode: "enforce", shardCount: 1, deployment: "multi-host" })),
+    "utf8"
+  );
+  const refused = runCli(["grant-init", "--grant-state-dir", dir, "--realm", "win-a", "--now", T0, "--config", configPath]);
+  assert.equal(refused.status, 2);
+  assert.equal(refused.json.error.code, "E_POLICY");
+  assert.equal(refused.json.error.reason, "quota_store_unsupported");
+  assert.equal(refused.json.error.detail.scope, "multi-host");
+  assert.equal(refused.json.error.detail.reason, "probe_missing");
+
+  const probe = runCli(["grant-probe", "--grant-state-dir", dir, "--scope", "multi-host", "--now", T0]);
+  assert.equal(probe.status, 2);
+  assert.equal(probe.json.status, "NOT_RUN");
+  const notRunRefused = runCli(["grant-init", "--grant-state-dir", dir, "--now", T0]);
+  assert.equal(notRunRefused.status, 2);
+  assert.equal(notRunRefused.json.error.detail.reason, "probe_not_pass");
+  assert.equal(notRunRefused.json.error.detail.probe_status, "NOT_RUN");
+
+  const peerProbe = runCli(
+    [
+      "grant-probe",
+      "--grant-state-dir",
+      dir,
+      "--scope",
+      "multi-host",
+      "--peer",
+      "host-b",
+      "--peer-cmd",
+      JSON.stringify([process.execPath, FAKE_PEER]),
+      "--now",
+      T0,
+    ],
+    { MF_PROBE_PEER_FAKE: "pass" }
+  );
+  assert.equal(peerProbe.status, 0);
+  const initialized = runCli(["grant-init", "--grant-state-dir", dir, "--realm", "win-a", "--now", T0]);
+  assert.equal(initialized.status, 0, initialized.stderr);
+  assert.equal(initialized.json.ok, true);
+  assert.equal(initialized.json.probe_scope, "multi-host");
+  assert.equal(initialized.json.probe_status, "PASS");
 });
 
 test("grant-probe CLI reports PASS/NOT_RUN and exits 2 when not PASS", (t) => {

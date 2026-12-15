@@ -1,10 +1,11 @@
 # M2.4: shared-volume capability probe + static partition fallback
 
 Status: **implemented locally, not pushed.** The original M2.4 local slice is in
-public-beta `master` via `5215745`; the cross-host follow-up is based on current
-`master` @ `a301b81` and developed on branch `feat/m24-cross-host-probe` in an
-independent worktree for 2026-12-15. No `spec/`, wire-frame, transport or
-mailbox change; no production/WSL/3090 data access.
+public-beta `master` via `5215745`; the cross-host follow-up is commit `7791354`
+on branch `feat/m24-cross-host-probe` (based on `master` @ `a301b81`); the
+owner-ruled deployment-scope gate is a follow-up on branch
+`feat/m24-scope-gate` in an independent worktree for 2026-12-15. No `spec/`,
+wire-frame, transport or mailbox change; no production/WSL/3090 data access.
 
 This slice builds on M2.3 Shape B (same-host shared shards). It adds the
 conditional Shape C gate, the explicit Shape D fallback and the real second-host
@@ -75,17 +76,27 @@ probe files only inside the shared directory.
   a `NOT_RUN`/`FAIL` multi-host probe never overwrites a same-host `PASS`.
   Multi-host check details record `peer_host`, `peer_platform`, `peer_impl`,
   `peer_pid`, `peer_dir`, peer capability outcomes and the clock detail.
-- `grant-init` in shared mode runs the probe; any status other than `PASS` (or a
-  failed evidence write) refuses init with
-  `E_POLICY/quota_store_unsupported`. There is no silent local fallback.
-- Every existing shared-store read path (`grant-check`, `grant-report`,
-  `grant-show`, `grant-verify`) requires persisted `PASS` evidence for the
-  required same-host checks. A missing, corrupt, failed or incomplete evidence
-  file fails closed with `E_POLICY/quota_store_unsupported` and a
-  `probe_missing` / `probe_invalid` / `probe_not_pass` detail reason.
-- The same-host gate above remains the runtime gate for shared mode; the
-  multi-host evidence file is separate preflight evidence and is not yet
-  mandatory in the shared-mode gate (no config field requests multi-host).
+- The shared-store gate is selected by `config.shared.deployment`:
+  - `same-host` (the default when `deployment` is omitted for legacy M2.3
+    configs): `grant-init` runs the same-host probe on the actual shared
+    directory and requires `PASS` + persisted evidence; every shared-store read
+    path (`grant-check`, `grant-report`, `grant-show`, `grant-verify`) requires
+    `probe.json` `PASS` for the required same-host checks. A multi-host PASS
+    file is never accepted as same-host evidence.
+  - `multi-host`: shared deployment requires a persisted `PASS` in
+    `probe.multi-host.json` for the required multi-host checks (created by
+    `grant-probe --scope multi-host --peer-cmd ...`). `grant-init` does not
+    treat a same-host probe as multi-host evidence and refuses init unless the
+    multi-host PASS already exists; every shared-store read path gates on the
+    multi-host file. A same-host `PASS` in `probe.json` never satisfies a
+    multi-host deployment.
+- Any missing, corrupt, failed, incomplete or `NOT_RUN` evidence file fails
+  closed with `E_POLICY/quota_store_unsupported`; there is no silent fallback
+  and no cross-scope fallback. The error detail exposes `scope`, `reason`,
+  `probe_status` and `detail`: a missing file is `reason=probe_missing`,
+  `probe_status=null`; a non-PASS file (including multi-host without a second
+  host) is `reason=probe_not_pass`, `probe_status=NOT_RUN` (or `FAIL`). Shared
+  `grant-init` success includes `probe_scope`.
 - `grant-probe` can preflight a volume before init; it exits `0` only for
   `PASS`, `2` for `FAIL`/`NOT_RUN`.
 
@@ -125,10 +136,28 @@ Result shape (abridged):
 ```
 
 - `store.kind` is now `local` (M2.2), `shared` (M2.3) or `partitioned` (M2.4).
+- Shared config carries an explicit deployment shape:
+
+```json
+"shared": {
+  "deployment": "same-host",
+  "shard_count": 16,
+  "lease_ttl_ms": 5000,
+  "renew_ms": 1000,
+  "reserve_block": 0,
+  "lock_timeout_ms": 2000
+}
+```
+
+  `shared.deployment` is `same-host` or `multi-host`; omitted legacy M2.3
+  configs normalize to `same-host` (Shape B only), while a multi-host shared
+  deployment must set `"deployment": "multi-host"` explicitly. Invalid values
+  reject with `E_POLICY/grant_quota_config_invalid`. `report`/`show` and saved
+  configs include `shared.deployment`.
 - `partition` is required for `partitioned` and forbidden for `local`/`shared`;
   strict keys (`broker_count`, `broker_index`), `broker_count` 1..256,
   `broker_index` in `[0, broker_count)`. An M2.2/M2.3 config remains valid and
-  is not rewritten.
+  is not rewritten (legacy shared configs are treated as `same-host`).
 
 ### 2.2 Split semantics
 
@@ -198,6 +227,8 @@ grant-probe --grant-state-dir D:\mf-shared --scope multi-host --peer host-b ^
   shared between Node and Go.
 - Without `--peer-cmd`, multi-host checks are `NOT_RUN` and the overall
   multi-host result cannot reach `PASS`.
+- `grant-init` chooses the shared-store gate from `shared.deployment`; its
+  success output includes `probe_scope` (`same-host` or `multi-host`).
 
 ## 4. Multi-machine stance
 
@@ -211,9 +242,15 @@ grant-probe --grant-state-dir D:\mf-shared --scope multi-host --peer host-b ^
   visibility, wall-clock offset/uncertainty within 5 s and peer monotonic/wall
   consistency. The probe is fail closed: same-host or invocation failure is
   `FAIL`, not `NOT_RUN`.
-- A same-host `PASS` only authorizes the Shape B shared directory on this host;
-  it is not evidence for SMB/NFS or active/active across hosts. Multi-host
-  evidence is stored separately in `probe.multi-host.json`.
+- Deployment shape is explicit: `shared.deployment=same-host` gates on
+  `probe.json`; `shared.deployment=multi-host` gates on
+  `probe.multi-host.json` only. A same-host `PASS` never authorizes a
+  multi-host deployment, and a multi-host `PASS` never substitutes for the
+  same-host gate. Legacy configs without the field default to `same-host`;
+  there is no automatic topology detection.
+- With `shared.deployment=multi-host` and no second host, the probe stays
+  `NOT_RUN`, and init/read paths refuse with `E_POLICY/quota_store_unsupported`
+  exposing `scope=multi-host` and `probe_status=NOT_RUN`.
 - A multi-host deployment without a trusted shared volume uses the explicit
   partitioned store; a failed probe is never silently converted into
   partitioned mode. The operator changes the config (and starts a new state
@@ -223,24 +260,28 @@ grant-probe --grant-state-dir D:\mf-shared --scope multi-host --peer host-b ^
 
 | Suite | Cases | Result |
 | --- | --- | --- |
-| Node probe (`grant-quota-probe.test.mjs`) | 13 | pass |
+| Node probe/gate (`grant-quota-probe.test.mjs`) | 17 | pass |
 | Node partition (`grant-quota-partitioned.test.mjs`) | 9 | pass |
 | Node↔Go probe/partition parity (`grant-quota-partition-parity.test.mjs`) | 1 (probe PASS/FAIL/same-host/CLI-error parity) | pass |
+| Node↔Go shared parity (`grant-quota-shared-parity.test.mjs`) | 1 (incl. multi-host gate/NOT_RUN parity) | pass |
 | Existing Node shared suite (`grant-quota-shared.test.mjs`) | 14 | pass |
 | Existing Node local/parity suites | included in `npm test` | pass |
-| Go package (`go test ./internal/grantquota`) | existing + 4 new probe tests (7 peer-fault subtests) | pass |
+| Go package (`go test ./internal/grantquota`) | existing + 4 probe + 3 gate tests (7 peer-fault subtests) | pass |
 | Rust explicit partitioned rejection | 10 total in `grant_cli` | pass |
-| Full `npm test` | 373 tests, 372 pass, 1 Windows-only skip, 0 fail | pass |
+| Full `npm test` | 377 tests, 376 pass, 1 Windows-only skip, 0 fail | pass |
 | Full `go test ./...` | all packages | pass |
 
-Probe tests include: real PASS on a temp directory; a real child process for
-visibility/lock/stale takeover; failed `mkdir`; fake child visibility/clock/
+Probe/gate tests include: real PASS on a temp directory; a real child process
+for visibility/lock/stale takeover; failed `mkdir`; fake child visibility/clock/
 crash failures; real peer worker capability/visibility/clock checks; synthetic
 distinct-peer multi-host PASS; same-host peer rejection; peer visibility,
 capability, stale-lock, clock, wall/monotonic and crash faults; multi-host
 `NOT_RUN` without peer command and without overwriting same-host evidence;
-missing/corrupt/FAIL evidence gate; CLI PASS/FAIL/NOT_RUN exit codes; evidence
-bounds. Partition tests include: split math (`limit<N`, 60k/256); strict config;
+deployment config default/validation; multi-host gate rejecting same-host PASS
+and `NOT_RUN` evidence across init/check/report/show/verify; same-host gate
+ignoring multi-host evidence; CLI gate/NOT_RUN detail; missing/corrupt/FAIL
+evidence gate; CLI PASS/FAIL/NOT_RUN exit codes; evidence bounds. Partition
+tests include: split math (`limit<N`, 60k/256); strict config;
 init/report/show/verify; four real processes admitting exactly the limit;
 manifest mismatch; zero share; observe/dry-run; role-lease fence.
 
@@ -310,11 +351,52 @@ Result:
 - No configured second host was available (no SSH target, only local addresses);
   no production/WSL/3090 data was read or written. No push.
 
+### 6.3 Deployment-scope gate follow-up (2026-12-15, owner ruling)
+
+Commands run in the independent worktree on branch `feat/m24-scope-gate`
+(contains `7791354` on top of `master` @ `a301b81`; evidence kept outside the
+repo in an owner-local `obs/evidence/mail-fabric-m24-scope-gate-20261215/`
+directory):
+
+```powershell
+node --test packages/core/impl/node/test/grant-quota-probe.test.mjs        # 17 pass
+node --test packages/core/impl/node/test/grant-quota-shared.test.mjs       # 14 pass
+node --test packages/core/impl/node/test/grant-quota-shared-parity.test.mjs # pass
+node --test packages/core/impl/node/test/grant-quota-partitioned.test.mjs  # 9 pass
+node --test packages/core/impl/node/test/grant-quota-partition-parity.test.mjs # pass
+npm test                                  # 377 tests, 376 pass, 1 Windows-only skip, 0 fail
+cd packages/core/impl/go; go test ./...   # all packages pass
+cd packages/core/impl/rust; cargo test --locked --test grant_cli   # 10 pass
+npm run verify:freeze                     # PASS mf/1.0.0, 20 artifacts
+npm run lint:spec                         # L0 135/135 PASS
+npm run boundary:check                    # PASS
+npm run hygiene:check                     # PASS
+npm run conformance:node                  # 161 passed, 9 skipped, 0 failed
+git diff a301b81 -- spec packages/core/impl/node/src/transport packages/core/impl/go/internal/transport packages/core/impl/rust/src/transport adapters migrate
+```
+
+Result:
+
+- Wire/transport/`spec/`/adapter/migrate diff is empty (exit 0, no output).
+- Gate CLI evidence (isolated temp dirs): same-host config init `PASS`;
+  multi-host config with no evidence fails `probe_missing` (`scope=multi-host`);
+  same-host probe `PASS` does not authorize multi-host init; multi-host probe
+  without second host is `NOT_RUN` and init/read fail with
+  `probe_not_pass` + `probe_status=NOT_RUN`; synthetic distinct peer `PASS`
+  authorizes multi-host init; same-host config fails when `probe.json` is
+  removed even if multi-host `PASS` exists.
+- No configured second host was available; no production/WSL/3090 data was
+  read or written. No push.
+
 ## 7. Rollback
 
 - Probe only: remove `shared/probe.json` (and `probe.multi-host.json`); shared
   mode then fails closed. Re-run `grant-probe` to restore evidence. No counter
   or shard is reset.
+- Gate selection: set `shared.deployment` to the actual deployment shape (or
+  remove it for legacy `same-host`); the corresponding evidence file is then
+  required. Changing the deployment gate never rewrites shards; restore the
+  prior config and evidence to roll back.
 - Shared mode: switch the config to `local` or `partitioned`; do not delete the
   `shared/` directory.
 - Partitioned mode: switch the config back to `local`/`shared`. The
@@ -334,9 +416,12 @@ Result:
 - `--peer-cmd` must be supplied explicitly; no host discovery or built-in SSH
   transport. Peer identity is the worker's self-reported hostname (same-host
   hostname is rejected, not cryptographically attested).
-- Multi-host `PASS` evidence in `probe.multi-host.json` is preflight evidence;
-  the shared-mode runtime gate still consumes the same-host `probe.json` and a
-  config does not yet require multi-host evidence.
+- The deployment gate is selected by explicit `shared.deployment`; there is no
+  automatic topology detection. Legacy configs without the field default to
+  `same-host`, so a multi-host deployment must declare `"multi-host"`; a
+  misdeclared same-host config is an operator/config error, not detected by the
+  store. With no second host, multi-host deployment remains `NOT_RUN` and fails
+  closed.
 - No dynamic membership, no leader election, no cross-host RPC/Redis/DB.
 - The probe runs at init/explicit preflight, not periodically; a volume that
   degrades after init is not re-probed automatically. Existing evidence

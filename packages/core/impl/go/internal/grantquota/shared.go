@@ -206,8 +206,15 @@ func validateManifest(manifest *Manifest, config *Config) *Error {
 	return nil
 }
 
+func sharedDeploymentScope(config *Config) string {
+	if config != nil && config.Shared != nil && config.Shared.Deployment == "multi-host" {
+		return "multi-host"
+	}
+	return "same-host"
+}
+
 func loadManifest(stateDir string, config *Config) (*Manifest, *Error) {
-	if gateErr := CheckProbeGate(stateDir, "same-host"); gateErr != nil {
+	if gateErr := CheckProbeGate(stateDir, sharedDeploymentScope(config)); gateErr != nil {
 		return nil, gateErr
 	}
 	file := sharedManifestPath(stateDir)
@@ -237,17 +244,27 @@ func initSharedStore(stateDir string, config *Config, realm *string, now string)
 	if _, err := os.Stat(sharedManifestPath(stateDir)); err == nil {
 		return nil, newError("E_POLICY", "grant_quota_exists", "shared grant quota store is already initialized", false, nil)
 	}
-	probe := RunVolumeProbe(sharedDir(stateDir), "same-host")
-	if probe.Status != "PASS" || !probe.Persisted {
-		failed := make([]map[string]any, 0)
-		for _, check := range probe.Checks {
-			if check.Status == "FAIL" || check.Status == "NOT_RUN" {
-				failed = append(failed, map[string]any{"id": check.ID, "status": check.Status})
-			}
+	scope := sharedDeploymentScope(config)
+	if scope == "multi-host" {
+		if gateErr := CheckProbeGate(stateDir, "multi-host"); gateErr != nil {
+			return nil, gateErr
 		}
-		return nil, newError("E_POLICY", "quota_store_unsupported",
-			"shared grant quota store probe did not pass", false,
-			map[string]any{"probe_status": probe.Status, "persisted": probe.Persisted, "checks": failed})
+	} else {
+		probe := RunVolumeProbe(sharedDir(stateDir), "same-host")
+		if probe.Status != "PASS" || !probe.Persisted {
+			failed := make([]map[string]any, 0)
+			for _, check := range probe.Checks {
+				if check.Status == "FAIL" || check.Status == "NOT_RUN" {
+					failed = append(failed, map[string]any{"id": check.ID, "status": check.Status})
+				}
+			}
+			return nil, newError("E_POLICY", "quota_store_unsupported",
+				"shared grant quota store probe did not pass", false,
+				map[string]any{
+					"scope": "same-host", "probe_status": probe.Status,
+					"persisted": probe.Persisted, "checks": failed,
+				})
+		}
 	}
 	manifest := &Manifest{
 		Format:     SharedFormat,
