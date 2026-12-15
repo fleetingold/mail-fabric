@@ -1,6 +1,7 @@
 # RIK M1.4 首切片：key-provider 抽象 + Windows DPAPI（2026-12-14）
 
-Status: **Node `IMPLEMENTED`（仅 RIK seed 读取路径）；Rust / Go `NOT_IMPLEMENTED`。**
+Status: **Node `IMPLEMENTED`（本切片）；Rust / Go `IMPLEMENTED`（后续 parity 切片，
+见 [`m14-key-provider-dpapi-parity-20261215.md`](./m14-key-provider-dpapi-parity-20261215.md)）。**
 Base `mail-fabric` `2566dbe`；worktree `..\mail-fabric-m14-dpapi`，分支
 `feat/m14-key-provider-dpapi`；WIP `3296135`，fix `301717b`；**不 push**。
 `spec/`、`mf/1.0.0`、wire、DSH/mailbox/生产状态零 diff；未碰 WSL/3090；未生成或打印私钥。
@@ -158,8 +159,10 @@ npm run hygiene:check   # 见 §3.3，base 既有失败
 
 ## 4. 边界与未做
 
-- 仅 Node `mf-rik`。Rust `mf-rik` / Go 读取路径零 diff；DPAPI parity 留后续片
-  （Rust 需选 `windows` crate 或独立 helper，并处理 vendor/依赖策略）。
+- 本首切片仅 Node `mf-rik`；Rust `mf-rik` 与 Go key-provider seam 的 DPAPI parity
+  已在后续切片补齐（见
+  [`m14-key-provider-dpapi-parity-20261215.md`](./m14-key-provider-dpapi-parity-20261215.md)），
+  不再作为未做项。
 - 不做 key 生成、不做明文→DPAPI 的正式 provisioning CLI、不强制 seed 文件权限、
   不接 KMS/HSM/cert store、不做 `LocalMachine`/服务账户、不做 entropy。
 - 不把 DPAPI 解密结果写入日志、审计、证据或 bundle 之外的任何文件；不新增

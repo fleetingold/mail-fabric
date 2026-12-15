@@ -73,7 +73,8 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [rust-rik-cli-20261213.md](./rust-rik-cli-20261213.md) | Rust offline RIK grant/revoke bundle CLI (JCS+Ed25519 bundle, strict import, dedupe/idempotency/epoch fence/sticky revoke, dry-run, atomic write + audit; no wire/protocol change) |
 | [rik-wire-design-20261213.md](./rik-wire-design-20261213.md) | RIK wire first-slice design: bundle-carried grant/revoke announcements, auto-import, dedup/replay/sync, off→observe→enforce migration (design only) |
 | [rik-revoke-rotation-20261214.md](./rik-revoke-rotation-20261214.md) | RIK M1.3: online revoke (`enforce-revoke`, local store + sidecar + verifier) and RIK rotation (`mf-rik-rotation/1` dual signature + `mf-rik-keyring/1` chain, overlap/rollback; Node/Go; Rust NOT_IMPLEMENTED) |
-| [m14-key-provider-dpapi-20261214.md](./m14-key-provider-dpapi-20261214.md) | RIK M1.4 first slice: Node RIK seed key-provider seam (`plaintext` default + Windows DPAPI CurrentUser read path), fail-closed error map, no seed in logs/evidence, CLI provider flags; Rust/Go parity deferred |
+| [m14-key-provider-dpapi-20261214.md](./m14-key-provider-dpapi-20261214.md) | RIK M1.4 first slice: Node RIK seed key-provider seam (`plaintext` default + Windows DPAPI CurrentUser read path), fail-closed error map, no seed in logs/evidence, CLI provider flags |
+| [m14-key-provider-dpapi-parity-20261215.md](./m14-key-provider-dpapi-parity-20261215.md) | RIK M1.4 follow-up: Rust key-provider/DPAPI parity + Go `internal/rik` key-provider seam, real Windows CurrentUser tests and Node/Rust/Go blob interop |
 | [toolchain-conformance-20261211.md](./toolchain-conformance-20261211.md) | Post-freeze toolchain conformance |
 | [l2-conformance-20261211.md](./l2-conformance-20261211.md) | L2 behavior slice |
 | [l3-close-20261211.md](./l3-close-20261211.md) | L3 security/state-machine close-out |
