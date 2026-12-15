@@ -3,9 +3,12 @@
 Status: **implemented locally, not pushed.** The original M2.4 local slice is in
 public-beta `master` via `5215745`; the cross-host follow-up is commit `7791354`
 on branch `feat/m24-cross-host-probe` (based on `master` @ `a301b81`); the
-owner-ruled deployment-scope gate is a follow-up on branch
-`feat/m24-scope-gate` in an independent worktree for 2026-12-15. No `spec/`,
+owner-ruled deployment-scope gate is commit `1596c3b` on branch
+`feat/m24-scope-gate`; the VM second-host probe runbook/runner is on branch
+`feat/m24-vm-probe` (based on `1596c3b`) for 2026-12-15. No `spec/`,
 wire-frame, transport or mailbox change; no production/WSL/3090 data access.
+Current VM availability check is `NOT_RUN` (no usable VM; owner actions in
+`docs/ops/m24-vm-second-host-probe-20261215.md`).
 
 This slice builds on M2.3 Shape B (same-host shared shards). It adds the
 conditional Shape C gate, the explicit Shape D fallback and the real second-host
@@ -236,7 +239,9 @@ grant-probe --grant-state-dir D:\mf-shared --scope multi-host --peer host-b ^
   2026-12-15; actual `scope=multi-host` runs without a configured peer command
   are `NOT_RUN`, and no SMB/NFS or active/active claim is made. Tests cover the
   protocol with a synthetic distinct peer and reject a local process using the
-  same hostname.
+  same hostname. The VM second-host plan/runner is prepared in
+  `docs/ops/m24-vm-second-host-probe-20261215.md`; its availability check on
+  the current host is `NOT_RUN` (no VM backend/candidate; see §6.4).
 - Cross-host `PASS` requires a peer command on a distinct host against the same
   shared directory, with second-host capability checks, bidirectional
   visibility, wall-clock offset/uncertainty within 5 s and peer monotonic/wall
@@ -267,8 +272,9 @@ grant-probe --grant-state-dir D:\mf-shared --scope multi-host --peer host-b ^
 | Existing Node shared suite (`grant-quota-shared.test.mjs`) | 14 | pass |
 | Existing Node local/parity suites | included in `npm test` | pass |
 | Go package (`go test ./internal/grantquota`) | existing + 4 probe + 3 gate tests (7 peer-fault subtests) | pass |
+| VM probe tool (`scripts/ops/m24-vm-probe.test.mjs`) | 7 | pass |
 | Rust explicit partitioned rejection | 10 total in `grant_cli` | pass |
-| Full `npm test` | 377 tests, 376 pass, 1 Windows-only skip, 0 fail | pass |
+| Full `npm test` | 384 tests, 383 pass, 1 Windows-only skip, 0 fail | pass |
 | Full `go test ./...` | all packages | pass |
 
 Probe/gate tests include: real PASS on a temp directory; a real child process
@@ -388,6 +394,30 @@ Result:
 - No configured second host was available; no production/WSL/3090 data was
   read or written. No push.
 
+### 6.4 VM second-host probe (2026-12-15, WIP / NOT_RUN)
+
+Runbook, VM resource/network/share/cleanup plan and owner action checklist:
+`docs/ops/m24-vm-second-host-probe-20261215.md`. Runner:
+`scripts/ops/m24-vm-probe.mjs` (`check` and `probe` commands; uses existing
+`grant-probe --scope multi-host --peer-cmd ... --peer-dir ...`); tests:
+`scripts/ops/m24-vm-probe.test.mjs` (7 pass, synthetic fixture only).
+
+Current host availability check (`node scripts/ops/m24-vm-probe.mjs check
+--asset-dir ...`, exit 0, `probe_status=NOT_RUN`):
+
+- blockers: `no_existing_vm_candidate`, `no_vm_backend_or_management_tool`,
+  `hyperv_feature_disabled`, `virtualization_firmware_or_slat_unavailable`;
+- Hyper-V All/Hypervisor/Management-PowerShell disabled; only
+  VirtualMachinePlatform enabled (WSL2, not used); no VMware/VirtualBox/QEMU;
+  no VM disk/ISO assets; OpenSSH + SMB cmdlets available but no guest/share.
+- `probe` without `--peer-cmd` in an isolated temp share root returns
+  `NOT_RUN` (exit 2), cleans the isolated dir (`cleanup.removed=true`), and
+  leaves no state; synthetic fixture `PASS`/`FAIL` tests cover runner
+  verification and cleanup only, not a real VM claim.
+- No real VM/SMB/NFS probe was executed; no production/WSL/3090 data touched;
+  no push. Owner actions to provide a VM/backend/share/peer transport are
+  listed in the runbook §1.1.
+
 ## 7. Rollback
 
 - Probe only: remove `shared/probe.json` (and `probe.multi-host.json`); shared
@@ -405,6 +435,10 @@ Result:
 - Full slice: revert the M2.4 commits. M2.2 local and M2.3 shared configs remain
   readable; the new fields are optional. A failed probe never mutates an
   initialized store.
+- VM probe tool: it only creates/removes an isolated temp directory under
+  `--share-root` (unless `--keep`); VM/share/SSH cleanup and rollback steps are
+  in `docs/ops/m24-vm-second-host-probe-20261215.md` §5. No production/WSL/3090
+  state is modified.
 
 ## 8. Known limitations / non-claims
 
@@ -412,7 +446,9 @@ Result:
   actual cross-host run without a configured peer command remains `NOT_RUN`,
   and there is no SMB/NFS or current second-host evidence. The protocol is
   covered by tests with a synthetic distinct peer; both real workers were
-  exercised locally and reject same-host use.
+  exercised locally and reject same-host use. The VM second-host runner/runbook
+  is prepared, but current host has no usable VM/backend; owner actions are in
+  the runbook §1.1.
 - `--peer-cmd` must be supplied explicitly; no host discovery or built-in SSH
   transport. Peer identity is the worker's self-reported hostname (same-host
   hostname is rejected, not cryptographically attested).
