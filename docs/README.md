@@ -64,6 +64,7 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [freeze-mf-1.0.0.md](./freeze-mf-1.0.0.md) | Frozen protocol decisions |
 | [realm-boundary-v0.md](./realm-boundary-v0.md) | Realm boundary configuration guard |
 | [transport-v0.md](./transport-v0.md) | Transport binding profile |
+| [client-inbound-api-20261216.md](./client-inbound-api-20261216.md) | Additive local client inbound API draft/implementation: peers, receive-claim, ack-complete, lease/redelivery/cleanup, DSH seam gap |
 | [journal-retention-20261213.md](./journal-retention-20261213.md) | Journal rotation/retention/compaction slice (Node/Go/Rust) |
 | [policy-v1-observe-20261213.md](./policy-v1-observe-20261213.md) | policy/1 observe layer (Node/Go enforce; Rust observe; R1-R4, no grant/lease/transport) |
 | [rust-policy-v1-observe-20261213.md](./rust-policy-v1-observe-20261213.md) | Rust policy/1 observe slice (strict v1 parse, R1-R4, Node↔Rust vectors; no enforce/transport) |

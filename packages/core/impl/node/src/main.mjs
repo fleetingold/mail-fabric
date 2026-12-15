@@ -7,6 +7,7 @@ import { getManifest } from "./manifest.mjs";
 import { runControl } from "./control.mjs";
 import { checkBoundary } from "./boundary.mjs";
 import { runTransportCli } from "./transport/cli.mjs";
+import { runClientCli } from "./client-inbound-cli.mjs";
 
 function usage() {
   console.error(`mf-broker (node skeleton)
@@ -23,6 +24,10 @@ function usage() {
   transport-status
   transport-spool --state-dir <dir>
   transport-journal-maintain --state-dir <dir> [--journal-policy <file>] [--apply] [--now <UTC timestamp>]
+  client-peers --realm <realm> --trust <file>
+  client-receive-claim --state-dir <dir> --consumer <name> [--ttl-ms <n>] [--limit <n>] [--now <UTC timestamp>] [--lock-timeout-ms <n>] [--lock-stale-ms <n>]
+  client-ack-complete --state-dir <dir> --consumer <name> --lease-id <id> [--msg-id <id>] [--outcome completed] [--now <UTC timestamp>]
+  client-inbound-maintain --state-dir <dir> [--completed-retention-ms <n>] [--apply] [--now <UTC timestamp>]
   --version`);
 }
 
@@ -64,6 +69,9 @@ async function main(argv) {
   }
   if (cmd.startsWith("transport-")) {
     return await runTransportCli(argv);
+  }
+  if (cmd.startsWith("client-")) {
+    return await runClientCli(argv);
   }
   usage();
   return 3;
