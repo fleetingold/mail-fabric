@@ -1,22 +1,26 @@
 # M2.4: shared-volume capability probe + static partition fallback
 
-Status: **implemented locally, not pushed.** Base `mail-fabric` `master`
-@ `2566dbe`; worktree `..\mail-fabric-m24-volume-probe`; branch
-`feat/m24-volume-probe`; feature commit `8cbe5cb` (WIP design commit `5d08a5a`).
-No `spec/`, wire-frame, transport or mailbox change; no production/WSL/3090
-access. (`master` advanced to `8447943` during the slice to sanitize the M5.2
-drill doc; this branch stays based on the dispatched `2566dbe`.)
+Status: **implemented locally, not pushed.** The original M2.4 local slice is in
+public-beta `master` via `5215745`; the cross-host follow-up is based on current
+`master` @ `a301b81` and developed on branch `feat/m24-cross-host-probe` in an
+independent worktree for 2026-12-15. No `spec/`, wire-frame, transport or
+mailbox change; no production/WSL/3090 data access.
 
 This slice builds on M2.3 Shape B (same-host shared shards). It adds the
-conditional Shape C gate and the explicit Shape D fallback:
+conditional Shape C gate, the explicit Shape D fallback and the real second-host
+probe path:
 
 1. a structured capability probe that must be `PASS` before shared mode starts;
 2. an explicit static partition store (`ceil(limit/N)` upper bound, exact split)
-   for deployments without a trusted shared volume.
+   for deployments without a trusted shared volume;
+3. an explicit cross-host peer probe for `cross_host_visibility` and
+   `cross_host_clock_offset`.
 
-Multi-machine active/active is **not assumed**. Cross-host checks are
-`NOT_RUN` without a second host; single-host multi-process is tested with real
-child processes.
+Multi-machine active/active is **not assumed**. Cross-host checks require an
+explicit peer command that runs the probe worker on a second host against the
+same shared directory; without a peer command they are `NOT_RUN`. A local
+process reporting the parent's hostname is rejected `FAIL`. Single-host
+multi-process is tested with real child processes.
 
 ## 1. Capability probe
 
@@ -38,8 +42,8 @@ The probe runs against the actual `<grant-state-dir>/shared` directory:
 | `monotonic_clock` | yes | a monotonic clock advances for lease deadlines |
 | `wall_clock_consistency` | yes | wall time and monotonic time do not diverge > 10 s during the probe |
 | `cross_process_clock_offset` | yes | child and parent wall clocks agree within 10 s (same host) |
-| `cross_host_visibility` | multi-host | `NOT_RUN` without a second host |
-| `cross_host_clock_offset` | multi-host | `NOT_RUN` without a second host |
+| `cross_host_visibility` | multi-host | the peer command ran on a different host against the same shared directory; the peer passed `store_dir`, `exclusive_create`, `atomic_replace`, `file_fsync`, live-lock exclusivity and stale-lock takeover, read the parent value 64 times without partial/mismatched JSON, and its own value is visible to the parent |
+| `cross_host_clock_offset` | multi-host | the peer's monotonic clock advanced, its wall/monotonic clocks stayed consistent, and the measured cross-host wall-clock offset and measurement uncertainty are both within 5 s (design §5.3) |
 | `evidence_persist` | yes | the result file itself can be atomically written |
 
 Per-check status: `PASS`, `FAIL`, `NOT_RUN`, `UNSUPPORTED` (`UNSUPPORTED` is
@@ -47,14 +51,30 @@ non-fatal for `dir_fsync`). Overall status:
 
 - `FAIL` if any required check fails or is missing;
 - `NOT_RUN` if a required check could not run (e.g. multi-host scope without a
-  second host);
+  configured peer command, or `same-host` scope);
 - `PASS` otherwise.
+
+Cross-host status rules (`scope=multi-host`):
+
+- no peer command (`--peer-cmd` absent): both cross-host checks are `NOT_RUN`;
+  `--peer` alone records the requested peer and does not run anything;
+- peer command configured but spawn/exit/JSON/host-identity failure, same-host
+  peer, peer capability/visibility failure, or clock failure: `FAIL` (fail
+  closed, never silently downgraded to `NOT_RUN`);
+- distinct peer and every check passes: cross-host checks are `PASS`, and the
+  overall multi-host result can be `PASS`.
+
+The parent sends an explicit argv array to the peer (no shell) and appends
+`<peer-dir> <token>`; the worker runs on the peer host and writes its result and
+probe files only inside the shared directory.
 
 ### 1.2 Evidence and gate
 
 - `PASS` evidence for same-host scope is stored in `<stateDir>/shared/probe.json`
   (`mf-grant-quota-probe/1`); multi-host scope uses `probe.multi-host.json`, so
-  a `NOT_RUN` multi-host probe never overwrites a same-host `PASS`.
+  a `NOT_RUN`/`FAIL` multi-host probe never overwrites a same-host `PASS`.
+  Multi-host check details record `peer_host`, `peer_platform`, `peer_impl`,
+  `peer_pid`, `peer_dir`, peer capability outcomes and the clock detail.
 - `grant-init` in shared mode runs the probe; any status other than `PASS` (or a
   failed evidence write) refuses init with
   `E_POLICY/quota_store_unsupported`. There is no silent local fallback.
@@ -63,6 +83,9 @@ non-fatal for `dir_fsync`). Overall status:
   required same-host checks. A missing, corrupt, failed or incomplete evidence
   file fails closed with `E_POLICY/quota_store_unsupported` and a
   `probe_missing` / `probe_invalid` / `probe_not_pass` detail reason.
+- The same-host gate above remains the runtime gate for shared mode; the
+  multi-host evidence file is separate preflight evidence and is not yet
+  mandatory in the shared-mode gate (no config field requests multi-host).
 - `grant-probe` can preflight a volume before init; it exits `0` only for
   `PASS`, `2` for `FAIL`/`NOT_RUN`.
 
@@ -145,26 +168,52 @@ Result shape (abridged):
 
 | Implementation | Probe | Partition | Notes |
 | --- | --- | --- | --- |
-| Node | `src/grant-quota-probe.mjs` + `src/grant-quota-probe-child.mjs` | `src/grant-quota.mjs` (`store.kind=partitioned`) | child spawned via `node`; no new dependency |
-| Go | `internal/grantquota/probe.go` | `internal/grantquota/partition.go` | probe child is the `mf-quota` binary in hidden `__probe-child` argv mode; Go tests intercept the same mode in `TestMain` |
+| Node | `src/grant-quota-probe.mjs` + `src/grant-quota-probe-child.mjs` + `src/grant-quota-probe-peer.mjs` | `src/grant-quota.mjs` (`store.kind=partitioned`) | child spawned via `node`; second-host worker is the standalone `grant-quota-probe-peer.mjs`; no new dependency |
+| Go | `internal/grantquota/probe.go` + `internal/grantquota/probe_peer.go` | `internal/grantquota/partition.go` | probe child is the `mf-quota` binary in hidden `__probe-child` argv mode; peer worker is the same binary in hidden `__probe-peer` argv mode; Go tests intercept both modes in `TestMain` |
 | Rust | — | explicit rejection | `E_POLICY/grant_quota_partitioned_not_implemented`; `shared` remains `E_POLICY/grant_quota_shared_not_implemented` |
 
 CLI additions (Node and Go):
 
 ```text
-grant-probe --grant-state-dir <dir> [--scope same-host|multi-host] [--peer <host>] [--now]
+grant-probe --grant-state-dir <dir> [--scope same-host|multi-host] [--peer <host>]
+            [--peer-dir <path-on-peer>] [--peer-cmd <json-argv-array>] [--now]
 ```
 
-`--peer` is recorded but cannot make a cross-host check runnable in this slice;
-the checks remain `NOT_RUN` and multi-host scope cannot reach `PASS`.
+- `--peer` records the requested peer name; it does not enable execution.
+- `--peer-cmd` is a JSON array of strings (no shell) that launches the peer
+  worker on the second host; the parent appends `<peer-dir> <token>`. A
+  Node-to-Node example:
+
+```text
+grant-probe --grant-state-dir D:\mf-shared --scope multi-host --peer host-b ^
+  --peer-dir /mnt/mf-shared ^
+  --peer-cmd "[\"ssh\",\"host-b\",\"node\",\"/opt/mail-fabric/grant-quota-probe-peer.mjs\"]"
+```
+
+- `--peer-dir` defaults to the local shared directory path when omitted; set it
+  explicitly (prefer an absolute path visible on the peer host) when the shared
+  directory has a different path there.
+- Go peers can use the same binary: use `--peer-cmd` with the Go `mf-quota`
+  executable plus `"__probe-peer"`; the peer worker protocol and JSON result are
+  shared between Node and Go.
+- Without `--peer-cmd`, multi-host checks are `NOT_RUN` and the overall
+  multi-host result cannot reach `PASS`.
 
 ## 4. Multi-machine stance
 
-- No second host is available in this slice; `cross_host_visibility` and
-  `cross_host_clock_offset` are always `NOT_RUN`, and `scope=multi-host` is
-  therefore `NOT_RUN` (never `PASS`).
+- No reachable/configured real second host was available in this environment on
+  2026-12-15; actual `scope=multi-host` runs without a configured peer command
+  are `NOT_RUN`, and no SMB/NFS or active/active claim is made. Tests cover the
+  protocol with a synthetic distinct peer and reject a local process using the
+  same hostname.
+- Cross-host `PASS` requires a peer command on a distinct host against the same
+  shared directory, with second-host capability checks, bidirectional
+  visibility, wall-clock offset/uncertainty within 5 s and peer monotonic/wall
+  consistency. The probe is fail closed: same-host or invocation failure is
+  `FAIL`, not `NOT_RUN`.
 - A same-host `PASS` only authorizes the Shape B shared directory on this host;
-  it is not evidence for SMB/NFS or active/active across hosts.
+  it is not evidence for SMB/NFS or active/active across hosts. Multi-host
+  evidence is stored separately in `probe.multi-host.json`.
 - A multi-host deployment without a trusted shared volume uses the explicit
   partitioned store; a failed probe is never silently converted into
   partitioned mode. The operator changes the config (and starts a new state
@@ -174,28 +223,33 @@ the checks remain `NOT_RUN` and multi-host scope cannot reach `PASS`.
 
 | Suite | Cases | Result |
 | --- | --- | --- |
-| Node probe (`grant-quota-probe.test.mjs`) | 9 | pass |
+| Node probe (`grant-quota-probe.test.mjs`) | 13 | pass |
 | Node partition (`grant-quota-partitioned.test.mjs`) | 9 | pass |
-| Node↔Go probe/partition parity (`grant-quota-partition-parity.test.mjs`) | 1 | pass |
+| Node↔Go probe/partition parity (`grant-quota-partition-parity.test.mjs`) | 1 (probe PASS/FAIL/same-host/CLI-error parity) | pass |
 | Existing Node shared suite (`grant-quota-shared.test.mjs`) | 14 | pass |
 | Existing Node local/parity suites | included in `npm test` | pass |
-| Go package (`go test ./internal/grantquota`) | existing + 11 new | pass |
-| Rust explicit partitioned rejection | 1 new (10 total in `grant_cli`) | pass |
-| Full `npm test` | 353 tests, 352 pass, 1 Windows-only skip, 0 fail | pass |
+| Go package (`go test ./internal/grantquota`) | existing + 4 new probe tests (7 peer-fault subtests) | pass |
+| Rust explicit partitioned rejection | 10 total in `grant_cli` | pass |
+| Full `npm test` | 373 tests, 372 pass, 1 Windows-only skip, 0 fail | pass |
 | Full `go test ./...` | all packages | pass |
 
 Probe tests include: real PASS on a temp directory; a real child process for
 visibility/lock/stale takeover; failed `mkdir`; fake child visibility/clock/
-crash failures; multi-host `NOT_RUN` without overwriting same-host evidence;
-missing/corrupt/FAIL evidence gate; CLI PASS/NOT_RUN exit codes; evidence
+crash failures; real peer worker capability/visibility/clock checks; synthetic
+distinct-peer multi-host PASS; same-host peer rejection; peer visibility,
+capability, stale-lock, clock, wall/monotonic and crash faults; multi-host
+`NOT_RUN` without peer command and without overwriting same-host evidence;
+missing/corrupt/FAIL evidence gate; CLI PASS/FAIL/NOT_RUN exit codes; evidence
 bounds. Partition tests include: split math (`limit<N`, 60k/256); strict config;
 init/report/show/verify; four real processes admitting exactly the limit;
 manifest mismatch; zero share; observe/dry-run; role-lease fence.
 
 ## 6. Verification
 
-Commands run in this worktree on 2026-12-14 (evidence kept outside the repo in
-an owner-local `obs/evidence/mail-fabric-m24-20261214/` directory):
+### 6.1 Original M2.4 slice (2026-12-14)
+
+Commands run in the original worktree on 2026-12-14 (evidence kept outside the
+repo in an owner-local `obs/evidence/mail-fabric-m24-20261214/` directory):
 
 ```powershell
 npm run grant-quota:probe                 # 9 pass
@@ -216,12 +270,45 @@ git diff 2566dbe -- spec packages/core/impl/node/src/transport packages/core/imp
 Result:
 
 - Wire/transport/`spec/` diff is empty (exit 0, no output).
-- `npm run hygiene:check` fails on this base with 3 pre-existing
-  user-profile-variable findings in `docs/m52b-cold-standby-drill-20261214.md`;
-  the same 3 findings fail on a clean `2566dbe` checkout. `master` `8447943` (later)
-  sanitizes that file. The M2.4 slice introduces no new finding and does not
-  edit that file.
+- On the original `2566dbe` base, `npm run hygiene:check` failed with 3
+  pre-existing user-profile-variable findings in
+  `docs/m52b-cold-standby-drill-20261214.md`; `master` later sanitized that
+  file. No M2.4 change introduced a finding.
 - No production/WSL/3090 command was executed; no push.
+
+### 6.2 Cross-host follow-up (2026-12-15)
+
+Commands run in the independent worktree on base `master` @ `a301b81`
+(evidence kept outside the repo in an owner-local
+`obs/evidence/mail-fabric-m24-cross-host-20261215/` directory):
+
+```powershell
+node --test packages/core/impl/node/test/grant-quota-probe.test.mjs        # 13 pass
+node --test packages/core/impl/node/test/grant-quota-shared.test.mjs       # 14 pass
+node --test packages/core/impl/node/test/grant-quota-shared-parity.test.mjs # pass
+node --test packages/core/impl/node/test/grant-quota-partitioned.test.mjs  # 9 pass
+node --test packages/core/impl/node/test/grant-quota-partition-parity.test.mjs # pass
+npm test                                  # 373 tests, 372 pass, 1 Windows-only skip, 0 fail
+cd packages/core/impl/go; go test ./...   # all packages pass
+cd packages/core/impl/rust; cargo test --locked --test grant_cli   # 10 pass
+npm run verify:freeze                     # PASS mf/1.0.0, 20 artifacts
+npm run lint:spec                         # L0 135/135 PASS
+npm run boundary:check                    # PASS
+npm run hygiene:check                     # PASS
+npm run conformance:node                  # 161 passed, 9 skipped, 0 failed
+git diff a301b81 -- spec packages/core/impl/node/src/transport packages/core/impl/go/internal/transport packages/core/impl/rust/src/transport adapters migrate
+```
+
+Result:
+
+- Wire/transport/`spec/`/adapter/migrate diff is empty (exit 0, no output).
+- Isolated-DIR CLI evidence: same-host `PASS`; `scope=multi-host --peer host-b`
+  without `--peer-cmd` is `NOT_RUN` (exit 2); a local Node peer worker is
+  rejected `FAIL` (`peer is the same host`, exit 2); the synthetic distinct
+  fixture peer exercises the `PASS` path only in tests/evidence labelled
+  synthetic, never as a real-host claim.
+- No configured second host was available (no SSH target, only local addresses);
+  no production/WSL/3090 data was read or written. No push.
 
 ## 7. Rollback
 
@@ -239,8 +326,17 @@ Result:
 
 ## 8. Known limitations / non-claims
 
-- No multi-host claim; no second-host test, no SMB/NFS evidence. The probe
-  never returns `PASS` for `scope=multi-host`.
+- No reachable/configured real second host was available on 2026-12-15: an
+  actual cross-host run without a configured peer command remains `NOT_RUN`,
+  and there is no SMB/NFS or current second-host evidence. The protocol is
+  covered by tests with a synthetic distinct peer; both real workers were
+  exercised locally and reject same-host use.
+- `--peer-cmd` must be supplied explicitly; no host discovery or built-in SSH
+  transport. Peer identity is the worker's self-reported hostname (same-host
+  hostname is rejected, not cryptographically attested).
+- Multi-host `PASS` evidence in `probe.multi-host.json` is preflight evidence;
+  the shared-mode runtime gate still consumes the same-host `probe.json` and a
+  config does not yet require multi-host evidence.
 - No dynamic membership, no leader election, no cross-host RPC/Redis/DB.
 - The probe runs at init/explicit preflight, not periodically; a volume that
   degrades after init is not re-probed automatically. Existing evidence

@@ -25,6 +25,8 @@ import {
 
 const CLI = fileURLToPath(new URL("../src/quota-cli.mjs", import.meta.url));
 const FAKE_CHILD = fileURLToPath(new URL("./fixtures/probe-fake-child.mjs", import.meta.url));
+const REAL_PEER = fileURLToPath(new URL("../src/grant-quota-probe-peer.mjs", import.meta.url));
+const FAKE_PEER = fileURLToPath(new URL("./fixtures/probe-fake-peer.mjs", import.meta.url));
 const T0 = "2026-12-14T04:00:00.000Z";
 const T1 = "2026-12-14T04:00:01.000Z";
 const GRANT = "grant-0193f1a2-7c4d-7e8f-9a01-2b3c4d5e6f70";
@@ -61,8 +63,22 @@ function withFakeMode(mode, fn) {
   }
 }
 
-function runCli(args) {
-  const result = spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8" });
+function withFakePeerMode(mode, fn) {
+  const previous = process.env.MF_PROBE_PEER_FAKE;
+  process.env.MF_PROBE_PEER_FAKE = mode;
+  try {
+    return fn();
+  } finally {
+    if (previous === undefined) delete process.env.MF_PROBE_PEER_FAKE;
+    else process.env.MF_PROBE_PEER_FAKE = previous;
+  }
+}
+
+function runCli(args, extraEnv = {}) {
+  const result = spawnSync(process.execPath, [CLI, ...args], {
+    encoding: "utf8",
+    env: { ...process.env, ...extraEnv },
+  });
   const line = result.stdout.trim().split(/\r?\n/).filter(Boolean).pop() ?? "";
   let json = null;
   if (line) {
@@ -181,6 +197,176 @@ test("multi-host probe is NOT_RUN without a second host and does not overwrite s
   assert.equal(fs.existsSync(path.join(dir, "shared", "probe.multi-host.json")), true);
 });
 
+test("real peer worker performs capability, visibility and clock checks on the shared directory", (t) => {
+  const dir = tempDir(t);
+  const shared = path.join(dir, "shared");
+  fs.mkdirSync(shared, { recursive: true });
+  const token = "worker-unit-token";
+  const prefix = path.join(shared, `.probe-${token}`);
+  fs.writeFileSync(
+    `${prefix}.request.json`,
+    JSON.stringify({
+      format: "mf-grant-quota-probe-peer-request/1",
+      token,
+      expected_value: `${token}:peer-value`,
+      reads: 64,
+      stale_ms: 1000,
+      created_at: new Date().toISOString(),
+    }),
+    "utf8"
+  );
+  fs.writeFileSync(
+    `${prefix}.parent-value.json`,
+    JSON.stringify({ token, value: `${token}:peer-value` }),
+    "utf8"
+  );
+  fs.writeFileSync(`${prefix}.parent.lock`, JSON.stringify({ owner: "probe-parent", token }), "utf8");
+  fs.writeFileSync(`${prefix}.stale.lock`, JSON.stringify({ owner: "stale", token: "stale" }), "utf8");
+  const staleTime = new Date(Date.now() - 10_000);
+  fs.utimesSync(`${prefix}.stale.lock`, staleTime, staleTime);
+  const spawned = spawnSync(process.execPath, [REAL_PEER, shared, token], { encoding: "utf8" });
+  assert.equal(spawned.status, 0, spawned.stderr);
+  const result = JSON.parse(spawned.stdout.trim().split(/\r?\n/).pop());
+  assert.equal(result.format, "mf-grant-quota-probe-peer-result/1");
+  assert.equal(result.ok, true);
+  assert.equal(result.token, token);
+  assert.equal(result.host, os.hostname());
+  assert.equal(result.visibility.ok, true);
+  assert.equal(result.visibility.reads, 64);
+  assert.equal(result.visibility.mismatches, 0);
+  assert.equal(result.visibility.partial_reads, 0);
+  for (const id of [
+    "store_dir",
+    "exclusive_create",
+    "atomic_replace",
+    "file_fsync",
+    "exclusive_lock",
+    "stale_takeover",
+  ]) {
+    assert.equal(result.capabilities[id].ok, true, id);
+  }
+  assert.ok(["PASS", "UNSUPPORTED"].includes(result.capabilities.dir_fsync.status));
+  assert.equal(result.monotonic.ok, true);
+  assert.equal(result.wall_monotonic.ok, true);
+  const stale = JSON.parse(fs.readFileSync(`${prefix}.stale.lock`, "utf8"));
+  assert.equal(stale.owner, "probe-peer");
+  assert.equal(stale.token, token);
+  const childValue = JSON.parse(fs.readFileSync(`${prefix}.child-value.json`, "utf8"));
+  assert.equal(childValue.token, token);
+  assert.equal(childValue.host, os.hostname());
+});
+
+test("multi-host probe passes with a distinct peer command and persists separate evidence", (t) => {
+  const dir = tempDir(t);
+  const shared = path.join(dir, "shared");
+  const sameHost = runVolumeProbe(shared);
+  assert.equal(sameHost.status, "PASS");
+  const result = withFakePeerMode("pass", () =>
+    runVolumeProbe(shared, {
+      scope: "multi-host",
+      peer: "host-b",
+      peerCmd: [process.execPath, FAKE_PEER],
+    })
+  );
+  assert.equal(result.scope, "multi-host");
+  assert.equal(result.status, "PASS");
+  assert.equal(result.persisted, true);
+  for (const id of ["cross_host_visibility", "cross_host_clock_offset"]) {
+    const entry = result.checks.find((candidate) => candidate.id === id);
+    assert.equal(entry.status, "PASS", `${id}: ${JSON.stringify(entry.detail)}`);
+    assert.equal(entry.detail.peer_host, "fixture-second-host.invalid");
+  }
+  assert.deepEqual(fs.readdirSync(shared).filter((name) => name.startsWith(".probe-")), []);
+  const multiEvidence = JSON.parse(
+    fs.readFileSync(path.join(shared, "probe.multi-host.json"), "utf8")
+  );
+  assert.equal(multiEvidence.status, "PASS");
+  assert.equal(multiEvidence.scope, "multi-host");
+  assert.equal(readProbeEvidence(dir).evidence.status, "PASS");
+});
+
+test("multi-host probe rejects using the local host as the second host", (t) => {
+  const dir = tempDir(t);
+  const result = runVolumeProbe(path.join(dir, "shared"), {
+    scope: "multi-host",
+    peer: "host-b",
+    peerCmd: [process.execPath, REAL_PEER],
+  });
+  assert.equal(result.status, "FAIL");
+  for (const id of ["cross_host_visibility", "cross_host_clock_offset"]) {
+    const entry = result.checks.find((candidate) => candidate.id === id);
+    assert.equal(entry.status, "FAIL", id);
+    assert.equal(entry.detail.error, "peer is the same host");
+  }
+  assert.equal(
+    fs.existsSync(path.join(dir, "shared", "probe.multi-host.json")),
+    true
+  );
+  const stored = JSON.parse(fs.readFileSync(path.join(dir, "shared", "probe.multi-host.json"), "utf8"));
+  assert.equal(stored.status, "FAIL");
+  assert.deepEqual(
+    fs.readdirSync(path.join(dir, "shared")).filter((name) => name.startsWith(".probe-")),
+    []
+  );
+});
+
+test("multi-host probe fails on peer visibility, capability and clock faults", (t) => {
+  for (const mode of ["visibility_fail", "capability_fail", "no_child_value", "stale_not_taken"]) {
+    const dir = tempDir(t);
+    const result = withFakePeerMode(mode, () =>
+      runVolumeProbe(path.join(dir, "shared"), {
+        scope: "multi-host",
+        peer: "host-b",
+        peerCmd: [process.execPath, FAKE_PEER],
+      })
+    );
+    assert.equal(result.status, "FAIL", mode);
+    assert.equal(
+      result.checks.find((entry) => entry.id === "cross_host_visibility").status,
+      "FAIL",
+      mode
+    );
+    assert.equal(
+      result.checks.find((entry) => entry.id === "cross_host_clock_offset").status,
+      "PASS",
+      mode
+    );
+  }
+  for (const mode of ["clock_fail", "wall_monotonic_fail"]) {
+    const dir = tempDir(t);
+    const result = withFakePeerMode(mode, () =>
+      runVolumeProbe(path.join(dir, "shared"), {
+        scope: "multi-host",
+        peer: "host-b",
+        peerCmd: [process.execPath, FAKE_PEER],
+      })
+    );
+    assert.equal(result.status, "FAIL", mode);
+    assert.equal(
+      result.checks.find((entry) => entry.id === "cross_host_visibility").status,
+      "PASS",
+      mode
+    );
+    assert.equal(
+      result.checks.find((entry) => entry.id === "cross_host_clock_offset").status,
+      "FAIL",
+      mode
+    );
+  }
+  const dir = tempDir(t);
+  const crashed = withFakePeerMode("crash", () =>
+    runVolumeProbe(path.join(dir, "shared"), {
+      scope: "multi-host",
+      peer: "host-b",
+      peerCmd: [process.execPath, FAKE_PEER],
+    })
+  );
+  assert.equal(crashed.status, "FAIL");
+  for (const id of ["cross_host_visibility", "cross_host_clock_offset"]) {
+    assert.equal(crashed.checks.find((entry) => entry.id === id).status, "FAIL", id);
+  }
+});
+
 test("shared mode requires PASS probe evidence and fails closed without it", (t) => {
   const dir = tempDir(t);
   initGrantQuota(dir, { realm: "win-a", now: T0, config: sharedConfig() });
@@ -242,6 +428,58 @@ test("grant-probe CLI reports PASS/NOT_RUN and exits 2 when not PASS", (t) => {
   const invalid = runCli(["grant-probe", "--grant-state-dir", dir, "--scope", "planetary"]);
   assert.equal(invalid.status, 2);
   assert.equal(invalid.json.error.reason, "invalid_probe_scope");
+
+  const invalidCommand = runCli([
+    "grant-probe",
+    "--grant-state-dir",
+    dir,
+    "--scope",
+    "multi-host",
+    "--peer-cmd",
+    "not-json",
+  ]);
+  assert.equal(invalidCommand.status, 2);
+  assert.equal(invalidCommand.json.error.reason, "invalid_probe_peer_command");
+
+  const multiPass = runCli(
+    [
+      "grant-probe",
+      "--grant-state-dir",
+      dir,
+      "--scope",
+      "multi-host",
+      "--peer",
+      "host-b",
+      "--peer-cmd",
+      JSON.stringify([process.execPath, FAKE_PEER]),
+      "--now",
+      T0,
+    ],
+    { MF_PROBE_PEER_FAKE: "pass" }
+  );
+  assert.equal(multiPass.status, 0);
+  assert.equal(multiPass.json.ok, true);
+  assert.equal(multiPass.json.status, "PASS");
+  assert.equal(multiPass.json.scope, "multi-host");
+  assert.equal(multiPass.json.peer, "host-b");
+
+  const multiSameHost = runCli([
+    "grant-probe",
+    "--grant-state-dir",
+    dir,
+    "--scope",
+    "multi-host",
+    "--peer",
+    "host-b",
+    "--peer-cmd",
+    JSON.stringify([process.execPath, REAL_PEER]),
+  ]);
+  assert.equal(multiSameHost.status, 2);
+  assert.equal(multiSameHost.json.status, "FAIL");
+  assert.equal(
+    multiSameHost.json.checks.find((entry) => entry.id === "cross_host_visibility").detail.error,
+    "peer is the same host"
+  );
 
   const unknown = runCli(["grant-probe", "--grant-state-dir", dir, "--bogus", "1"]);
   assert.equal(unknown.status, 3);

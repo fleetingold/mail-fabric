@@ -16,6 +16,8 @@ import { fileURLToPath } from "node:url";
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("../../../../..", import.meta.url)));
 const NODE_CLI = fileURLToPath(new URL("../src/quota-cli.mjs", import.meta.url));
 const NODE_REGISTRY_CLI = fileURLToPath(new URL("../src/registry-cli.mjs", import.meta.url));
+const REAL_PEER = fileURLToPath(new URL("../src/grant-quota-probe-peer.mjs", import.meta.url));
+const FAKE_PEER = fileURLToPath(new URL("./fixtures/probe-fake-peer.mjs", import.meta.url));
 const GO_DIR = path.join(REPO_ROOT, "packages/core/impl/go");
 const T0 = "2026-12-14T04:00:00.000Z";
 const T1 = "2026-12-14T04:00:01.000Z";
@@ -39,11 +41,12 @@ function goBinary(t, work) {
   return binary;
 }
 
-function run(binary, args) {
+function run(binary, args, extraEnv = {}) {
+  const env = { ...process.env, ...extraEnv };
   const result =
     binary === null
-      ? spawnSync(process.execPath, [NODE_CLI, ...args], { encoding: "utf8" })
-      : spawnSync(binary, args, { encoding: "utf8" });
+      ? spawnSync(process.execPath, [NODE_CLI, ...args], { encoding: "utf8", env })
+      : spawnSync(binary, args, { encoding: "utf8", env });
   const line = result.stdout.trim().split(/\r?\n/).pop();
   let json = null;
   if (line) {
@@ -114,8 +117,8 @@ test("Node and Go partitioned CLIs and probes return the same results", (t) => {
   fs.writeFileSync(goConfig, JSON.stringify(partitionConfig()), "utf8");
 
   function compare(nodeArgs, goArgs, options = {}) {
-    const node = run(null, nodeArgs);
-    const go = run(binary, goArgs);
+    const node = run(null, nodeArgs, options.env);
+    const go = run(binary, goArgs, options.env);
     assert.equal(go.status, node.status, `exit differs: ${nodeArgs.join(" ")}\nnode=${node.stderr}\ngo=${go.stderr}`);
     if (options.normalize) {
       assert.deepEqual(options.normalize(go.json), options.normalize(node.json), `JSON differs: ${nodeArgs.join(" ")}`);
@@ -159,6 +162,48 @@ test("Node and Go partitioned CLIs and probes return the same results", (t) => {
     ["grant-probe", "--grant-state-dir", nodeDir, "--scope", "multi-host", "--now", T0],
     ["grant-probe", "--grant-state-dir", goDir, "--scope", "multi-host", "--now", T0],
     { normalize: normalizeProbe }
+  );
+
+  // Cross-host probe protocol parity with a synthetic distinct peer.
+  const fakePeerCmd = JSON.stringify([process.execPath, FAKE_PEER]);
+  compare(
+    ["grant-probe", "--grant-state-dir", nodeDir, "--scope", "multi-host", "--peer", "host-b",
+      "--peer-dir", path.join(nodeDir, "shared"), "--peer-cmd", fakePeerCmd, "--now", T0],
+    ["grant-probe", "--grant-state-dir", goDir, "--scope", "multi-host", "--peer", "host-b",
+      "--peer-dir", path.join(goDir, "shared"), "--peer-cmd", fakePeerCmd, "--now", T0],
+    { normalize: normalizeProbe, env: { MF_PROBE_PEER_FAKE: "pass" } }
+  );
+  compare(
+    ["grant-probe", "--grant-state-dir", nodeDir, "--scope", "multi-host", "--peer", "host-b",
+      "--peer-dir", path.join(nodeDir, "shared"), "--peer-cmd", fakePeerCmd, "--now", T0],
+    ["grant-probe", "--grant-state-dir", goDir, "--scope", "multi-host", "--peer", "host-b",
+      "--peer-dir", path.join(goDir, "shared"), "--peer-cmd", fakePeerCmd, "--now", T0],
+    { normalize: normalizeProbe, env: { MF_PROBE_PEER_FAKE: "clock_fail" } }
+  );
+  // Both reject a local process posing as the second host.
+  const realPeerCmd = JSON.stringify([process.execPath, REAL_PEER]);
+  compare(
+    ["grant-probe", "--grant-state-dir", nodeDir, "--scope", "multi-host", "--peer", "host-b",
+      "--peer-dir", path.join(nodeDir, "shared"), "--peer-cmd", realPeerCmd, "--now", T0],
+    ["grant-probe", "--grant-state-dir", goDir, "--scope", "multi-host", "--peer", "host-b",
+      "--peer-dir", path.join(goDir, "shared"), "--peer-cmd", realPeerCmd, "--now", T0],
+    { normalize: normalizeProbe }
+  );
+  const goPeerCmd = JSON.stringify([binary, "__probe-peer"]);
+  compare(
+    ["grant-probe", "--grant-state-dir", nodeDir, "--scope", "multi-host", "--peer", "host-b",
+      "--peer-dir", path.join(nodeDir, "shared"), "--peer-cmd", goPeerCmd, "--now", T0],
+    ["grant-probe", "--grant-state-dir", goDir, "--scope", "multi-host", "--peer", "host-b",
+      "--peer-dir", path.join(goDir, "shared"), "--peer-cmd", goPeerCmd, "--now", T0],
+    { normalize: normalizeProbe }
+  );
+  compare(
+    ["grant-probe", "--grant-state-dir", nodeDir, "--scope", "multi-host", "--peer-cmd", "not-json"],
+    ["grant-probe", "--grant-state-dir", goDir, "--scope", "multi-host", "--peer-cmd", "not-json"]
+  );
+  compare(
+    ["grant-probe", "--grant-state-dir", nodeDir, "--scope", "multi-host", "--peer-dir", ""],
+    ["grant-probe", "--grant-state-dir", goDir, "--scope", "multi-host", "--peer-dir", ""]
   );
 
   // A count/index change is the same fail-closed boundary in both.

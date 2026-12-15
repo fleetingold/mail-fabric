@@ -88,7 +88,7 @@ const COMMANDS = {
   "grant-verify": { required: ["grant-state-dir"], allowed: ["grant-state-dir"] },
   "grant-probe": {
     required: ["grant-state-dir"],
-    allowed: ["grant-state-dir", "scope", "peer", "now"],
+    allowed: ["grant-state-dir", "scope", "peer", "peer-dir", "peer-cmd", "now"],
   },
 };
 
@@ -109,7 +109,8 @@ function usage() {
     "              [--now] [--dry-run]",
     "  grant-report|grant-show --grant-state-dir <dir> [--now <RFC3339>]",
     "  grant-verify --grant-state-dir <dir>",
-    "  grant-probe --grant-state-dir <dir> [--scope same-host|multi-host] [--peer <host>] [--now]",
+    "  grant-probe --grant-state-dir <dir> [--scope same-host|multi-host] [--peer <host>]",
+    "              [--peer-dir <path-on-peer>] [--peer-cmd <json-argv-array>] [--now]",
     "  --version",
     "",
     `  dimensions: ${DIMENSIONS.join(", ")}`,
@@ -381,9 +382,23 @@ function main(argv) {
     } else if (command === "grant-check") {
       result = runGrantCheck(flags, nowIso);
     } else if (command === "grant-probe") {
+      let peerCmd = null;
+      if (flags["peer-cmd"] !== undefined) {
+        try {
+          peerCmd = JSON.parse(flags["peer-cmd"]);
+        } catch {
+          throw new GrantQuotaError(
+            "E_PROTO",
+            "invalid_probe_peer_command",
+            "probe peer command must be a non-empty JSON array of strings"
+          );
+        }
+      }
       result = runGrantQuotaOp(flags["grant-state-dir"], "probe", {
         scope: flags.scope ?? "same-host",
         peer: flags.peer ?? null,
+        peerDir: flags["peer-dir"] ?? null,
+        peerCmd,
         now: nowIso,
       });
     } else if (command.startsWith("grant-")) {

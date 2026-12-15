@@ -1652,7 +1652,7 @@ export function verifyGrantQuota(stateDir) {
 
 export function probeGrantQuotaStore(
   stateDir,
-  { scope = "same-host", peer = null, now = new Date().toISOString() } = {}
+  { scope = "same-host", peer = null, peerDir = null, peerCmd = null, now = new Date().toISOString() } = {}
 ) {
   if (typeof stateDir !== "string" || stateDir.length === 0) {
     fail("E_PROTO", "invalid_state_dir", "grant quota state directory is required");
@@ -1663,8 +1663,37 @@ export function probeGrantQuotaStore(
   if (peer !== null && (typeof peer !== "string" || peer.length === 0 || peer.length > 255)) {
     fail("E_PROTO", "invalid_probe_peer", "probe peer must be a non-empty string");
   }
+  if (
+    peerDir !== null &&
+    (typeof peerDir !== "string" ||
+      peerDir.length === 0 ||
+      peerDir.length > 4096 ||
+      peerDir.includes("\u0000"))
+  ) {
+    fail("E_PROTO", "invalid_probe_peer_dir", "probe peer dir must be a non-empty path string");
+  }
+  if (peerCmd !== null) {
+    const valid =
+      Array.isArray(peerCmd) &&
+      peerCmd.length >= 1 &&
+      peerCmd.length <= 64 &&
+      peerCmd.every(
+        (part) =>
+          typeof part === "string" &&
+          part.length > 0 &&
+          part.length <= 4096 &&
+          !part.includes("\u0000")
+      );
+    if (!valid) {
+      fail(
+        "E_PROTO",
+        "invalid_probe_peer_command",
+        "probe peer command must be a non-empty JSON array of strings"
+      );
+    }
+  }
   const at = normalizeNow(now);
-  const result = runVolumeProbe(sharedDirPath(stateDir), { scope });
+  const result = runVolumeProbe(sharedDirPath(stateDir), { scope, peer, peerDir, peerCmd });
   return { ok: result.status === "PASS", op: "grant.probe", scope, peer, ...result, now: at.iso };
 }
 
@@ -1681,6 +1710,8 @@ export function runGrantQuotaOp(stateDir, op, params = {}) {
       return probeGrantQuotaStore(stateDir, {
         scope: params.scope ?? "same-host",
         peer: params.peer ?? null,
+        peerDir: params.peerDir ?? null,
+        peerCmd: params.peerCmd ?? null,
         now: params.now ?? new Date().toISOString(),
       });
     case "report":

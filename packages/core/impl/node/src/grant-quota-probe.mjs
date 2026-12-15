@@ -20,6 +20,8 @@ export const PROBE_FORMAT = "mf-grant-quota-probe/1";
 export const PROBE_FILE = "probe.json";
 export const PROBE_MULTI_HOST_FILE = "probe.multi-host.json";
 export const PROBE_CHILD_FORMAT = "mf-grant-quota-probe-child/1";
+export const PROBE_PEER_REQUEST_FORMAT = "mf-grant-quota-probe-peer-request/1";
+export const PROBE_PEER_RESULT_FORMAT = "mf-grant-quota-probe-peer-result/1";
 export const PROBE_SCOPES = ["same-host", "multi-host"];
 export const PROBE_STATUSES = ["PASS", "FAIL", "NOT_RUN"];
 export const CHECK_STATUSES = ["PASS", "FAIL", "NOT_RUN", "UNSUPPORTED"];
@@ -69,6 +71,8 @@ export const REQUIRED_MULTI_HOST_CHECKS = [
 const PROBE_TTL_MS = 2_000;
 const LOCK_PROBE_TIMEOUT_MS = 500;
 const STALE_PROBE_MS = 1_000;
+const PEER_STALE_BACKDATE_MS = STALE_PROBE_MS * 10;
+const CROSS_HOST_CLOCK_TOLERANCE_MS = 5_000;
 const CHILD_TIMEOUT_MS = 20_000;
 const CHILD_PATH = fileURLToPath(new URL("./grant-quota-probe-child.mjs", import.meta.url));
 
@@ -142,7 +146,23 @@ function safeUnlink(file) {
 }
 
 function cleanupProbeFiles(paths) {
+  if (paths === null || paths === undefined) return;
   for (const file of Object.values(paths)) safeUnlink(file);
+}
+
+function validPeerCommand(value) {
+  return (
+    Array.isArray(value) &&
+    value.length >= 1 &&
+    value.length <= 64 &&
+    value.every(
+      (part) =>
+        typeof part === "string" &&
+        part.length > 0 &&
+        part.length <= 4096 &&
+        !part.includes("\u0000")
+    )
+  );
 }
 
 function classifyDirFsyncError(err) {
@@ -222,18 +242,286 @@ function runChildProbe(dir, token, expectedValue, childPath = CHILD_PATH) {
   };
 }
 
+function preparePeerProbe(dir, token, expectedValue) {
+  const paths = probePaths(dir, token);
+  const request = {
+    format: PROBE_PEER_REQUEST_FORMAT,
+    token,
+    expected_value: expectedValue,
+    reads: 64,
+    stale_ms: STALE_PROBE_MS,
+    created_at: new Date().toISOString(),
+  };
+  const requestWrite = atomicWrite(paths.request, request);
+  if (!requestWrite.ok) {
+    cleanupProbeFiles(paths);
+    return { ok: false, paths, error: `peer request write failed: ${requestWrite.error}` };
+  }
+  const valueWrite = atomicWrite(paths.parentValue, { token, value: expectedValue });
+  if (!valueWrite.ok) {
+    cleanupProbeFiles(paths);
+    return { ok: false, paths, error: `peer parent value write failed: ${valueWrite.error}` };
+  }
+  try {
+    const parentLockFd = fs.openSync(paths.parentLock, "wx", 0o600);
+    fs.writeFileSync(parentLockFd, JSON.stringify({ owner: "probe-parent", token }), "utf8");
+    fs.closeSync(parentLockFd);
+    const staleFd = fs.openSync(paths.staleLock, "wx", 0o600);
+    fs.writeFileSync(staleFd, JSON.stringify({ owner: "stale", token: "stale" }), "utf8");
+    fs.closeSync(staleFd);
+    const staleTime = new Date(Date.now() - PEER_STALE_BACKDATE_MS);
+    fs.utimesSync(paths.staleLock, staleTime, staleTime);
+  } catch (err) {
+    cleanupProbeFiles(paths);
+    return { ok: false, paths, error: `peer lock setup failed: ${err.code ?? err.message}` };
+  }
+  return { ok: true, paths };
+}
+
+function executePeerProbe(dir, peerDir, peerCmd, token, requestedPeer) {
+  const expectedValue = `${token}:peer-value`;
+  const prepared = preparePeerProbe(dir, token, expectedValue);
+  if (!prepared.ok) {
+    return {
+      prepared: false,
+      error: prepared.error,
+      paths: prepared.paths,
+      peerToken: token,
+      requestedPeer,
+      peerDir,
+      t0: null,
+      t1: null,
+      result: null,
+    };
+  }
+  const startedWall = Date.now();
+  const spawned = spawnSync(peerCmd[0], [...peerCmd.slice(1), peerDir, token], {
+    encoding: "utf8",
+    timeout: CHILD_TIMEOUT_MS,
+    windowsHide: true,
+  });
+  const finishedWall = Date.now();
+  const line = (spawned.stdout ?? "").trim().split(/\r?\n/).filter(Boolean).pop() ?? "";
+  let result = null;
+  if (line.length > 0) {
+    try {
+      result = JSON.parse(line);
+    } catch {
+      result = null;
+    }
+  }
+  let error = null;
+  if (spawned.error !== undefined && spawned.error !== null) {
+    error = `peer did not finish: ${spawned.error.code ?? spawned.error.message}`;
+  } else if (spawned.status !== 0) {
+    error = `peer exited ${spawned.status}: ${(spawned.stderr ?? "").trim().slice(0, 200)}`;
+  } else if (result === null) {
+    error = "peer produced no JSON result";
+  } else if (result.format !== PROBE_PEER_RESULT_FORMAT || result.token !== token) {
+    error = "peer result format/token mismatch";
+  } else if (result.ok !== true) {
+    error = `peer failed: ${result.error ?? "unknown"}`;
+  } else if (typeof result.host !== "string" || result.host.length === 0) {
+    error = "peer result host is missing";
+  }
+  return {
+    prepared: true,
+    error,
+    paths: prepared.paths,
+    peerToken: token,
+    requestedPeer,
+    peerDir,
+    t0: startedWall,
+    t1: finishedWall,
+    result,
+  };
+}
+
+function evaluateCrossHost(execution, parentHost) {
+  if (execution.error !== null) {
+    const detail = {
+      error: execution.error,
+      peer: execution.requestedPeer,
+      peer_dir: execution.peerDir,
+    };
+    return [
+      check("cross_host_visibility", "FAIL", detail),
+      check("cross_host_clock_offset", "FAIL", { ...detail }),
+    ];
+  }
+  const peer = execution.result;
+  const peerHost = peer.host;
+  const peerPlatform = typeof peer.platform === "string" ? peer.platform : null;
+  const peerImpl = typeof peer.impl === "string" ? peer.impl : null;
+  const peerPid = Number.isSafeInteger(peer.pid) ? peer.pid : null;
+  if (peerHost.toLowerCase() === parentHost.toLowerCase()) {
+    const detail = {
+      error: "peer is the same host",
+      peer: execution.requestedPeer,
+      peer_host: peerHost,
+      parent_host: parentHost,
+      peer_platform: peerPlatform,
+      peer_impl: peerImpl,
+      peer_pid: peerPid,
+      peer_dir: execution.peerDir,
+    };
+    return [
+      check("cross_host_visibility", "FAIL", detail),
+      check("cross_host_clock_offset", "FAIL", { ...detail }),
+    ];
+  }
+
+  const caps = peer.capabilities && typeof peer.capabilities === "object" ? peer.capabilities : {};
+  const capOk = (id) => caps[id] !== undefined && caps[id] !== null && caps[id].ok === true;
+  const requiredCaps = {
+    store_dir: capOk("store_dir"),
+    exclusive_create: capOk("exclusive_create"),
+    atomic_replace: capOk("atomic_replace"),
+    file_fsync: capOk("file_fsync"),
+    exclusive_lock: capOk("exclusive_lock"),
+    stale_takeover: capOk("stale_takeover"),
+  };
+  const dirFsyncStatus =
+    caps.dir_fsync && typeof caps.dir_fsync.status === "string" ? caps.dir_fsync.status : "MISSING";
+
+  let childValueSeen = false;
+  let childValueError = null;
+  try {
+    const value = JSON.parse(fs.readFileSync(execution.paths.childValue, "utf8"));
+    childValueSeen = value.token === execution.peerToken && value.pid === peer.pid && value.host === peerHost;
+    if (!childValueSeen) childValueError = "child value token/pid/host mismatch";
+  } catch (err) {
+    childValueError = err.code ?? err.message;
+  }
+  let parentLockPreserved = false;
+  try {
+    const lock = JSON.parse(fs.readFileSync(execution.paths.parentLock, "utf8"));
+    parentLockPreserved = lock.owner === "probe-parent" && lock.token === execution.peerToken;
+  } catch {
+    parentLockPreserved = false;
+  }
+  let staleLockTaken = false;
+  try {
+    const stale = JSON.parse(fs.readFileSync(execution.paths.staleLock, "utf8"));
+    staleLockTaken = stale.owner === "probe-peer" && stale.token === execution.peerToken;
+  } catch {
+    staleLockTaken = false;
+  }
+  const visibility = peer.visibility && typeof peer.visibility === "object" ? peer.visibility : {};
+  const peerVisible =
+    visibility.ok === true &&
+    Number.isSafeInteger(visibility.reads) &&
+    visibility.reads > 0 &&
+    visibility.mismatches === 0 &&
+    visibility.partial_reads === 0;
+  const capsOk = Object.values(requiredCaps).every((value) => value === true);
+  const visibilityOk = peerVisible && childValueSeen && parentLockPreserved && staleLockTaken && capsOk;
+  const visibilityDetail = {
+    peer: execution.requestedPeer,
+    peer_host: peerHost,
+    peer_platform: peerPlatform,
+    peer_impl: peerImpl,
+    peer_pid: peerPid,
+    peer_dir: execution.peerDir,
+    reads: Number.isSafeInteger(visibility.reads) ? visibility.reads : 0,
+    mismatches: Number.isSafeInteger(visibility.mismatches) ? visibility.mismatches : null,
+    partial_reads: Number.isSafeInteger(visibility.partial_reads) ? visibility.partial_reads : null,
+    child_value_seen: childValueSeen,
+    parent_lock_preserved: parentLockPreserved,
+    stale_lock_owner: staleLockTaken,
+    capabilities: {
+      ...requiredCaps,
+      dir_fsync: dirFsyncStatus,
+    },
+  };
+  if (!visibilityOk) {
+    const problems = [];
+    if (!peerVisible) problems.push("peer did not observe the parent value");
+    if (!childValueSeen) {
+      problems.push(
+        `parent did not observe the peer value${childValueError === null ? "" : `: ${childValueError}`}`
+      );
+    }
+    if (!parentLockPreserved) problems.push("live parent lock was not preserved");
+    if (!staleLockTaken) problems.push("stale lock takeover was not visible to the parent");
+    for (const [id, ok] of Object.entries(requiredCaps)) {
+      if (ok !== true) problems.push(`peer capability ${id} failed`);
+    }
+    visibilityDetail.error = problems.join("; ");
+  }
+
+  const mono = peer.monotonic && typeof peer.monotonic === "object" ? peer.monotonic : {};
+  const wallMono =
+    peer.wall_monotonic && typeof peer.wall_monotonic === "object" ? peer.wall_monotonic : {};
+  const q1 = Number(peer.started_wall_ms);
+  const q2 = Number(peer.finished_wall_ms);
+  const validTimes =
+    Number.isFinite(q1) &&
+    Number.isFinite(q2) &&
+    Number.isFinite(execution.t0) &&
+    Number.isFinite(execution.t1);
+  const offset = validTimes ? Math.round((q1 - execution.t0 + (q2 - execution.t1)) / 2) : null;
+  const uncertainty = validTimes ? Math.round((execution.t1 - execution.t0) / 2) : null;
+  const peerClockOk = mono.ok === true && wallMono.ok === true;
+  const offsetOk =
+    validTimes &&
+    Math.abs(offset) <= CROSS_HOST_CLOCK_TOLERANCE_MS &&
+    uncertainty <= CROSS_HOST_CLOCK_TOLERANCE_MS;
+  const clockOk = peerClockOk && offsetOk;
+  const clockDetail = {
+    peer: execution.requestedPeer,
+    peer_host: peerHost,
+    peer_platform: peerPlatform,
+    peer_impl: peerImpl,
+    offset_ms: offset,
+    absolute_offset_ms: offset === null ? null : Math.abs(offset),
+    tolerance_ms: CROSS_HOST_CLOCK_TOLERANCE_MS,
+    uncertainty_ms: uncertainty,
+    rtt_ms: validTimes ? execution.t1 - execution.t0 : null,
+    peer_monotonic_ok: mono.ok === true,
+    peer_wall_monotonic_ok: wallMono.ok === true,
+    peer_monotonic_delta_ms: typeof mono.delta_ms === "number" ? mono.delta_ms : null,
+    peer_wall_skew_ms: typeof wallMono.skew_ms === "number" ? wallMono.skew_ms : null,
+  };
+  if (!clockOk) {
+    const problems = [];
+    if (mono.ok !== true) problems.push("peer monotonic clock check failed");
+    if (wallMono.ok !== true) problems.push("peer wall/monotonic consistency check failed");
+    if (!validTimes) problems.push("peer clock timestamps are missing");
+    else if (Math.abs(offset) > CROSS_HOST_CLOCK_TOLERANCE_MS) {
+      problems.push(`peer wall clock offset ${offset} ms exceeds ${CROSS_HOST_CLOCK_TOLERANCE_MS} ms`);
+    } else if (uncertainty > CROSS_HOST_CLOCK_TOLERANCE_MS) {
+      problems.push(`clock measurement uncertainty ${uncertainty} ms exceeds ${CROSS_HOST_CLOCK_TOLERANCE_MS} ms`);
+    }
+    clockDetail.error = problems.join("; ");
+  }
+  return [
+    check("cross_host_visibility", visibilityOk ? "PASS" : "FAIL", visibilityDetail),
+    check("cross_host_clock_offset", clockOk ? "PASS" : "FAIL", clockDetail),
+  ];
+}
+
 /**
  * Probe the volume behind `dir`. Returns a structured result; it never throws
  * for a volume failure (the result carries FAIL/NOT_RUN checks instead).
  *
  * @param {string} dir the shared store directory (normally <stateDir>/shared)
- * @param {{scope?: "same-host"|"multi-host", now?: string, childPath?: string}} [options]
+ * @param {{scope?: "same-host"|"multi-host", now?: string, childPath?: string, peer?: string|null, peerDir?: string|null, peerCmd?: string[]|null}} [options]
  */
 export function runVolumeProbe(dir, options = {}) {
   const scope = options.scope === "multi-host" ? "multi-host" : "same-host";
   const childPath = typeof options.childPath === "string" && options.childPath.length > 0
     ? options.childPath
     : CHILD_PATH;
+  const peer = typeof options.peer === "string" && options.peer.length > 0 ? options.peer : null;
+  const peerCmd = options.peerCmd === undefined ? null : options.peerCmd;
+  const peerDir =
+    typeof options.peerDir === "string" &&
+    options.peerDir.length > 0 &&
+    options.peerDir.length <= 4096 &&
+    !options.peerDir.includes("\u0000")
+      ? options.peerDir
+      : dir;
   const startedWall = Date.now();
   const startedMono = monoMs();
   const checks = [];
@@ -448,6 +736,33 @@ export function runVolumeProbe(dir, options = {}) {
     }
   }
 
+  // Multi-host probe: only run the second-host worker when a peer command is
+  // configured; absence is NOT_RUN, never a silent pass.
+  const parentHost = result.host;
+  let peerExecution = null;
+  let peerPaths = null;
+  let peerPlan = null;
+  if (scope !== "multi-host") {
+    peerPlan = { kind: "not_run", detail: { reason: "same-host scope", peer } };
+  } else if (!storeReady) {
+    peerPlan = { kind: "not_run", detail: { reason: "store directory is unavailable", peer } };
+  } else if (peerCmd === null) {
+    peerPlan = {
+      kind: "not_run",
+      detail: { reason: peer === null ? "no second host configured" : "peer runner not configured", peer },
+    };
+  } else if (!validPeerCommand(peerCmd)) {
+    peerPlan = {
+      kind: "fail",
+      detail: { error: "peer command must be a non-empty JSON array of strings", peer },
+    };
+  } else {
+    const peerToken = crypto.randomUUID();
+    peerExecution = executePeerProbe(dir, peerDir, peerCmd, peerToken, peer);
+    peerPaths = peerExecution.paths;
+    peerPlan = { kind: "execute" };
+  }
+
   // Monotonic clock: lease deadlines depend on it.
   let monotonicOk = false;
   let monotonicDetail = null;
@@ -475,11 +790,17 @@ export function runVolumeProbe(dir, options = {}) {
     tolerance_ms: PROBE_TTL_MS * 5,
   }));
 
-  // Without a second host these can never pass, so they are always NOT_RUN in
-  // this implementation. The overall status therefore cannot authorize a
-  // multi-host claim.
-  checks.push(check("cross_host_visibility", "NOT_RUN", { reason: "no second host configured" }));
-  checks.push(check("cross_host_clock_offset", "NOT_RUN", { reason: "no second host configured" }));
+  if (peerPlan.kind === "not_run") {
+    checks.push(check("cross_host_visibility", "NOT_RUN", peerPlan.detail));
+    checks.push(check("cross_host_clock_offset", "NOT_RUN", peerPlan.detail));
+  } else if (peerPlan.kind === "fail") {
+    checks.push(check("cross_host_visibility", "FAIL", peerPlan.detail));
+    checks.push(check("cross_host_clock_offset", "FAIL", peerPlan.detail));
+  } else {
+    const [visibilityCheck, clockCheck] = evaluateCrossHost(peerExecution, parentHost);
+    checks.push(visibilityCheck);
+    checks.push(clockCheck);
+  }
 
   // Persist evidence before the final status is computed; the write itself is
   // a check. A second write reflects a failed persistence.
@@ -500,6 +821,7 @@ export function runVolumeProbe(dir, options = {}) {
   result.persisted = persisted.ok;
   result.evidence_file = persisted.ok ? evidencePath : null;
   cleanupProbeFiles(paths);
+  if (peerPaths !== null) cleanupProbeFiles(peerPaths);
   return result;
 }
 
