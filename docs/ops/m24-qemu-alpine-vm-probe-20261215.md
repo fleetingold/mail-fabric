@@ -1,12 +1,15 @@
 # M2.4 lightweight VM probe: QEMU TCG + Alpine Linux (2026-12-15)
 
-Status: **plan/scripts prepared; not deployed; current verdict `NOT_RUN`.** No
-QEMU, Alpine ISO, qcow2 disk, SMB share or VM was downloaded, installed or
-started in this slice. If the owner already has a ready independent VM, use it
-first with `scripts/ops/m24-vm-probe.mjs probe`; this QEMU route is the
-no-reboot fallback when Hyper-V/VMware/VirtualBox are unavailable (current
-host: Hyper-V disabled, no nested virtualization/SLAT, no VMware/VirtualBox,
-no QEMU/ISO; see `scripts/ops/m24-vm-probe.mjs check`).
+Status: **executed real VM probe: `PASS` (2026-12-15 18:10 local / 10:10 UTC).**
+Initial plan/scripts were prepared first, then owner-authorized QEMU portable +
+Alpine ISO were downloaded to an isolated directory, verified, and used for a
+real multi-host probe. The VM was stopped and the temporary SMB share/user/ACL,
+guest mounts, qcow2/ISO/QEMU assets and isolated work directory were removed
+after evidence capture; evidence is retained outside the repo under
+`obs/evidence/mail-fabric-m24-qemu-vm-probe-real-20261215/` (see §9). No
+Hyper-V enablement, reboot, system service installation, production/WSL/3090
+access or push. If the owner already has a ready independent VM, it still takes
+priority over QEMU for future runs.
 
 Tooling:
 
@@ -41,10 +44,16 @@ Tooling:
 
 1. Obtain portable QEMU for Windows x64 from the official download page
    `https://www.qemu.org/download/#windows` (Windows build index
-   `https://qemu.weilnetz.de/w64/`). Extract/place `qemu-system-x86_64.exe`,
-   `qemu-img.exe` and their DLLs in `<work-root>\qemu`. Verify the upstream
-   checksum/signature and run
-   `& "<work-root>\qemu\qemu-system-x86_64.exe" --version`.
+   `https://qemu.weilnetz.de/w64/`), or the verified npm portable package
+   `qemu-portable-win32-x64@0.2.1` (QEMU 11.0.2, tarball at
+   `https://registry.npmjs.org/qemu-portable-win32-x64/-/qemu-portable-win32-x64-0.2.1.tgz`,
+   verify npm integrity `sha512-d/jNLNfjuD8VMq+oLk0Ad+5WFYyT9PJx/mBd5bxm+yCCNZ+NJfyF8c8DcGNrjY3QcFzlYQ7uEiOGqKQ3aniqkg==`).
+   Extract to `<work-root>\qemu`; this package layout has binaries under
+   `package\bin` (`qemu-system-x86_64.exe`, `qemu-img.exe`) and firmware/BIOS
+   under `package\share\qemu`. Verify integrity/checksum and run
+   `& "<work-root>\qemu\package\bin\qemu-system-x86_64.exe" --version`.
+   QEMU needs `-L "<work-root>\qemu\package\share\qemu"` (the script
+   `m24-qemu-vm.mjs args` auto-detects this or accepts `--qemu-share`).
 2. Download the Alpine virt ISO from
    `https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/`
    (`alpine-virt-<version>-x86_64.iso`), verify its published `.sha256`, and
@@ -61,14 +70,15 @@ drive), `<host-share-root>` (dir exported temporarily over SMB), `<evidence-dir>
 
 ```powershell
 New-Item -ItemType Directory -Force -Path "<work-root>","<work-root>\qemu"
-& "<work-root>\qemu\qemu-img.exe" create -f qcow2 "<work-root>\m24-vm-b.qcow2" 20G
+& "<work-root>\qemu\package\bin\qemu-img.exe" create -f qcow2 "<work-root>\m24-vm-b.qcow2" 20G
 ```
 
 Get the exact argv from the script (no launch by the script):
 
 ```powershell
 node scripts/ops/m24-qemu-vm.mjs args `
-  --qemu-dir "<work-root>\qemu" `
+  --qemu-dir "<work-root>\qemu\package\bin" `
+  --qemu-share "<work-root>\qemu\package\share\qemu" `
   --disk "<work-root>\m24-vm-b.qcow2" `
   --iso "<work-root>\alpine-virt.iso"
 ```
@@ -76,7 +86,8 @@ node scripts/ops/m24-qemu-vm.mjs args `
 The generated install argv is equivalent to:
 
 ```text
-qemu-system-x86_64.exe -accel tcg,thread=multi -cpu max -smp 2 -m 2048
+qemu-system-x86_64.exe -L "<work-root>/qemu/package/share/qemu"
+  -accel tcg,thread=multi -cpu max -smp 2 -m 2048
   -machine q35 -drive "file=<work-root>/m24-vm-b.qcow2,if=virtio,format=qcow2"
   -cdrom "<work-root>/alpine-virt.iso" -boot d
   -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22
@@ -84,6 +95,10 @@ qemu-system-x86_64.exe -accel tcg,thread=multi -cpu max -smp 2 -m 2048
 ```
 
 Run argv is identical without `-cdrom ... -boot d` and with `-boot c`.
+For an ephemeral probe the Alpine live ISO can be used directly with the
+20 GiB qcow2 attached (no install-to-disk/reboot); the executed run used this
+ephemeral mode. Installing to `vda` with `setup-alpine` is optional for a
+persistent guest.
 
 Install (serial console, `-nographic`):
 
@@ -229,9 +244,12 @@ wall clock and 5 s offset. It removes the isolated temp directory unless
 - `NOT_RUN` (exit 2): no VM/peer configured or probe returned `NOT_RUN`;
   `plan`/`check` are `NOT_RUN` until a real VM is provided and probed.
 
-Current evidence: `NOT_RUN` (no QEMU/ISO/VM downloaded or deployed; see
-`obs/evidence/mail-fabric-m24-qemu-vm-probe-20261215/`). Plan/args generation
-and tests only validate the workflow; synthetic fixture PASS/FAIL is test-only.
+Initial plan/check evidence (before owner authorization) was `NOT_RUN` (no
+QEMU/ISO/VM assets; see
+`obs/evidence/mail-fabric-m24-qemu-vm-probe-20261215/`). After the authorized
+downloads and VM run on 2026-12-15, the real probe result is `PASS` — see §9 and
+`obs/evidence/mail-fabric-m24-qemu-vm-probe-real-20261215/`. Synthetic fixture
+PASS/FAIL remains test-only.
 
 ## 7. Cleanup and rollback
 
@@ -266,13 +284,14 @@ runner/docs; no shared state outside the isolated temp dir was touched). The
 existing M2.4 gate rollback remains: revert the gate/probe commits or restore
 the prior config/evidence; remove `probe*.json` to fail closed.
 
-## 8. Owner actions / blockers on current host
+## 8. Owner actions / blockers (pre-execution checklist)
 
-Current `check` result is `NOT_RUN` (`available=false`): no QEMU/VMware/
-VirtualBox/Hyper-V VM candidate; Hyper-V features disabled; firmware/SLAT
-virtualization unavailable; no QEMU binaries or Alpine ISO/qcow2 assets.
+Before owner authorization the `check` result was `NOT_RUN` (`available=false`):
+no QEMU/VMware/VirtualBox/Hyper-V VM candidate; Hyper-V features disabled;
+firmware/SLAT virtualization unavailable; no QEMU binaries or Alpine ISO/qcow2
+assets.
 
-To execute this QEMU plan, owner must:
+Required owner actions (now completed for the 2026-12-15 run):
 
 1. Download/extract portable QEMU and Alpine virt ISO into `<work-root>` (or
    provide an existing independent VM, which takes precedence).
@@ -281,6 +300,49 @@ To execute this QEMU plan, owner must:
    blocked), then remove them after the probe.
 3. Allow the host to run the local QEMU process and SSH loopback forward
    `127.0.0.1:2222`; no Hyper-V installation or reboot is needed.
-4. Run `check` with `--qemu-dir`/`--asset-dir`, create/install the Alpine disk,
-   build the static Go peer (or install Alpine Node), mount CIFS, then run
-   `probe` with `--peer-cmd`/`--peer-share-root`.
+4. Run `check` with `--qemu-dir`/`--asset-dir`, create the Alpine disk, build
+   the static Go peer (or install Alpine Node), mount CIFS, then run `probe`
+   with `--peer-cmd`/`--peer-share-root`.
+
+## 9. Actual execution result (2026-12-15 18:10 local / 10:10 UTC)
+
+- QEMU portable: npm package `qemu-portable-win32-x64@0.2.1`, tarball 90,162,384
+  bytes, SHA512 integrity matched npm metadata
+  (`sha512-d/jNLNfjuD8VMq+oLk0Ad+5WFYyT9PJx/mBd5bxm+yCCNZ+NJfyF8c8DcGNrjY3QcFzlYQ7uEiOGqKQ3aniqkg==`);
+  `qemu-system-x86_64.exe` / `qemu-img.exe` version **11.0.2**. Extracted to
+  isolated `<work-root>\qemu\package`; firmware loaded via
+  `-L <work-root>\qemu\package\share\qemu`.
+- Alpine ISO: `alpine-virt-3.25.0-x86_64.iso` (71,303,168 bytes), SHA256
+  `185c413aa9120a3a44caa6a63f8591fd4780f20a551fd3f9a7c96851f3c83360` matched
+  published `.sha256`. Guest kernel `7.3.7-1-virt`, Alpine 3.25.0.
+- Disk: 20 GiB qcow2 (`virtual size: 20 GiB`, attached via virtio).
+- VM: QEMU TCG (`-accel tcg,thread=multi -cpu max -smp 2 -m 2048 -machine q35`),
+  hostname `m24-vm-b` (verified via guest `hostname`, distinct from host),
+  QEMU user-net with loopback SSH forward `127.0.0.1:2222->22`, `-rtc
+  base=utc,clock=host`. No Hyper-V/WHPX, no reboot, no system service install.
+- Shared volume: temporary Windows local user `m24vmprobe` + SMB share
+  `M24VmProbe` over isolated `<work-root>\share`; guest mounted CIFS with
+  `vers=3.0,credentials=...,cache=none,actimeo=0,iocharset=utf8`; round-trip
+  file visibility verified in both directions before the probe.
+- Peer: Go static ELF built on host with `GOOS=linux GOARCH=amd64 CGO_ENABLED=0`
+  from repo `cmd/mf-quota`, copied to guest `/opt/mf/mf-quota`, invoked via
+  `--peer-cmd` SSH argv with hidden `__probe-peer` and `--peer-dir
+  /mnt/m24vmprobe/<isolated>/shared`.
+- Probe result: **PASS** (exit 0). All probe checks PASS (including optional
+  `dir_fsync` PASS on this CIFS mount); `cross_host_visibility` PASS
+  (reads=64, mismatches=0, partial_reads=0, child_value_seen=true,
+  parent_lock_preserved=true, stale_lock_owner=true, all peer capabilities
+  true); `cross_host_clock_offset` PASS (offset -210 ms, uncertainty 552 ms,
+  tolerance 5000 ms, peer monotonic/wall OK). Runner verification confirmed
+  `vm_host_distinct=true`, `vm_host_matches=true`, lock/stale/visibility/clock
+  all OK, isolated temp dir cleaned (`cleanup.removed=true`).
+- Evidence retained outside repo:
+  `obs/evidence/mail-fabric-m24-qemu-vm-probe-real-20261215/`
+  (`pass/vm-probe-result.json`, `pass/probe-result.json`,
+  `probe-pass.console.txt`, `vm-download-and-runtime-info.json`, `cleanup.txt`).
+- Cleanup performed: guest unmounted CIFS and powered off; QEMU process
+  stopped; temporary SMB share `M24VmProbe` removed; local user `m24vmprobe`
+  removed; share root/ACL, SSH key/known_hosts/credentials and entire isolated
+  `<work-root>` (QEMU/ISO/qcow2/static binary/logs) deleted; ports 2222/4444
+  closed; no scheduled task/service/Hyper-V change; evidence directory kept.
+  No production/WSL/3090/3109 touched; no push.

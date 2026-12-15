@@ -8,10 +8,14 @@ owner-ruled deployment-scope gate is commit `1596c3b` on branch
 `feat/m24-vm-probe` (based on `1596c3b`); the QEMU TCG + Alpine lightweight VM
 plan/scripts are on branch `feat/m24-qemu-vm-probe` (based on `0978999`) for
 2026-12-15. No `spec/`, wire-frame, transport or mailbox change; no
-production/WSL/3090 data access. Current VM availability check is `NOT_RUN` (no
-usable VM and no QEMU/ISO assets downloaded; owner actions in
+production/WSL/3090 data access. **Real QEMU TCG + Alpine VM second-host probe
+executed 2026-12-15: `PASS`** (guest hostname `m24-vm-b`, temporary SMB share +
+guest CIFS, static Go peer; evidence in
+`obs/evidence/mail-fabric-m24-qemu-vm-probe-real-20261215/`; assets/SMB
+share/user/VM cleaned after capture). Initial pre-authorization availability
+check was `NOT_RUN`; runbooks remain in
 `docs/ops/m24-vm-second-host-probe-20261215.md` and
-`docs/ops/m24-qemu-alpine-vm-probe-20261215.md`).
+`docs/ops/m24-qemu-alpine-vm-probe-20261215.md`.
 
 This slice builds on M2.3 Shape B (same-host shared shards). It adds the
 conditional Shape C gate, the explicit Shape D fallback and the real second-host
@@ -238,13 +242,13 @@ grant-probe --grant-state-dir D:\mf-shared --scope multi-host --peer host-b ^
 
 ## 4. Multi-machine stance
 
-- No reachable/configured real second host was available in this environment on
-  2026-12-15; actual `scope=multi-host` runs without a configured peer command
-  are `NOT_RUN`, and no SMB/NFS or active/active claim is made. Tests cover the
-  protocol with a synthetic distinct peer and reject a local process using the
-  same hostname. The VM second-host plan/runner is prepared in
-  `docs/ops/m24-vm-second-host-probe-20261215.md`; its availability check on
-  the current host is `NOT_RUN` (no VM backend/candidate; see §6.4).
+- No reachable/configured second host existed before the owner-authorized
+  QEMU route; actual `scope=multi-host` runs without a configured peer command
+  are `NOT_RUN`. On 2026-12-15 a real QEMU TCG Alpine guest (`m24-vm-b`) with
+  temporary Windows SMB share + guest CIFS and a static Go peer achieved
+  multi-host `PASS` (see §6.4); this is QEMU user-net/loopback CIFS, not a
+  physical-LAN/NFS/multi-host active-active claim. Tests also cover synthetic
+  distinct-peer and same-host rejection paths.
 - Cross-host `PASS` requires a peer command on a distinct host against the same
   shared directory, with second-host capability checks, bidirectional
   visibility, wall-clock offset/uncertainty within 5 s and peer monotonic/wall
@@ -398,7 +402,7 @@ Result:
 - No configured second host was available; no production/WSL/3090 data was
   read or written. No push.
 
-### 6.4 VM second-host probe (2026-12-15, WIP / NOT_RUN)
+### 6.4 VM second-host probe (2026-12-15): real VM PASS
 
 Runbook, VM resource/network/share/cleanup plan and owner action checklist:
 `docs/ops/m24-vm-second-host-probe-20261215.md`. Runner:
@@ -410,28 +414,45 @@ Lightweight no-reboot route: `docs/ops/m24-qemu-alpine-vm-probe-20261215.md`
 (QEMU TCG portable + Alpine virt ISO; 2 vCPU/2 GB/20 GB; independent hostname
 `m24-vm-b`; Windows temporary SMB share + guest CIFS; Go static peer or Alpine
 Node; no Hyper-V/reboot). Scripts: `scripts/ops/m24-qemu-vm.mjs plan|args`
-(read-only; prints exact downloads/disk/launch/SMB/CIFS/peer/cleanup commands),
-and `m24-vm-probe.mjs check --qemu-dir ... --asset-dir ...` detects portable
-QEMU/ISO/qcow2; tests: `scripts/ops/m24-qemu-vm.test.mjs` (4 pass). Current
-host has no QEMU/Alpine/ISO/qcow2 assets and no downloads/deployment were
-performed; QEMU plan status is `NOT_RUN`.
+(read-only; prints exact downloads/disk/launch/SMB/CIFS/peer/cleanup commands;
+QEMU firmware passed via `-L`), and `m24-vm-probe.mjs check --qemu-dir ...
+--asset-dir ...` detects portable QEMU/ISO/qcow2; tests:
+`scripts/ops/m24-qemu-vm.test.mjs` (4 pass).
 
-Current host availability check (`node scripts/ops/m24-vm-probe.mjs check
---asset-dir ...`, exit 0, `probe_status=NOT_RUN`):
+Historical initial availability check (before owner authorization) was
+`NOT_RUN` with blockers `no_existing_vm_candidate`,
+`no_vm_backend_or_management_tool`, `hyperv_feature_disabled`, and
+`virtualization_firmware_or_slat_unavailable`; Hyper-V features disabled; only
+VirtualMachinePlatform enabled (WSL2, not used); no VMware/VirtualBox/QEMU; no
+VM disk/ISO assets. `probe` without `--peer-cmd` in an isolated temp share root
+returns `NOT_RUN` (exit 2), cleans the isolated dir (`cleanup.removed=true`).
 
-- blockers: `no_existing_vm_candidate`, `no_vm_backend_or_management_tool`,
-  `hyperv_feature_disabled`, `virtualization_firmware_or_slat_unavailable`;
-- Hyper-V All/Hypervisor/Management-PowerShell disabled; only
-  VirtualMachinePlatform enabled (WSL2, not used); no VMware/VirtualBox/QEMU;
-  no VM disk/ISO assets; OpenSSH + SMB cmdlets available but no guest/share.
-- `probe` without `--peer-cmd` in an isolated temp share root returns
-  `NOT_RUN` (exit 2), cleans the isolated dir (`cleanup.removed=true`), and
-  leaves no state; synthetic fixture `PASS`/`FAIL` tests cover runner
-  verification and cleanup only, not a real VM claim.
-- No real VM/SMB/NFS probe was executed; no production/WSL/3090 data touched;
-  no push. Owner actions to provide a VM/backend/share/peer transport or
-  download QEMU/Alpine assets (existing VM takes priority) are listed in the
-  runbooks (§1.1 / QEMU runbook §2 and §8).
+**Real execution result (owner-authorized, 2026-12-15 18:10 local / 10:10 UTC):
+`PASS`.** QEMU portable `qemu-portable-win32-x64@0.2.1` (QEMU 11.0.2; npm
+SHA512 integrity verified) + Alpine virt 3.25.0 ISO (SHA256 verified) were
+extracted/downloaded to an isolated work directory; 20 GiB qcow2 created and
+attached; VM launched with TCG (`-accel tcg,thread=multi -cpu max -smp 2 -m
+2048 -machine q35`, firmware via `-L`), guest hostname `m24-vm-b` (distinct
+from host); temporary SMB share + guest CIFS (`vers=3.0,cache=none,actimeo=0`)
+with round-trip file visibility verified; Go static ELF peer built from repo
+`cmd/mf-quota` and invoked via `--peer-cmd`/`--peer-dir` SSH argv with hidden
+`__probe-peer`. Probe result: `PASS` (exit 0); all checks PASS including
+`cross_host_visibility` (64 reads, 0 mismatches/partial, child value visible,
+live parent lock preserved, stale-lock takeover owner token matched, all peer
+capabilities true, `dir_fsync` PASS) and `cross_host_clock_offset` (offset
+-210 ms, uncertainty 552 ms, tolerance 5000 ms, monotonic/wall OK). Runner
+verification: `vm_host_distinct=true`, `vm_host_matches=true`,
+lock/stale/visibility/clock all OK, isolated temp dir cleaned
+(`cleanup.removed=true`). Evidence retained outside repo under
+`obs/evidence/mail-fabric-m24-qemu-vm-probe-real-20261215/`
+(`pass/vm-probe-result.json`, `pass/probe-result.json`,
+`probe-pass.console.txt`, `vm-download-and-runtime-info.json`, `cleanup.txt`).
+Cleanup: guest CIFS unmounted/poweroff, QEMU stopped, temp SMB share
+`M24VmProbe` and local user `m24vmprobe` removed, share root/ACL, SSH
+key/known_hosts/credentials and isolated work directory (QEMU/ISO/qcow2/static
+binary) removed; ports 2222/4444 closed; no scheduled task/service/Hyper-V
+change; no production/WSL/3090/3109 data touched; no push. Existing
+owner-provided VM still takes priority for future runs.
 
 ## 7. Rollback
 
@@ -462,15 +483,14 @@ Current host availability check (`node scripts/ops/m24-vm-probe.mjs check
 
 ## 8. Known limitations / non-claims
 
-- No reachable/configured real second host was available on 2026-12-15: an
-  actual cross-host run without a configured peer command remains `NOT_RUN`,
-  and there is no SMB/NFS or current second-host evidence. The protocol is
-  covered by tests with a synthetic distinct peer; both real workers were
-  exercised locally and reject same-host use. The VM second-host runner/runbook
-  and the QEMU TCG + Alpine lightweight VM plan/scripts are prepared, but
-  current host has no usable VM/QEMU/ISO assets and no download/deployment was
-  performed; owner actions are in the runbooks. Existing owner-provided VM
-  takes priority over QEMU.
+- A real second-host PASS was obtained on 2026-12-15 with QEMU TCG + Alpine
+  Linux (guest hostname `m24-vm-b`) over a Windows temporary SMB share mounted
+  as CIFS and a static Go peer: `cross_host_visibility` and
+  `cross_host_clock_offset` PASS; see §6.4. This is a single Linux guest on
+  QEMU user-net/loopback CIFS, not a claim about physical-LAN SMB/NFS, multiple
+  concurrent hosts, or active/active overshoot; no NFS evidence. Assets were
+  cleaned after evidence capture. Without a configured peer command, multi-host
+  probe still stays `NOT_RUN`; tests cover synthetic/negative paths.
 - `--peer-cmd` must be supplied explicitly; no host discovery or built-in SSH
   transport. Peer identity is the worker's self-reported hostname (same-host
   hostname is rejected, not cryptographically attested).

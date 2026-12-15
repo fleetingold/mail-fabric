@@ -1,8 +1,10 @@
 # M2.4 VM second-host probe runbook (2026-12-15)
 
-Status: **prepared; current host verdict `NOT_RUN` (no usable VM).** This
-runbook defines how to run a real independent VM as the second host for the
-existing M2.4 `grant-probe --scope multi-host` path using `--peer-cmd` and
+Status: **prepared; real QEMU TCG + Alpine VM probe executed 2026-12-15 with
+verdict `PASS` (see `docs/ops/m24-qemu-alpine-vm-probe-20261215.md` §9 and
+`obs/evidence/mail-fabric-m24-qemu-vm-probe-real-20261215/`); assets cleaned.**
+This runbook defines how to run a real independent VM as the second host for
+the existing M2.4 `grant-probe --scope multi-host` path using `--peer-cmd` and
 `--peer-dir`. No `spec/`, wire, transport, production, WSL or 3090 data is
 touched. The runner is `scripts/ops/m24-vm-probe.mjs`; tests are in
 `scripts/ops/m24-vm-probe.test.mjs`.

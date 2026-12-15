@@ -38,10 +38,15 @@ function exeName(name) {
 }
 
 function fakeQemuDir(t) {
-  const dir = tempDir(t, "mf-qemu-fake-");
-  fs.writeFileSync(path.join(dir, exeName("qemu-system-x86_64")), "fake", "utf8");
-  fs.writeFileSync(path.join(dir, exeName("qemu-img")), "fake", "utf8");
-  return dir;
+  const root = tempDir(t, "mf-qemu-fake-");
+  const bin = path.join(root, "bin");
+  const share = path.join(root, "share", "qemu");
+  fs.mkdirSync(bin, { recursive: true });
+  fs.mkdirSync(share, { recursive: true });
+  fs.writeFileSync(path.join(bin, exeName("qemu-system-x86_64")), "fake", "utf8");
+  fs.writeFileSync(path.join(bin, exeName("qemu-img")), "fake", "utf8");
+  fs.writeFileSync(path.join(share, "bios-256k.bin"), "fake", "utf8");
+  return bin;
 }
 
 test("qemu plan is read-only NOT_RUN and includes TCG/Alpine/SMB/CIFS/peer/cleanup details", (t) => {
@@ -61,6 +66,7 @@ test("qemu plan is read-only NOT_RUN and includes TCG/Alpine/SMB/CIFS/peer/clean
   assert.equal(plan.vm.accel, "tcg");
   assert.match(plan.downloads.qemu.page, /qemu\.org\/download/);
   assert.match(plan.downloads.alpine.index, /alpinelinux\.org/);
+  assert.match(plan.host_commands.install_boot, /-L .*share\/qemu/);
   assert.match(plan.host_commands.install_boot, /-accel tcg,thread=multi/);
   assert.match(plan.host_commands.install_boot, /-cpu max/);
   assert.match(plan.host_commands.install_boot, /-smp 2/);
@@ -105,7 +111,10 @@ test("qemu args generates TCG install/run argv for a portable QEMU directory", (
   assert.equal(args.mode, "tcg");
   assert.equal(args.qemu_system, path.join(qemuDir, exeName("qemu-system-x86_64")));
   assert.equal(args.qemu_img, path.join(qemuDir, exeName("qemu-img")));
+  assert.equal(args.qemu_share, path.resolve(qemuDir, "..", "share", "qemu"));
   const install = args.install_argv;
+  assert.ok(install.includes("-L"));
+  assert.ok(install.includes(args.qemu_share));
   assert.ok(install.includes("tcg,thread=multi"));
   assert.equal(install[install.indexOf("-cpu") + 1], "max");
   assert.equal(install[install.indexOf("-smp") + 1], "2");

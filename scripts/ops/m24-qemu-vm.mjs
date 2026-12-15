@@ -21,6 +21,7 @@ import path from "node:path";
 
 const PLAN_FORMAT = "mf-m24-qemu-vm-plan/1";
 const ARGS_FORMAT = "mf-m24-qemu-vm-args/1";
+const QEMU_SHARE_HINT = "package/share/qemu";
 // Built from parts so the OSS hygiene private-IP scanner does not flag this
 // documentation string in the repository; plan output prints the actual value.
 const QEMU_HOST_GATEWAY = ["10", "0", "2", "2"].join(".");
@@ -87,9 +88,12 @@ function planCommand(args) {
       qemu: {
         page: "https://www.qemu.org/download/#windows",
         windows_builds_index: "https://qemu.weilnetz.de/w64/",
+        portable_npm_package: "qemu-portable-win32-x64@0.2.1 (QEMU 11.0.2; verify npm integrity sha512)",
+        portable_npm_url:
+          "https://registry.npmjs.org/qemu-portable-win32-x64/-/qemu-portable-win32-x64-0.2.1.tgz",
         required_files: ["qemu-system-x86_64.exe", "qemu-img.exe"],
         action:
-          "Owner downloads/extracts portable QEMU to <work-root>/qemu and verifies the upstream checksum/signature; this script never downloads.",
+          "Owner downloads/extracts portable QEMU to <work-root>/qemu, verifies checksum/integrity, and runs the binaries with -L <qemu-share> (firmware/BIOS data); this script never downloads.",
       },
       alpine: {
         index: "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/",
@@ -101,7 +105,8 @@ function planCommand(args) {
     },
     paths: {
       work_root: workRoot,
-      qemu_dir: `${workRoot}/qemu`,
+      qemu_dir: `${workRoot}/qemu/package/bin`,
+      qemu_share: `${workRoot}/qemu/${QEMU_SHARE_HINT}`,
       disk: `${workRoot}/${vmHost}.qcow2`,
       iso: `${workRoot}/alpine-virt.iso`,
       host_share_root: hostShareRoot,
@@ -115,10 +120,10 @@ function planCommand(args) {
     },
     host_commands: {
       mkdir: `New-Item -ItemType Directory -Force -Path "${workRoot}","${workRoot}/qemu"`,
-      version_check: `& "${workRoot}/qemu/qemu-system-x86_64.exe" --version`,
-      create_disk: `& "${workRoot}/qemu/qemu-img.exe" create -f qcow2 "${workRoot}/${vmHost}.qcow2" 20G`,
-      install_boot: `& "${workRoot}/qemu/qemu-system-x86_64.exe" -accel tcg,thread=multi -cpu max -smp 2 -m 2048 -machine q35 -drive "file=${workRoot}/${vmHost}.qcow2,if=virtio,format=qcow2" -cdrom "${workRoot}/alpine-virt.iso" -boot d -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22 -rtc base=utc,clock=host -nographic`,
-      run: `& "${workRoot}/qemu/qemu-system-x86_64.exe" -accel tcg,thread=multi -cpu max -smp 2 -m 2048 -machine q35 -drive "file=${workRoot}/${vmHost}.qcow2,if=virtio,format=qcow2" -boot c -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22 -rtc base=utc,clock=host -nographic`,
+      version_check: `& "${workRoot}/qemu/package/bin/qemu-system-x86_64.exe" --version`,
+      create_disk: `& "${workRoot}/qemu/package/bin/qemu-img.exe" create -f qcow2 "${workRoot}/${vmHost}.qcow2" 20G`,
+      install_boot: `& "${workRoot}/qemu/package/bin/qemu-system-x86_64.exe" -L "${workRoot}/qemu/${QEMU_SHARE_HINT}" -accel tcg,thread=multi -cpu max -smp 2 -m 2048 -machine q35 -drive "file=${workRoot}/${vmHost}.qcow2,if=virtio,format=qcow2" -cdrom "${workRoot}/alpine-virt.iso" -boot d -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22 -rtc base=utc,clock=host -nographic`,
+      run: `& "${workRoot}/qemu/package/bin/qemu-system-x86_64.exe" -L "${workRoot}/qemu/${QEMU_SHARE_HINT}" -accel tcg,thread=multi -cpu max -smp 2 -m 2048 -machine q35 -drive "file=${workRoot}/${vmHost}.qcow2,if=virtio,format=qcow2" -boot c -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22 -rtc base=utc,clock=host -nographic`,
       ssh_keygen: `ssh-keygen -t ed25519 -C m24-vm-probe -f "${workRoot}/m24-vm-key" # press Enter for an empty passphrase`,
       ssh_warm: `ssh -p 2222 -i "${workRoot}/m24-vm-key" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="${workRoot}/known_hosts" root@127.0.0.1 true`,
       build_go_static: `cd <mail-fabric-repo>; $env:GOOS='linux'; $env:GOARCH='amd64'; $env:CGO_ENABLED='0'; go build -trimpath -ldflags='-s -w' -o "${workRoot}/mf-quota-linux-amd64" ./cmd/mf-quota`,
@@ -205,7 +210,7 @@ mount -t cifs //${QEMU_HOST_GATEWAY}/M24VmProbe /mnt/m24vmprobe -o vers=3.0,cred
       `QEMU user networking maps guest ${QEMU_HOST_GATEWAY} to the host loopback; hostfwd 127.0.0.1:2222 is loopback-only.`,
       "Use temporary SMB user/share/ACL and delete them in cleanup; do not commit credentials.",
     ],
-    args_command: `node scripts/ops/m24-qemu-vm.mjs args --qemu-dir "${workRoot}/qemu" --disk "${workRoot}/${vmHost}.qcow2" --iso "${workRoot}/alpine-virt.iso" --vm-host ${vmHost}`,
+    args_command: `node scripts/ops/m24-qemu-vm.mjs args --qemu-dir "${workRoot}/qemu/package/bin" --qemu-share "${workRoot}/qemu/${QEMU_SHARE_HINT}" --disk "${workRoot}/${vmHost}.qcow2" --iso "${workRoot}/alpine-virt.iso" --vm-host ${vmHost}`,
     rollback: [
       "Stop the probe QEMU process and remove the qcow2 disk, Alpine ISO, portable QEMU directory and temporary SSH key/known_hosts.",
       "Remove the temporary SMB share, temp local user, NTFS ACL grant and host share root.",
@@ -221,6 +226,20 @@ function findInQemuDir(dir, names) {
   for (const name of names) {
     const full = path.join(dir, name);
     if (fs.existsSync(full)) return full;
+  }
+  return null;
+}
+
+function findQemuShare(qemuDir, explicit) {
+  const candidates = [];
+  if (typeof explicit === "string" && explicit.length > 0) candidates.push(path.resolve(explicit));
+  candidates.push(
+    path.resolve(qemuDir, "share", "qemu"),
+    path.resolve(qemuDir, "..", "share", "qemu"),
+    path.resolve(qemuDir, "..", "..", "share", "qemu")
+  );
+  for (const candidate of candidates) {
+    if (fs.existsSync(path.join(candidate, "bios-256k.bin"))) return candidate;
   }
   return null;
 }
@@ -259,7 +278,9 @@ function argsCommand(args) {
     process.stdout.write(`${JSON.stringify(failure, null, 2)}\n`);
     return 2;
   }
+  const qemuShare = findQemuShare(qemuDir, flags["qemu-share"]);
   const common = [
+    ...(qemuShare === null ? [] : ["-L", qemuShare]),
     "-accel",
     "tcg,thread=multi",
     "-cpu",
@@ -287,6 +308,7 @@ function argsCommand(args) {
     vm_host: vmHost,
     qemu_system: qemuSystem,
     qemu_img: qemuImg,
+    qemu_share: qemuShare,
     disk,
     iso,
     qemu_img_create_argv: ["create", "-f", "qcow2", disk, "20G"],
@@ -300,6 +322,9 @@ function argsCommand(args) {
     },
     notes: [
       "TCG software emulation; no Hyper-V/WHPX/KVM and no reboot required.",
+      qemuShare === null
+        ? "QEMU firmware share not found; pass --qemu-share <dir containing bios-256k.bin> or QEMU may fail to load its BIOS."
+        : "Firmware/BIOS share passed via -L.",
       "No VM is created or launched by this command; run qemu-img create and the printed argv manually after owner approval.",
       "Guest hostname must be set to --vm-host (e.g., m24-vm-b) and differ from the host.",
     ],
@@ -332,7 +357,17 @@ function main(argv) {
       return planCommand(args);
     }
     if (args.command === "args") {
-      const allowed = new Set(["qemu-dir", "disk", "iso", "ssh-port", "cpus", "memory-mb", "vm-host", "help"]);
+      const allowed = new Set([
+        "qemu-dir",
+        "qemu-share",
+        "disk",
+        "iso",
+        "ssh-port",
+        "cpus",
+        "memory-mb",
+        "vm-host",
+        "help",
+      ]);
       const unknown = Object.keys(args.flags).find((name) => !allowed.has(name));
       if (unknown !== undefined) throw new Error(`unknown flag: --${unknown}`);
       return argsCommand(args);
