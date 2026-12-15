@@ -7,6 +7,12 @@ existing M2.4 `grant-probe --scope multi-host` path using `--peer-cmd` and
 touched. The runner is `scripts/ops/m24-vm-probe.mjs`; tests are in
 `scripts/ops/m24-vm-probe.test.mjs`.
 
+**Lightweight no-reboot option (preferred when no Hyper-V/VMware/VirtualBox):**
+use QEMU TCG + Alpine Linux without enabling Hyper-V or rebooting; the concrete
+runbook/scripts are in `docs/ops/m24-qemu-alpine-vm-probe-20261215.md`
+(`scripts/ops/m24-qemu-vm.mjs plan|args`). If an owner-provided independent VM
+already exists, use it first with the runner below.
+
 ## 1. Current host availability (2026-12-15)
 
 `node scripts/ops/m24-vm-probe.mjs check` reports `probe_status=NOT_RUN` with
@@ -29,14 +35,17 @@ Evidence is kept outside the repo under
 
 ### 1.1 Owner actions needed to run the real VM probe
 
-1. Provide a reachable independent VM (any of Hyper-V, VMware, VirtualBox,
-   QEMU, or an externally managed VM), OR approve enabling a local backend:
+1. Provide a reachable independent VM (an existing owner VM takes priority; no
+   reboot needed for QEMU TCG portable). Preferred fallback when no backend is
+   installed: QEMU TCG + Alpine virt ISO (portable, no Hyper-V/reboot; see
+   `docs/ops/m24-qemu-alpine-vm-probe-20261215.md` and
+   `scripts/ops/m24-qemu-vm.mjs plan|args`). Alternatives:
    - For Hyper-V: enable `Microsoft-Hyper-V-All`,
      `Microsoft-Hyper-V-Hypervisor`, `Microsoft-Hyper-V-Management-PowerShell`,
      confirm nested virtualization is exposed by the parent hypervisor/firmware
      (the current host reports firmware/SLAT unavailable), and schedule an
      authorized reboot. Do not reboot without owner approval.
-   - For VMware/VirtualBox/QEMU: install the backend and provide a guest OS
+   - For VMware/VirtualBox: install the backend and provide a guest OS
      image/ISO; schedule creation in a non-production window.
 2. Ensure the guest hostname is different from the host hostname, e.g.
    `m24-vm-b`.

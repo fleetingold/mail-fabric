@@ -43,7 +43,7 @@ const FORBIDDEN_SHARE_PATTERNS = [
 
 const USAGE = `m24 VM second-host probe (${TOOL_PROBE})
 
-  node scripts/ops/m24-vm-probe.mjs check [--asset-dir <dir> ...]
+  node scripts/ops/m24-vm-probe.mjs check [--asset-dir <dir> ...] [--qemu-dir <dir>]
   node scripts/ops/m24-vm-probe.mjs probe --share-root <host-dir> [options]
 
 Probe options:
@@ -164,7 +164,7 @@ function listCommand(command, args) {
     .filter(Boolean);
 }
 
-function detectBackends() {
+function detectBackends(qemuDir = null) {
   const ps = powershellJson(`
     $features = @(Get-CimInstance Win32_OptionalFeature -Filter "Name='Microsoft-Hyper-V-All' OR Name='Microsoft-Hyper-V-Hypervisor' OR Name='Microsoft-Hyper-V-Management-PowerShell' OR Name='VirtualMachinePlatform'" | Select-Object Name,InstallState);
     $services = @(Get-Service vmms,vmcompute,hvhost -ErrorAction SilentlyContinue | Select-Object Name,@{N='Status';E={$_.Status.ToString()}},@{N='StartType';E={$_.StartType.ToString()}});
@@ -223,11 +223,35 @@ function detectBackends() {
 
   const qemuCandidates = ["qemu-system-x86_64", "qemu-system-x86_64w", "qemu-img"];
   const qemuCommands = {};
+  const qemuDirResolved = qemuDir === null ? null : path.resolve(qemuDir);
+  const qemuDirExists =
+    qemuDirResolved !== null &&
+    fs.existsSync(qemuDirResolved) &&
+    fs.statSync(qemuDirResolved).isDirectory();
+  const resolveQemu = (name) => {
+    if (qemuDirExists) {
+      const exe = process.platform === "win32" ? `${name}.exe` : name;
+      for (const candidate of [exe, name]) {
+        const full = path.join(qemuDirResolved, candidate);
+        if (fs.existsSync(full)) return full;
+      }
+    }
+    return whichCommand(name);
+  };
   for (const candidate of qemuCandidates) {
-    const found = whichCommand(candidate);
+    const found = resolveQemu(candidate);
     if (found) qemuCommands[candidate] = found;
   }
-  const qemu = { commands: qemuCommands };
+  const qemu = {
+    commands: qemuCommands,
+    portable_dir: qemuDirResolved,
+    portable_dir_exists: qemuDirResolved === null ? null : qemuDirExists,
+    system_available: Boolean(
+      qemuCommands["qemu-system-x86_64"] ?? qemuCommands["qemu-system-x86_64w"]
+    ),
+    img_available: Boolean(qemuCommands["qemu-img"]),
+    accel_plan: "tcg",
+  };
 
   const candidates = [];
   if (hyperv.cmdlet_available && hyperv.vmms_running) {
@@ -310,6 +334,11 @@ function ownerActions(backends) {
   actions.push(
     "Install Node >=20 or Go on the guest, copy grant-quota-probe-peer.mjs (or the mf-quota Go binary), and verify the guest hostname differs from the host."
   );
+  if (!backends.qemu.system_available) {
+    actions.push(
+      "Lightweight no-reboot option: obtain portable QEMU for Windows and an Alpine virt ISO, unzip under an isolated work root, then run check with --qemu-dir <qemu-portable-dir>; see docs/ops/m24-qemu-alpine-vm-probe-20261215.md."
+    );
+  }
   actions.push(
     "Run: node scripts/ops/m24-vm-probe.mjs probe --share-root <host-share-root> --vm-host <guest-hostname> --peer-share-root <guest-share-root> --peer-cmd <json-argv-array> --evidence-dir <dir>"
   );
@@ -318,7 +347,11 @@ function ownerActions(backends) {
 
 function checkCommand(args) {
   const assetDirs = args.flags["asset-dir"] ?? [];
-  const backends = detectBackends();
+  const qemuDir = args.flags["qemu-dir"] ?? null;
+  if (qemuDir !== null && (typeof qemuDir !== "string" || qemuDir.length === 0 || qemuDir.length > 4096)) {
+    throw new Error("--qemu-dir must be a non-empty path string");
+  }
+  const backends = detectBackends(qemuDir);
   const assets = scanVmAssets(Array.isArray(assetDirs) ? assetDirs : [assetDirs]);
   const blockers = [];
   if (backends.candidates.length === 0) blockers.push("no_existing_vm_candidate");
@@ -762,7 +795,7 @@ function main(argv) {
     return args.flags.help || args.command === "help" ? 0 : 3;
   }
   const allowed = {
-    check: new Set(["asset-dir", "help"]),
+    check: new Set(["asset-dir", "qemu-dir", "help"]),
     probe: new Set([
       "share-root",
       "vm-host",

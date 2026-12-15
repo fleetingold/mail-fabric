@@ -5,10 +5,13 @@ public-beta `master` via `5215745`; the cross-host follow-up is commit `7791354`
 on branch `feat/m24-cross-host-probe` (based on `master` @ `a301b81`); the
 owner-ruled deployment-scope gate is commit `1596c3b` on branch
 `feat/m24-scope-gate`; the VM second-host probe runbook/runner is on branch
-`feat/m24-vm-probe` (based on `1596c3b`) for 2026-12-15. No `spec/`,
-wire-frame, transport or mailbox change; no production/WSL/3090 data access.
-Current VM availability check is `NOT_RUN` (no usable VM; owner actions in
-`docs/ops/m24-vm-second-host-probe-20261215.md`).
+`feat/m24-vm-probe` (based on `1596c3b`); the QEMU TCG + Alpine lightweight VM
+plan/scripts are on branch `feat/m24-qemu-vm-probe` (based on `0978999`) for
+2026-12-15. No `spec/`, wire-frame, transport or mailbox change; no
+production/WSL/3090 data access. Current VM availability check is `NOT_RUN` (no
+usable VM and no QEMU/ISO assets downloaded; owner actions in
+`docs/ops/m24-vm-second-host-probe-20261215.md` and
+`docs/ops/m24-qemu-alpine-vm-probe-20261215.md`).
 
 This slice builds on M2.3 Shape B (same-host shared shards). It adds the
 conditional Shape C gate, the explicit Shape D fallback and the real second-host
@@ -273,8 +276,9 @@ grant-probe --grant-state-dir D:\mf-shared --scope multi-host --peer host-b ^
 | Existing Node local/parity suites | included in `npm test` | pass |
 | Go package (`go test ./internal/grantquota`) | existing + 4 probe + 3 gate tests (7 peer-fault subtests) | pass |
 | VM probe tool (`scripts/ops/m24-vm-probe.test.mjs`) | 7 | pass |
+| QEMU plan/args tool (`scripts/ops/m24-qemu-vm.test.mjs`) | 4 | pass |
 | Rust explicit partitioned rejection | 10 total in `grant_cli` | pass |
-| Full `npm test` | 384 tests, 383 pass, 1 Windows-only skip, 0 fail | pass |
+| Full `npm test` | 388 tests, 387 pass, 1 Windows-only skip, 0 fail | pass |
 | Full `go test ./...` | all packages | pass |
 
 Probe/gate tests include: real PASS on a temp directory; a real child process
@@ -402,6 +406,16 @@ Runbook, VM resource/network/share/cleanup plan and owner action checklist:
 `grant-probe --scope multi-host --peer-cmd ... --peer-dir ...`); tests:
 `scripts/ops/m24-vm-probe.test.mjs` (7 pass, synthetic fixture only).
 
+Lightweight no-reboot route: `docs/ops/m24-qemu-alpine-vm-probe-20261215.md`
+(QEMU TCG portable + Alpine virt ISO; 2 vCPU/2 GB/20 GB; independent hostname
+`m24-vm-b`; Windows temporary SMB share + guest CIFS; Go static peer or Alpine
+Node; no Hyper-V/reboot). Scripts: `scripts/ops/m24-qemu-vm.mjs plan|args`
+(read-only; prints exact downloads/disk/launch/SMB/CIFS/peer/cleanup commands),
+and `m24-vm-probe.mjs check --qemu-dir ... --asset-dir ...` detects portable
+QEMU/ISO/qcow2; tests: `scripts/ops/m24-qemu-vm.test.mjs` (4 pass). Current
+host has no QEMU/Alpine/ISO/qcow2 assets and no downloads/deployment were
+performed; QEMU plan status is `NOT_RUN`.
+
 Current host availability check (`node scripts/ops/m24-vm-probe.mjs check
 --asset-dir ...`, exit 0, `probe_status=NOT_RUN`):
 
@@ -415,8 +429,9 @@ Current host availability check (`node scripts/ops/m24-vm-probe.mjs check
   leaves no state; synthetic fixture `PASS`/`FAIL` tests cover runner
   verification and cleanup only, not a real VM claim.
 - No real VM/SMB/NFS probe was executed; no production/WSL/3090 data touched;
-  no push. Owner actions to provide a VM/backend/share/peer transport are
-  listed in the runbook §1.1.
+  no push. Owner actions to provide a VM/backend/share/peer transport or
+  download QEMU/Alpine assets (existing VM takes priority) are listed in the
+  runbooks (§1.1 / QEMU runbook §2 and §8).
 
 ## 7. Rollback
 
@@ -439,6 +454,11 @@ Current host availability check (`node scripts/ops/m24-vm-probe.mjs check
   `--share-root` (unless `--keep`); VM/share/SSH cleanup and rollback steps are
   in `docs/ops/m24-vm-second-host-probe-20261215.md` §5. No production/WSL/3090
   state is modified.
+- QEMU plan tool: `m24-qemu-vm.mjs plan|args` is read-only (no downloads,
+  installs, VM launch, share/firewall changes); QEMU/Alpine/disk/ISO/SMB/SSH
+  cleanup and rollback steps are in
+  `docs/ops/m24-qemu-alpine-vm-probe-20261215.md` §7. If an owner-provided VM
+  exists, use it first instead of QEMU.
 
 ## 8. Known limitations / non-claims
 
@@ -447,8 +467,10 @@ Current host availability check (`node scripts/ops/m24-vm-probe.mjs check
   and there is no SMB/NFS or current second-host evidence. The protocol is
   covered by tests with a synthetic distinct peer; both real workers were
   exercised locally and reject same-host use. The VM second-host runner/runbook
-  is prepared, but current host has no usable VM/backend; owner actions are in
-  the runbook §1.1.
+  and the QEMU TCG + Alpine lightweight VM plan/scripts are prepared, but
+  current host has no usable VM/QEMU/ISO assets and no download/deployment was
+  performed; owner actions are in the runbooks. Existing owner-provided VM
+  takes priority over QEMU.
 - `--peer-cmd` must be supplied explicitly; no host discovery or built-in SSH
   transport. Peer identity is the worker's self-reported hostname (same-host
   hostname is rejected, not cryptographically attested).
