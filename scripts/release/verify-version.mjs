@@ -117,6 +117,16 @@ function collectVersions(root) {
     )
   );
   add(
+    "Node RIK CLI --version",
+    "packages/core/impl/node/src/rik-cli.mjs",
+    firstMatch(
+      read("packages/core/impl/node/src/rik-cli.mjs"),
+      /const VERSION = "(\d+\.\d+\.\d+(?:-[^"]+)?)"/,
+      "Node RIK CLI",
+      "rik-cli.mjs"
+    )
+  );
+  add(
     "Rust registry CLI --version",
     "packages/core/impl/rust/src/registry/cli.rs",
     firstMatch(

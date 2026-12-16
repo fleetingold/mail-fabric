@@ -10,6 +10,10 @@ owner/desktop actions (see §11).
 > this document is removed; see
 > [`docs/m4.4-signed-release-20261214.md`](./m4.4-signed-release-20261214.md) for
 > the default value, key configuration, public-key commit and rotation procedure.
+>
+> **2026-12-16 note (beta.2 RC):** `verify-version.mjs` now also checks the Node
+> `mf-rik` CLI `--version` output, so the gate covers 13 surfaces. The
+> 12-surface count below is the 2026-12-13 state.
 
 | Fact | Value |
 |---|---|

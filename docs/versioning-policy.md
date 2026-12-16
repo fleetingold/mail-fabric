@@ -1,16 +1,18 @@
 # Versioning policy — mail-fabric
 
-Status: adopted for the internal alpha on 2026-12-12.
+Status: adopted for the internal alpha on 2026-12-12; updated for the
+`0.1.0-beta.2` release candidate on 2026-12-16.
 Applies to the repository packages and the release tags; it does not change the
 frozen protocol.
 
 ## Two independent versions
 
-- **Package / release version** — SemVer, currently `0.1.0-alpha.2`. This is the
-  version of the repository and its `@mail-fabric/core` workspace package.
+- **Package / release version** — SemVer, currently `0.1.0-beta.2` (local release
+  candidate; tag pending). This is the version of the repository and its
+  `@mail-fabric/core` workspace package.
 - **Protocol version** — `mf/1.0.0` (wire version `mf/0`). The protocol is frozen by
   [`spec/freeze-mf-1.0.0.json`](../spec/freeze-mf-1.0.0.json) and is versioned
-  independently. Package `0.1.0-alpha.2` does not mean protocol `0.1.0`, and a package
+  independently. Package `0.1.0-beta.2` does not mean protocol `0.1.0`, and a package
   release does not imply a protocol change.
 
 ## Pre-1.0 rules
@@ -23,9 +25,10 @@ frozen protocol.
 - All workspace and implementation versions move together while the repository is a
   single release unit; per-package independent versioning is later work.
 - The root `package.json` version is the source of truth. The other version surfaces
-  (`package-lock.json`, `packages/core/package.json`, the Rust `Cargo.toml`/`Cargo.lock`
-  and the Go/Rust/Node implementation manifests and CLI `--version` output) are checked
-  by `npm run release:version`; a release tag must match them.
+  (`package-lock.json`, `packages/core/package.json`, the Rust `Cargo.toml`/`Cargo.lock`,
+  the Go/Rust/Node implementation manifests and the Node registry, Node RIK, Rust
+  registry and Rust RIK CLI `--version` output — 13 surfaces) are checked by
+  `npm run release:version`; a release tag must match them.
 - Bump procedure: edit the root and core versions, the Rust package version, the
   implementation version constants and the lockfile entries together, then run
   `npm run release:version`; do not bump one surface alone. The `v0.1.0-alpha.2` line
@@ -34,7 +37,7 @@ frozen protocol.
 ## Tags and publication
 
 - Release tags are annotated `v<package-version>` tags, for example
-  `v0.1.0-alpha.2`.
+  `v0.1.0-beta.1` or the planned `v0.1.0-beta.2`.
 - Tag signing is recommended and is an owner decision; annotated tags are mandatory.
   The release workflow refuses a lightweight tag.
 - A tag points at a commit whose tree passed the release gate. The tag is local until
@@ -68,3 +71,5 @@ frozen `spec/` tree is not edited by a release candidate.
 |---|---|---|
 | `0.1.0-alpha.1` | `v0.1.0-alpha.1` | Internal alpha; local tag only, not published |
 | `0.1.0-alpha.2` | `v0.1.0-alpha.2` | Internal alpha; local tag only, not published; implementation version strings aligned on 2026-12-13 |
+| `0.1.0-beta.1` | `v0.1.0-beta.1` | Public beta; annotated tag `775e1b9` → commit `542204b`; tag pushed, public repository; not npm-published |
+| `0.1.0-beta.2` | `v0.1.0-beta.2` (planned) | Release candidate prepared on `release/beta-2-20261216` from `master` `e407629`; **no tag, no push, no publish**; owner tag/signing plan in [`releases/v0.1.0-beta.2-tag-signing-plan.md`](./releases/v0.1.0-beta.2-tag-signing-plan.md) |

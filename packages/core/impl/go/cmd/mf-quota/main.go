@@ -59,7 +59,7 @@ var commands = map[string]commandSpec{
 	"grant-verify": {required: []string{"grant-state-dir"}, allowed: []string{"grant-state-dir"}},
 	"grant-probe": {
 		required: []string{"grant-state-dir"},
-		allowed:  []string{"grant-state-dir", "scope", "peer", "now"},
+		allowed:  []string{"grant-state-dir", "scope", "peer", "peer-dir", "peer-cmd", "now"},
 	},
 }
 
@@ -90,7 +90,8 @@ func usage() {
               [--now] [--dry-run]
   grant-report|grant-show --grant-state-dir <dir> [--now <RFC3339>]
   grant-verify --grant-state-dir <dir>
-  grant-probe --grant-state-dir <dir> [--scope same-host|multi-host] [--peer <host>] [--now]
+  grant-probe --grant-state-dir <dir> [--scope same-host|multi-host] [--peer <host>]
+              [--peer-dir <path-on-peer>] [--peer-cmd <json-argv-array>] [--now]
   --version
 
   dimensions: peer, realm, role, topic, principal
@@ -278,6 +279,22 @@ func combinedDenial(grant map[string]any, dryRun bool) map[string]any {
 	}
 }
 
+func parsePeerCommand(raw string) ([]string, error) {
+	var parts []string
+	if err := json.Unmarshal([]byte(raw), &parts); err != nil {
+		return nil, fmt.Errorf("probe peer command must be a non-empty JSON array of strings")
+	}
+	if len(parts) < 1 || len(parts) > 64 {
+		return nil, fmt.Errorf("probe peer command must be a non-empty JSON array of strings")
+	}
+	for _, part := range parts {
+		if part == "" || len(part) > 4096 || strings.ContainsRune(part, '\x00') {
+			return nil, fmt.Errorf("probe peer command must be a non-empty JSON array of strings")
+		}
+	}
+	return parts, nil
+}
+
 func main() {
 	if len(os.Args) >= 4 && os.Args[1] == "__probe-child" {
 		payload, childErr := grantquota.ProbeChild(os.Args[2], os.Args[3])
@@ -286,6 +303,19 @@ func main() {
 				"format": grantquota.ProbeChildFormat,
 				"ok":     false,
 				"error":  childErr.Message,
+			})
+			os.Exit(1)
+		}
+		writeJSON(payload)
+		return
+	}
+	if len(os.Args) >= 4 && os.Args[1] == "__probe-peer" {
+		payload, peerErr := grantquota.ProbePeer(os.Args[2], os.Args[3])
+		if peerErr != nil {
+			writeJSON(map[string]any{
+				"format": grantquota.ProbePeerResultFormat,
+				"ok":     false,
+				"error":  peerErr.Message,
 			})
 			os.Exit(1)
 		}
@@ -508,7 +538,27 @@ func main() {
 			failure("E_PROTO", "invalid_probe_scope", "probe scope must be same-host or multi-host", false, nil)
 			os.Exit(2)
 		}
-		probe := grantquota.RunProbeForStateDir(flags["grant-state-dir"], scope)
+		var peerCmd []string
+		if raw, present := flags["peer-cmd"]; present {
+			parsed, parseErr := parsePeerCommand(raw)
+			if parseErr != nil {
+				failure("E_PROTO", "invalid_probe_peer_command", parseErr.Error(), false, nil)
+				os.Exit(2)
+			}
+			peerCmd = parsed
+		}
+		if peerDir, present := flags["peer-dir"]; present {
+			if peerDir == "" || len(peerDir) > 4096 || strings.ContainsRune(peerDir, '\x00') {
+				failure("E_PROTO", "invalid_probe_peer_dir", "probe peer dir must be a non-empty path string", false, nil)
+				os.Exit(2)
+			}
+		}
+		probe := grantquota.RunProbeForStateDirWithOptions(flags["grant-state-dir"], grantquota.ProbeOptions{
+			Scope:   scope,
+			Peer:    flags["peer"],
+			PeerDir: flags["peer-dir"],
+			PeerCmd: peerCmd,
+		})
 		payload := probe.ToMap()
 		payload["ok"] = probe.Status == "PASS"
 		payload["op"] = "grant.probe"

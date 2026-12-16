@@ -28,6 +28,7 @@ import { loadSpec } from "../lib/spec.mjs";
 import { junitXml } from "../lib/junit.mjs";
 import { SPEC_DIR } from "../../lib/layout.mjs";
 import { encodeFrame, FrameDecoder, MAX_FRAME_BYTES } from "../../impl/node/src/transport/frame.mjs";
+import { MAX_BODY_BYTES, MAX_ENVELOPE_BYTES } from "../../impl/node/src/transport/limits.mjs";
 import { TransportClient } from "../../impl/node/src/transport/client.mjs";
 import { uuidv7 } from "../../impl/node/src/transport/uuid.mjs";
 import {
@@ -1268,16 +1269,21 @@ function assertTlsRejected(result, label) {
   }
 }
 
-function largestFrameEnvelope(identity) {
-  const empty = makeEnvelope(identity, { body: "" });
-  const overhead = encodeFrame({ type: "envelope", v: 0, stream_id: 0, envelope: empty }).length;
-  const body = "x".repeat(MAX_FRAME_BYTES - overhead - 32);
+function maxDefaultEnvelope(identity) {
+  // Default profile (protocol-v0.md §5.7): body <= 64 KiB and envelope <= 256 KiB.
+  // The 1 MiB frame codec bound is larger than the admission limits, so a frame-
+  // sized envelope is rejected before admission and is not a valid accept case.
+  const body = "x".repeat(MAX_BODY_BYTES);
   const envelope = makeEnvelope(identity, { body });
+  const envelopeBytes = Buffer.byteLength(JSON.stringify(envelope), "utf8");
   const frameBytes = encodeFrame({ type: "envelope", v: 0, stream_id: 0, envelope }).length;
+  if (envelopeBytes > MAX_ENVELOPE_BYTES) {
+    throw new Error(`large envelope is ${envelopeBytes} bytes, over the ${MAX_ENVELOPE_BYTES} envelope limit`);
+  }
   if (frameBytes > MAX_FRAME_BYTES) {
     throw new Error(`large envelope is ${frameBytes} bytes, over the ${MAX_FRAME_BYTES} frame limit`);
   }
-  return { envelope, frameBytes, bodyBytes: body.length };
+  return { envelope, frameBytes, envelopeBytes, bodyBytes: Buffer.byteLength(body, "utf8") };
 }
 
 async function runQuicFailClosed(cases, impls, world) {
@@ -1428,7 +1434,7 @@ async function runTlsWssCases(cases, impls, world, goImpl) {
         }
       }
 
-      // The largest envelope that fits the frozen 1 MiB frame over WSS.
+      // Largest default-profile envelope body over WSS (body <= 64 KiB, envelope <= 256 KiB).
       const largeStateDir = tempDir(`wss-large-${impl.id}`);
       const largeServer = startServer(impl, {
         trustFile: world.trustFile,
@@ -1438,11 +1444,11 @@ async function runTlsWssCases(cases, impls, world, goImpl) {
       });
       try {
         const ready = await largeServer.ready;
-        await check(cases, `wss.${impl.id}.large-1m-frame`, async () => {
-          const { envelope, frameBytes, bodyBytes } = largestFrameEnvelope(world.sender);
+        await check(cases, `wss.${impl.id}.max-default-envelope`, async () => {
+          const { envelope, frameBytes, envelopeBytes, bodyBytes } = maxDefaultEnvelope(world.sender);
           const ack = await nodeSend(ready.endpoint, envelope, { caFile: tls.caFile });
           assertAck(ack, envelope.id, "accepted", null);
-          return `${frameBytes} B frame / ${bodyBytes} B body`;
+          return `${frameBytes} B frame / ${envelopeBytes} B envelope / ${bodyBytes} B body`;
         });
       } finally {
         await stopServer(largeServer);

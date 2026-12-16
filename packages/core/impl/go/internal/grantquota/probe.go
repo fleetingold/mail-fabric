@@ -3,7 +3,8 @@
 // This file mirrors packages/core/impl/node/src/grant-quota-probe.mjs. Shared
 // mode may only start after every same-host check below passes on the actual
 // state directory; a missing/invalid/failed evidence file fails closed.
-// Multi-host checks are NOT_RUN because this slice never assumes a second host.
+// Multi-host checks run only through an explicit peer command; without one they
+// remain NOT_RUN.
 package grantquota
 
 import (
@@ -250,9 +251,17 @@ func runProbeChildProcess(dir, token string) (*probeChildResult, probePaths, err
 // RunVolumeProbe probes the volume behind dir. It never panics for a volume
 // failure; the returned result carries FAIL/NOT_RUN checks instead.
 func RunVolumeProbe(dir, scope string) *ProbeResult {
+	return RunVolumeProbeWithOptions(dir, ProbeOptions{Scope: scope})
+}
+
+// RunVolumeProbeWithOptions probes the volume behind dir with peer options.
+// Without a peer command, multi-host checks are NOT_RUN.
+func RunVolumeProbeWithOptions(dir string, options ProbeOptions) *ProbeResult {
+	scope := options.Scope
 	if scope != "multi-host" {
 		scope = "same-host"
 	}
+	options.Scope = scope
 	startedWall := time.Now()
 	startedMono := time.Now()
 	token := randomToken()
@@ -465,6 +474,11 @@ func RunVolumeProbe(dir, scope string) *ProbeResult {
 		}
 	}
 
+	plan := buildPeerPlan(dir, options, storeReady)
+	if plan.hasPaths {
+		defer probeCleanup(plan.paths)
+	}
+
 	monotonicOK := false
 	var monotonicDetail any
 	first := time.Now()
@@ -489,9 +503,10 @@ func RunVolumeProbe(dir, scope string) *ProbeResult {
 		"tolerance_ms":       10_000,
 	}))
 
+	crossVisibility, crossClock := plan.crossHostChecks(result.Host)
 	checks = append(checks,
-		probeCheck("cross_host_visibility", "NOT_RUN", map[string]any{"reason": "no second host configured"}),
-		probeCheck("cross_host_clock_offset", "NOT_RUN", map[string]any{"reason": "no second host configured"}),
+		crossVisibility,
+		crossClock,
 		probeCheck("evidence_persist", "PASS", nil),
 	)
 	result.Checks = checks
@@ -523,7 +538,12 @@ func RunVolumeProbe(dir, scope string) *ProbeResult {
 
 // RunProbeForStateDir probes <stateDir>/shared, the shared-store location.
 func RunProbeForStateDir(stateDir, scope string) *ProbeResult {
-	return RunVolumeProbe(sharedDir(stateDir), scope)
+	return RunProbeForStateDirWithOptions(stateDir, ProbeOptions{Scope: scope})
+}
+
+// RunProbeForStateDirWithOptions probes <stateDir>/shared with peer options.
+func RunProbeForStateDirWithOptions(stateDir string, options ProbeOptions) *ProbeResult {
+	return RunVolumeProbeWithOptions(sharedDir(stateDir), options)
 }
 
 func passFail(value bool) string {
@@ -748,11 +768,11 @@ func CheckProbeGate(stateDir, scope string) *Error {
 		if errors.Is(err, os.ErrNotExist) {
 			return newError("E_POLICY", "quota_store_unsupported",
 				"shared grant quota store has no capability probe evidence", false,
-				map[string]any{"reason": "probe_missing"})
+				map[string]any{"reason": "probe_missing", "scope": scope, "probe_status": nil})
 		}
 		return newError("E_POLICY", "quota_store_unsupported",
 			"shared grant quota store probe evidence cannot be read", false,
-			map[string]any{"reason": "probe_unreadable"})
+			map[string]any{"reason": "probe_unreadable", "scope": scope, "probe_status": nil})
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
@@ -760,16 +780,19 @@ func CheckProbeGate(stateDir, scope string) *Error {
 	if err := decoder.Decode(&result); err != nil {
 		return newError("E_POLICY", "quota_store_unsupported",
 			"shared grant quota store probe evidence is invalid", false,
-			map[string]any{"reason": "probe_invalid", "detail": err.Error()})
+			map[string]any{"reason": "probe_invalid", "scope": scope, "probe_status": nil, "detail": err.Error()})
 	}
 	if err := validateProbeResult(&result, scope); err != nil {
 		return newError("E_POLICY", "quota_store_unsupported", err.Message, false,
-			map[string]any{"reason": "probe_invalid"})
+			map[string]any{"reason": "probe_invalid", "scope": scope, "probe_status": nil, "detail": err.Message})
 	}
 	if result.Status != "PASS" {
 		return newError("E_POLICY", "quota_store_unsupported",
 			"shared grant quota store probe did not pass", false,
-			map[string]any{"reason": "probe_not_pass", "detail": "probe status is " + result.Status})
+			map[string]any{
+				"reason": "probe_not_pass", "scope": scope,
+				"probe_status": result.Status, "detail": "probe status is " + result.Status,
+			})
 	}
 	byID := map[string]string{}
 	for _, entry := range result.Checks {
@@ -783,7 +806,10 @@ func CheckProbeGate(stateDir, scope string) *Error {
 		if byID[id] != "PASS" {
 			return newError("E_POLICY", "quota_store_unsupported",
 				"shared grant quota store probe check is not PASS", false,
-				map[string]any{"reason": "probe_not_pass", "detail": "check " + id + " is " + byID[id]})
+				map[string]any{
+					"reason": "probe_not_pass", "scope": scope,
+					"probe_status": result.Status, "detail": "check " + id + " is " + byID[id],
+				})
 		}
 	}
 	return nil

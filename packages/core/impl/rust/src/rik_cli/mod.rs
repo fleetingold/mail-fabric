@@ -16,13 +16,18 @@
 mod bundle;
 mod issuer;
 mod key;
+mod key_provider;
 
 pub use bundle::{
     export_bundle, import_bundle, normalize_time, now_timestamp, parse_bundle, ExportOptions,
     ImportOptions, ParsedBundle, BUNDLE_FORMAT, MAX_BUNDLE_BYTES, PEER_GRANTS_AUDIT_FILE,
 };
 pub use issuer::{sign_bundle, SignOptions};
-pub use key::{load_rik_key, verify_detached, RikKey};
+pub use key::{load_rik_key, load_rik_key_with_provider, verify_detached, RikKey};
+pub use key_provider::{
+    dpapi_protect_bytes, dpapi_unprotect_bytes, normalize_key_provider, read_seed_bytes,
+    KeyProvider,
+};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -83,7 +88,7 @@ struct Flags {
     bools: BTreeSet<String>,
 }
 
-const EXPORT_VALUES: [&str; 10] = [
+const EXPORT_VALUES: [&str; 11] = [
     "state-dir",
     "realm",
     "trust",
@@ -91,12 +96,13 @@ const EXPORT_VALUES: [&str; 10] = [
     "out",
     "rik-key",
     "rik-key-id",
+    "rik-key-provider",
     "grant-id",
     "expires-at",
     "bundle-id",
 ];
 const IMPORT_VALUES: [&str; 5] = ["state-dir", "realm", "trust", "now", "bundle"];
-const SIGN_VALUES: [&str; 17] = [
+const SIGN_VALUES: [&str; 18] = [
     "state-dir",
     "realm",
     "trust",
@@ -104,6 +110,7 @@ const SIGN_VALUES: [&str; 17] = [
     "out",
     "rik-key",
     "rik-key-id",
+    "rik-key-provider",
     "grant-id",
     "expires-at",
     "bundle-id",
@@ -230,7 +237,9 @@ fn run_export(args: &[String], kind: RecordKind) -> Result<Value, Failure> {
             "export requires --grant-id or --all".to_string(),
         ));
     }
-    let key = load_rik_key(&rik_key, &rik_key_id).map_err(Failure::Domain)?;
+    let provider = optional(&flags, "rik-key-provider");
+    let key = load_rik_key_with_provider(&rik_key, &rik_key_id, provider.as_deref())
+        .map_err(Failure::Domain)?;
     let expires_at = optional(&flags, "expires-at");
     let bundle_id = optional(&flags, "bundle-id");
     export_bundle(&ExportOptions {
@@ -314,7 +323,9 @@ fn run_sign(args: &[String], kind: RecordKind) -> Result<Value, Failure> {
             }
         }
     }
-    let key = load_rik_key(&rik_key, &rik_key_id).map_err(Failure::Domain)?;
+    let provider = optional(&flags, "rik-key-provider");
+    let key = load_rik_key_with_provider(&rik_key, &rik_key_id, provider.as_deref())
+        .map_err(Failure::Domain)?;
     let expires_at = optional(&flags, "expires-at");
     let bundle_id = optional(&flags, "bundle-id");
     let from_principal = optional(&flags, "from-principal");
@@ -371,6 +382,7 @@ fn usage() {
         "mf-rik (rust) offline RIK grant/revoke bundle CLI",
         "  grant-export --state-dir <dir> --realm <realm> --trust <file>",
         "               --rik-key <seed-file> --rik-key-id <id> --out <bundle>",
+        "               [--rik-key-provider plaintext|dpapi]",
         "               (--grant-id <id> | --all) [--now <RFC3339>] [--expires-at <RFC3339>]",
         "               [--bundle-id bundle-<uuidv7>]",
         "  grant-import --state-dir <dir> --realm <realm> --trust <file>",
@@ -379,12 +391,14 @@ fn usage() {
         "  revoke-import ... (same as grant-import; revoke records)",
         "  grant-sign --state-dir <registry-dir> --realm <issuer> --trust <file>",
         "             --rik-key <seed-file> --rik-key-id <id> --out <bundle>",
+        "             [--rik-key-provider plaintext|dpapi]",
         "             (--grant-id <id> | --from-role <role> --to-realm <realm>",
         "              --to-role <role> --topics a,b --valid-from <ts> --valid-until <ts>)",
         "             [--from-principal <p>] [--now <RFC3339>] [--expires-at <RFC3339>]",
         "             [--bundle-id bundle-<uuidv7>] [--dry-run]",
         "  revoke-sign --state-dir <registry-dir> --realm <issuer> --trust <file>",
         "              --rik-key <seed-file> --rik-key-id <id> --grant-id <id> --out <bundle>",
+        "              [--rik-key-provider plaintext|dpapi]",
         "              [--now <RFC3339>] [--expires-at <RFC3339>] [--bundle-id bundle-<uuidv7>] [--dry-run]",
         "  --version",
     ];
@@ -400,7 +414,7 @@ pub fn run_cli(args: &[String]) -> i32 {
         return 0;
     }
     if args.iter().any(|arg| arg == "--version") {
-        println!("0.1.0-beta.1");
+        println!("0.1.0-beta.2");
         return 0;
     }
     let Some(command) = args.first().map(String::as_str) else {

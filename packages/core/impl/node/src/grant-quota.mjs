@@ -86,6 +86,8 @@ const CONFIG_KEYS = ["format", "mode", "window_ms", "absent", "default_limit", "
 const CONFIG_OPTIONAL_KEYS = ["shared", "partition"];
 const STORE_KEYS = ["kind"];
 const SHARED_KEYS = ["shard_count", "lease_ttl_ms", "renew_ms", "reserve_block", "lock_timeout_ms"];
+const SHARED_OPTIONAL_KEYS = ["deployment"];
+const SHARED_DEPLOYMENTS = ["same-host", "multi-host"];
 const PARTITION_KEYS = ["broker_count", "broker_index"];
 const METRICS_KEYS = ["enabled"];
 const STATE_KEYS = ["format", "realm", "updated_at", "buckets", "counters", "audit"];
@@ -388,7 +390,14 @@ function normalizePartitionConfig(raw) {
 
 function normalizeSharedConfig(raw) {
   if (!isObject(raw)) invalidConfig("config.shared must be an object");
-  assertConfigExactKeys(raw, SHARED_KEYS, "config.shared");
+  assertConfigExactKeys(raw, SHARED_KEYS, "config.shared", SHARED_OPTIONAL_KEYS);
+  let deployment = "same-host";
+  if (raw.deployment !== undefined && raw.deployment !== null && raw.deployment !== "") {
+    if (!SHARED_DEPLOYMENTS.includes(raw.deployment)) {
+      invalidConfig("config.shared.deployment must be same-host or multi-host");
+    }
+    deployment = raw.deployment;
+  }
   const shardCount = raw.shard_count;
   if (!isSafeInteger(shardCount) || shardCount < 1 || shardCount > GRANT_LIMITS.shared_max_shards) {
     invalidConfig(`config.shared.shard_count must be an integer in [1, ${GRANT_LIMITS.shared_max_shards}]`);
@@ -416,6 +425,7 @@ function normalizeSharedConfig(raw) {
     invalidConfig("config.shared.lock_timeout_ms must be an integer in [1, 30000]");
   }
   return {
+    deployment,
     shard_count: shardCount,
     lease_ttl_ms: leaseTtl,
     renew_ms: renew,
@@ -436,7 +446,7 @@ export function defaultConfig({ mode = "off" } = {}) {
   });
 }
 
-export function defaultSharedConfig({ mode = "off", shardCount = 16 } = {}) {
+export function defaultSharedConfig({ mode = "off", shardCount = 16, deployment = "same-host" } = {}) {
   return normalizeConfig({
     format: GRANT_CONFIG_FORMAT,
     mode,
@@ -445,6 +455,7 @@ export function defaultSharedConfig({ mode = "off", shardCount = 16 } = {}) {
     default_limit: null,
     store: { kind: "shared" },
     shared: {
+      deployment,
       shard_count: shardCount,
       lease_ttl_ms: 5_000,
       renew_ms: 1_000,
@@ -479,6 +490,7 @@ export function serializeConfig(config) {
   };
   if (config.store.kind === "shared") {
     out.shared = {
+      deployment: config.shared.deployment,
       shard_count: config.shared.shard_count,
       lease_ttl_ms: config.shared.lease_ttl_ms,
       renew_ms: config.shared.renew_ms,
@@ -1460,6 +1472,7 @@ export function initGrantQuota(
       store: "shared",
       shard_count: manifest.shard_count,
       probe_status: "PASS",
+      probe_scope: normalized.shared.deployment,
     };
   }
   if (normalized.store.kind === "partitioned") {
@@ -1652,7 +1665,7 @@ export function verifyGrantQuota(stateDir) {
 
 export function probeGrantQuotaStore(
   stateDir,
-  { scope = "same-host", peer = null, now = new Date().toISOString() } = {}
+  { scope = "same-host", peer = null, peerDir = null, peerCmd = null, now = new Date().toISOString() } = {}
 ) {
   if (typeof stateDir !== "string" || stateDir.length === 0) {
     fail("E_PROTO", "invalid_state_dir", "grant quota state directory is required");
@@ -1663,8 +1676,37 @@ export function probeGrantQuotaStore(
   if (peer !== null && (typeof peer !== "string" || peer.length === 0 || peer.length > 255)) {
     fail("E_PROTO", "invalid_probe_peer", "probe peer must be a non-empty string");
   }
+  if (
+    peerDir !== null &&
+    (typeof peerDir !== "string" ||
+      peerDir.length === 0 ||
+      peerDir.length > 4096 ||
+      peerDir.includes("\u0000"))
+  ) {
+    fail("E_PROTO", "invalid_probe_peer_dir", "probe peer dir must be a non-empty path string");
+  }
+  if (peerCmd !== null) {
+    const valid =
+      Array.isArray(peerCmd) &&
+      peerCmd.length >= 1 &&
+      peerCmd.length <= 64 &&
+      peerCmd.every(
+        (part) =>
+          typeof part === "string" &&
+          part.length > 0 &&
+          part.length <= 4096 &&
+          !part.includes("\u0000")
+      );
+    if (!valid) {
+      fail(
+        "E_PROTO",
+        "invalid_probe_peer_command",
+        "probe peer command must be a non-empty JSON array of strings"
+      );
+    }
+  }
   const at = normalizeNow(now);
-  const result = runVolumeProbe(sharedDirPath(stateDir), { scope });
+  const result = runVolumeProbe(sharedDirPath(stateDir), { scope, peer, peerDir, peerCmd });
   return { ok: result.status === "PASS", op: "grant.probe", scope, peer, ...result, now: at.iso };
 }
 
@@ -1681,6 +1723,8 @@ export function runGrantQuotaOp(stateDir, op, params = {}) {
       return probeGrantQuotaStore(stateDir, {
         scope: params.scope ?? "same-host",
         peer: params.peer ?? null,
+        peerDir: params.peerDir ?? null,
+        peerCmd: params.peerCmd ?? null,
         now: params.now ?? new Date().toISOString(),
       });
     case "report":

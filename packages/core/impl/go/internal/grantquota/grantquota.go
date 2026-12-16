@@ -127,13 +127,16 @@ type StoreConfig struct {
 	Kind string `json:"kind"`
 }
 
-// SharedConfig is the Shape B same-host shared-shard tuning block.
+// SharedConfig is the shared-shard tuning block and its deployment shape.
+// Deployment selects the probe scope/gate: same-host (default for legacy
+// configs) or multi-host (requires multi-host probe PASS).
 type SharedConfig struct {
-	ShardCount    int   `json:"shard_count"`
-	LeaseTTLMS    int64 `json:"lease_ttl_ms"`
-	RenewMS       int64 `json:"renew_ms"`
-	ReserveBlock  int64 `json:"reserve_block"`
-	LockTimeoutMS int64 `json:"lock_timeout_ms"`
+	Deployment    string `json:"deployment"`
+	ShardCount    int    `json:"shard_count"`
+	LeaseTTLMS    int64  `json:"lease_ttl_ms"`
+	RenewMS       int64  `json:"renew_ms"`
+	ReserveBlock  int64  `json:"reserve_block"`
+	LockTimeoutMS int64  `json:"lock_timeout_ms"`
 }
 
 // PartitionConfig is the Shape D static-partition identity.
@@ -359,6 +362,13 @@ func normalizePartitionConfig(raw *PartitionConfig) (*PartitionConfig, *Error) {
 }
 
 func normalizeSharedConfig(raw *SharedConfig) (*SharedConfig, *Error) {
+	deployment := raw.Deployment
+	if deployment == "" {
+		deployment = "same-host"
+	}
+	if deployment != "same-host" && deployment != "multi-host" {
+		return nil, invalidConfig("config.shared.deployment must be same-host or multi-host")
+	}
 	if raw.ShardCount < 1 || raw.ShardCount > 256 {
 		return nil, invalidConfig(fmt.Sprintf("config.shared.shard_count must be an integer in [1, %d]", 256))
 	}
@@ -375,6 +385,7 @@ func normalizeSharedConfig(raw *SharedConfig) (*SharedConfig, *Error) {
 		return nil, invalidConfig("config.shared.lock_timeout_ms must be an integer in [1, 30000]")
 	}
 	return &SharedConfig{
+		Deployment:    deployment,
 		ShardCount:    raw.ShardCount,
 		LeaseTTLMS:    raw.LeaseTTLMS,
 		RenewMS:       raw.RenewMS,
@@ -1236,6 +1247,7 @@ func Init(stateDir string, realm *string, now string, config *Config, mode strin
 			"store":          "shared",
 			"shard_count":    manifest.ShardCount,
 			"probe_status":   "PASS",
+			"probe_scope":    normalized.Shared.Deployment,
 		}, nil
 	}
 	if normalized.Store.Kind == "partitioned" {
@@ -1391,7 +1403,12 @@ func configSummary(config *Config) map[string]any {
 }
 
 func sharedConfigMap(shared *SharedConfig) map[string]any {
+	deployment := shared.Deployment
+	if deployment == "" {
+		deployment = "same-host"
+	}
 	return map[string]any{
+		"deployment":      deployment,
 		"shard_count":     shared.ShardCount,
 		"lease_ttl_ms":    shared.LeaseTTLMS,
 		"renew_ms":        shared.RenewMS,

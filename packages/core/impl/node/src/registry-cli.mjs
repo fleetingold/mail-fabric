@@ -230,7 +230,7 @@ function main(argv) {
     return 0;
   }
   if (parsed.version) {
-    console.log("0.1.0-beta.1");
+    console.log("0.1.0-beta.2");
     return 0;
   }
   if (parsed.error) {

@@ -1,6 +1,6 @@
 {
   "name": "@mail-fabric/core",
-  "version": "0.1.0-beta.1",
+  "version": "0.1.0-beta.2",
   "private": true,
   "type": "module",
   "description": "Mail-Fabric core: frozen mf/1.0.0 protocol release (repo-root spec/), language-neutral conformance harness, Node/Go/Rust implementations and benches",

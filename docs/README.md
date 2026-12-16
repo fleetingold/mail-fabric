@@ -41,6 +41,9 @@ frozen P0/P1 paths and scripts still reference their current locations.
 |---|---|
 | [releases/v0.1.0-alpha.1.md](./releases/v0.1.0-alpha.1.md) | Internal alpha release notes: protocol, transports, gaps, verification |
 | [releases/v0.1.0-alpha.2.md](./releases/v0.1.0-alpha.2.md) | Internal alpha.2 release notes: security/transport/policy/identity slices |
+| [releases/v0.1.0-beta.1.md](./releases/v0.1.0-beta.1.md) | First public beta release notes (tag pushed, public repository) |
+| [releases/v0.1.0-beta.2.md](./releases/v0.1.0-beta.2.md) | `0.1.0-beta.2` release candidate notes (local candidate; not tagged/pushed/published) |
+| [releases/v0.1.0-beta.2-tag-signing-plan.md](./releases/v0.1.0-beta.2-tag-signing-plan.md) | Owner tag, signing, workflow and rollback plan for `v0.1.0-beta.2` |
 
 ## Delivery status
 
@@ -52,7 +55,9 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [m2-adapter-boundary-20261211.md](./m2-adapter-boundary-20261211.md) | DSH v1 adapter boundary |
 | [m3-monorepo-layout-20261212.md](./m3-monorepo-layout-20261212.md) | Monorepo layout slice |
 | [m4-oss-hygiene-20261212.md](./m4-oss-hygiene-20261212.md) | Open-source hygiene slice |
-| [m24-volume-probe-partition-20261214.md](./m24-volume-probe-partition-20261214.md) | M2.4 shared-volume capability probe (PASS gates shared mode) + explicit static partition fallback (`ceil(limit/N)` bound, exact split); multi-host NOT_RUN |
+| [m24-volume-probe-partition-20261214.md](./m24-volume-probe-partition-20261214.md) | M2.4 shared-volume capability probe (scope-aware gate by `shared.deployment`: same-host PASS vs multi-host PASS with visible NOT_RUN) + explicit static partition fallback (`ceil(limit/N)` bound, exact split) + explicit second-host peer probe (`--peer-cmd`; NOT_RUN without a peer) |
+| [ops/m24-vm-second-host-probe-20261215.md](./ops/m24-vm-second-host-probe-20261215.md) | M2.4 VM second-host probe runbook (VM resources/network/SMB-NFS share/peer-cmd/cleanup/owner actions); current host availability NOT_RUN |
+| [ops/m24-qemu-alpine-vm-probe-20261215.md](./ops/m24-qemu-alpine-vm-probe-20261215.md) | M2.4 lightweight QEMU TCG + Alpine VM probe runbook/execution (real VM multi-host PASS 2026-12-15; disk/TCG argv/hostname/SMB-CIFS/static Go peer/cleanup/rollback; assets cleaned) |
 | [worktrees.md](./worktrees.md) | Worktree ownership and merge gates |
 
 ## Protocol, transport and conformance
@@ -62,6 +67,7 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [freeze-mf-1.0.0.md](./freeze-mf-1.0.0.md) | Frozen protocol decisions |
 | [realm-boundary-v0.md](./realm-boundary-v0.md) | Realm boundary configuration guard |
 | [transport-v0.md](./transport-v0.md) | Transport binding profile |
+| [client-inbound-api-20261216.md](./client-inbound-api-20261216.md) | Additive local client inbound API draft/implementation: peers, receive-claim, ack-complete, lease/redelivery/cleanup, DSH seam gap |
 | [journal-retention-20261213.md](./journal-retention-20261213.md) | Journal rotation/retention/compaction slice (Node/Go/Rust) |
 | [policy-v1-observe-20261213.md](./policy-v1-observe-20261213.md) | policy/1 observe layer (Node/Go enforce; Rust observe; R1-R4, no grant/lease/transport) |
 | [rust-policy-v1-observe-20261213.md](./rust-policy-v1-observe-20261213.md) | Rust policy/1 observe slice (strict v1 parse, R1-R4, Node↔Rust vectors; no enforce/transport) |
@@ -71,7 +77,8 @@ frozen P0/P1 paths and scripts still reference their current locations.
 | [rust-rik-cli-20261213.md](./rust-rik-cli-20261213.md) | Rust offline RIK grant/revoke bundle CLI (JCS+Ed25519 bundle, strict import, dedupe/idempotency/epoch fence/sticky revoke, dry-run, atomic write + audit; no wire/protocol change) |
 | [rik-wire-design-20261213.md](./rik-wire-design-20261213.md) | RIK wire first-slice design: bundle-carried grant/revoke announcements, auto-import, dedup/replay/sync, off→observe→enforce migration (design only) |
 | [rik-revoke-rotation-20261214.md](./rik-revoke-rotation-20261214.md) | RIK M1.3: online revoke (`enforce-revoke`, local store + sidecar + verifier) and RIK rotation (`mf-rik-rotation/1` dual signature + `mf-rik-keyring/1` chain, overlap/rollback; Node/Go; Rust NOT_IMPLEMENTED) |
-| [m14-key-provider-dpapi-20261214.md](./m14-key-provider-dpapi-20261214.md) | RIK M1.4 first slice: Node RIK seed key-provider seam (`plaintext` default + Windows DPAPI CurrentUser read path), fail-closed error map, no seed in logs/evidence, CLI provider flags; Rust/Go parity deferred |
+| [m14-key-provider-dpapi-20261214.md](./m14-key-provider-dpapi-20261214.md) | RIK M1.4 first slice: Node RIK seed key-provider seam (`plaintext` default + Windows DPAPI CurrentUser read path), fail-closed error map, no seed in logs/evidence, CLI provider flags |
+| [m14-key-provider-dpapi-parity-20261215.md](./m14-key-provider-dpapi-parity-20261215.md) | RIK M1.4 follow-up: Rust key-provider/DPAPI parity + Go `internal/rik` key-provider seam, real Windows CurrentUser tests and Node/Rust/Go blob interop |
 | [toolchain-conformance-20261211.md](./toolchain-conformance-20261211.md) | Post-freeze toolchain conformance |
 | [l2-conformance-20261211.md](./l2-conformance-20261211.md) | L2 behavior slice |
 | [l3-close-20261211.md](./l3-close-20261211.md) | L3 security/state-machine close-out |
