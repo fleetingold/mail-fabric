@@ -41,6 +41,9 @@ frozen P0/P1 paths and scripts still reference their current locations.
 |---|---|
 | [releases/v0.1.0-alpha.1.md](./releases/v0.1.0-alpha.1.md) | Internal alpha release notes: protocol, transports, gaps, verification |
 | [releases/v0.1.0-alpha.2.md](./releases/v0.1.0-alpha.2.md) | Internal alpha.2 release notes: security/transport/policy/identity slices |
+| [releases/v0.1.0-beta.1.md](./releases/v0.1.0-beta.1.md) | First public beta release notes (tag pushed, public repository) |
+| [releases/v0.1.0-beta.2.md](./releases/v0.1.0-beta.2.md) | `0.1.0-beta.2` release candidate notes (local candidate; not tagged/pushed/published) |
+| [releases/v0.1.0-beta.2-tag-signing-plan.md](./releases/v0.1.0-beta.2-tag-signing-plan.md) | Owner tag, signing, workflow and rollback plan for `v0.1.0-beta.2` |
 
 ## Delivery status
 

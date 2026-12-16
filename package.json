@@ -1,6 +1,6 @@
 {
   "name": "mail-fabric",
-  "version": "0.1.0-beta.1",
+  "version": "0.1.0-beta.2",
   "private": true,
   "type": "module",
   "description": "Cross-platform message fabric for agents: frozen Protocol mf/1.0.0 (wire mf/0), language-neutral conformance harness, Node/Go/Rust implementations",

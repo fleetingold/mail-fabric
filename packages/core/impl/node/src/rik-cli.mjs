@@ -35,7 +35,7 @@ import {
 } from "./rik/keyring.mjs";
 import { loadTrustFile } from "./transport/trust.mjs";
 
-const VERSION = "0.1.0-beta.1";
+const VERSION = "0.1.0-beta.2";
 
 const COMMON_SIGN = [
   "state-dir",

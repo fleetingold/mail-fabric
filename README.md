@@ -6,10 +6,13 @@
 delivery and routing across platforms, processes and networks. The protocol is frozen as
 `mf/1.0.0` (wire `mf/0`); the implementations are an early P2 skeleton.
 
-The current release is [`v0.1.0-beta.1`](docs/releases/v0.1.0-beta.1.md), the first public
-beta; the tag is pushed and the repository is public. The protocol and wire shape are
-unchanged from the freeze. Release tooling and the release gate are documented in
-[`docs/release-engineering-20261213.md`](docs/release-engineering-20261213.md).
+The current published release is [`v0.1.0-beta.1`](docs/releases/v0.1.0-beta.1.md), the
+first public beta; the tag is pushed and the repository is public. A second release
+candidate, [`v0.1.0-beta.2`](docs/releases/v0.1.0-beta.2.md), is prepared locally (not
+tagged, pushed or published); see its
+[tag/signing plan](docs/releases/v0.1.0-beta.2-tag-signing-plan.md). The protocol and wire
+shape are unchanged from the freeze. Release tooling and the release gate are documented
+in [`docs/release-engineering-20261213.md`](docs/release-engineering-20261213.md).
 
 > **Working name.** `mail-fabric` is an internal codename. No public product name, npm
 > scope, domain or trademark has been selected or verified. See
