@@ -47,7 +47,7 @@ certificate/SAK chain, not a pinned raw key. TLS material comes from
 | Named pipe | 16 | Node/Go clients, accepted/duplicate, spool count, `E_VERSION`, restart dedup (win32 only) |
 | Unix socket | 2 | Go↔Go accepted/duplicate over AF_UNIX |
 | QUIC fail-closed | 4 | `quic://` serve/send → non-zero + `NOT_IMPLEMENTED` |
-| TLS/WSS/ws | 46 | ready lines + Node/Go acceptance over `tls`, `wss`, `ws`; wrong CA, hostname mismatch, missing CA; expired certificate; 1 MiB frame over WSS; pipe+TLS refusal |
+| TLS/WSS/ws | 46 | ready lines + Node/Go acceptance over `tls`, `wss`, `ws`; wrong CA, hostname mismatch, missing CA; expired certificate; max default-profile envelope (body ≤64 KiB, envelope ≤256 KiB) over WSS (the 1 MiB frame bound is not an accept profile); pipe+TLS refusal |
 
 Ack and error frames are validated with the frozen schemas/semantics
 (`spec.schemas`/`conformance/lib/semantics.mjs`), not by string comparison. The harness
