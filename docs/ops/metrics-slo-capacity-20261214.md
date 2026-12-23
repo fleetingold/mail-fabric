@@ -13,7 +13,11 @@ coefficient) or explicitly marked as a proposal.
 > is recorded in `docs/m52-soak-20261214.md` §13: the run completed but **failed
 > `latency.p99`** (667.083 ms > 500 ms) and the measured window is **CONTAMINATED** by
 > concurrent host work disclosed by the dsh owner, so it is neither a pass nor a clean
-> failure; an exclusive/dedicated-host rerun is needed.
+> failure. The Owner-approved full-machine-exclusive rerun is in §14: run
+> `soak-20261223-200755-28d616` on clean `f4dd9ed` **passed** (exit 0, 16 pass / 0 fail /
+> 2 info, measured p95 5.103 ms / p99 6.478 ms), was independently verified by dsh and
+> accepted by the main coordinator as S2 G2 PASS. Run 1 stays a failed/contaminated
+> record and is not overwritten.
 
 ## 1. Instrument reality
 
@@ -268,7 +272,10 @@ error list, the spool snapshots and the OS samples in the evidence directory.
    failed only `latency.p99` (667.083 ms > 500 ms; p95 223.378 ms passed), so the
    historical PASS is not transferred to the replay branch. Its measured window is
    recorded as **CONTAMINATED** by concurrent host build/test/push work disclosed by the
-   dsh owner, so it is also not a clean G2 failure and needs an exclusive rerun.
+   dsh owner, so it is also not a clean G2 failure. The Owner-approved full-machine-
+   exclusive rerun (`soak-20261223-200755-28d616`, clean `f4dd9ed`, §14) then **passed**:
+   exit 0, 16 pass / 0 fail / 2 info, measured p95 5.103 ms / p99 6.478 ms, independently
+   verified by dsh and accepted as S2 G2 PASS. The failed run remains preserved.
 3. No recorded SLO baseline over days. All SLO numbers in §3 are proposals.
 4. No multi-host/shared-volume measurement; it is explicitly unsupported (see
    `docs/ops/ha-boundary-20261214.md`).

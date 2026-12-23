@@ -7,11 +7,13 @@ Date: 2026-12-14 (historical contract); S2 replay 2026-12-23.
 > `master` @ `2d0213c`, plus the 1a journal-memory work). The current branch
 > `feat/s2-soak-20261223` only replays the runner, gates, tests and documents on top of
 > the verified S1 slice (`60b5f38`, based on `master` @ `6ffdd49`). See
-> `docs/m52-soak-20261214.md` §13 for the fresh clean-HEAD replay result: it completed
-> but **failed `latency.p99`** (667.083 ms > 500 ms), and the dsh owner disclosed
-> concurrent host work inside the measured window (**CONTAMINATED**), so the replayed
-> branch claims neither a gate-profile PASS nor a clean failure. Historical numbers are
-> not a new-run claim.
+> `docs/m52-soak-20261214.md` §13 for fresh replay run 1: it **failed `latency.p99`**
+> (667.083 ms > 500 ms) and its measured window is **CONTAMINATED** by concurrent host
+> work disclosed by the dsh owner; it remains a failed/contaminated record, neither pass
+> nor clean failure. After a full-machine-exclusive rerun (Owner option ①), run
+> `soak-20261223-200755-28d616` on clean `f4dd9ed` completed **PASS** in §14 (exit 0,
+> 16 pass / 0 fail / 2 info, measured p95 5.103 ms / p99 6.478 ms), independently verified
+> by dsh and accepted as S2 G2 PASS. Historical numbers are not a new-run claim.
 
 Status (historical): **implemented in a local worktree; not pushed.** Base `mail-fabric`
 `master` @ `2d0213c`; worktree `..\mail-fabric-m52-soak`; branch
