@@ -6,6 +6,12 @@ document defines what can be observed today, what each field means, and the capa
 procedure for the next slice. All numbers here are either measured on a test host (capacity
 coefficient) or explicitly marked as a proposal.
 
+> **Replay note (2026-12-23).** This capacity/SLO baseline is replayed as part of the S2
+> soak slice on `feat/s2-soak-20261223`, on top of the verified S1 journal-memory fix
+> (`60b5f38`, based on `master` @ `6ffdd49`). Numbers and runs dated 2026-12-14 are
+> historical; the replayed branch changes no threshold. The fresh clean-HEAD replay result
+> is recorded in `docs/m52-soak-20261214.md` §13.
+
 ## 1. Instrument reality
 
 The broker has **no metrics endpoint, no Prometheus exporter and no in-process request
@@ -192,7 +198,7 @@ required free ≈ journal_cap
 Outbox/receipts/audit are not covered by the journal cap; measure their growth separately.
 A backup copy roughly doubles the space requirement while it exists.
 
-## 5. Soak methodology (not yet run)
+## 5. Soak methodology (historical baseline; runner implemented and exercised in M5.2a)
 
 The existing transport bench (`packages/core/bench/transport-harness.mjs`) measures short
 bursts (1/100/1000 connections, 200/10/1 messages per connection, 3 process samples, 1 KiB
@@ -209,13 +215,13 @@ M5.1 defines the soak; M5.2 should implement the runner.
 | Connections | 100 | 100 |
 | Body | 1 KiB; repeat with 16 KiB | 1 KiB |
 | Journal policy | age 1 day, cap sized to ≥ 2× the run's growth, `apply_on_open=false` | same for a bounded run: cap expressed in records (`--retention-cap-records`), `apply_on_open=true` and a restart + dry-run + apply cycle every hour |
+| Sampling | spool + OS counters every 10 s; maintain dry-run at start/end | every 30 s; dry-run hourly |
+| Restart step | stop, restart, send the same envelope twice, verify `accepted` → `duplicate` | same, once at the midpoint |
 
 The long-run profile is bounded on purpose: at 1 KiB body a 24 h run at 10 msg/s writes
 2.23 GiB, so an unbounded journal would need a 4.5 GiB cap. The runner's bounded profile keeps
 100,000 records (≈258 MiB) and applies the cap at an hourly restart, each preceded by the
 read-only dry-run, with the retained-at-open count checked against the cap.
-| Sampling | spool + OS counters every 10 s; maintain dry-run at start/end | every 30 s; dry-run hourly |
-| Restart step | stop, restart, send the same envelope twice, verify `accepted` → `duplicate` | same, once at the midpoint |
 
 The fixed-rate client must pace sends and record client-observed ack latency and ack state; a
 closed-loop "send as fast as possible" run measures throughput, not the SLO above. Do not
@@ -252,8 +258,10 @@ error list, the spool snapshots and the OS samples in the evidence directory.
    status surface (not a protocol change) or keep the file-based sampling above.
 2. ~~No sustained-rate soak runner.~~ Implemented in M5.2a: `scripts/soak/` paces a fixed
    offered rate, samples OS + journal, restarts in place and evaluates these gates. The
-   100 msg/s gate profile ran on 2026-12-14 (14 pass / 2 fail / 2 info before the memory and
-   model re-baselines in this document; see `docs/m52-soak-20261214.md`).
+   100 msg/s gate profile ran on 2026-12-14 before the memory/model re-baselines (14 pass /
+   2 fail / 2 info) and passed after the owner-approved A+B+C re-baseline (16 pass / 0 fail
+   / 2 info); see `docs/m52-soak-20261214.md` §1b and §12. The replayed branch records its
+   own fresh run in §13 of that document.
 3. No recorded SLO baseline over days. All SLO numbers in §3 are proposals.
 4. No multi-host/shared-volume measurement; it is explicitly unsupported (see
    `docs/ops/ha-boundary-20261214.md`).

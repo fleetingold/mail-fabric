@@ -1,8 +1,18 @@
 # Soak runner (M5.2a)
 
-Date: 2026-12-14.
-Status: **implemented in a local worktree; not pushed.** Base `mail-fabric` `master` @
-`2d0213c`; worktree `..\mail-fabric-m52-soak`; branch `feat/m52-soak-20261214`.
+Date: 2026-12-14 (historical contract); S2 replay 2026-12-23.
+
+> **Replay note (2026-12-23).** The measured runs cited here are historical, taken on
+> 2026-12-14 in the original `feat/m52-soak-20261214` worktree (base `mail-fabric`
+> `master` @ `2d0213c`, plus the 1a journal-memory work). The current branch
+> `feat/s2-soak-20261223` only replays the runner, gates, tests and documents on top of
+> the verified S1 slice (`60b5f38`, based on `master` @ `6ffdd49`). See
+> `docs/m52-soak-20261214.md` §13 for the fresh clean-HEAD replay result; historical
+> numbers are not a new-run claim.
+
+Status (historical): **implemented in a local worktree; not pushed.** Base `mail-fabric`
+`master` @ `2d0213c`; worktree `..\mail-fabric-m52-soak`; branch
+`feat/m52-soak-20261214`. The replay branch is also local and not pushed.
 
 This document is the runner contract: what it measures, how a run maps onto the soak
 defined in `docs/ops/metrics-slo-capacity-20261214.md` §5, what it writes as evidence, and
@@ -92,7 +102,7 @@ but never decide it.
 | `errors.unexpected` | zero `E_INTERNAL`/`E_PROTO`/unclassified | client errors |
 | `errors.retryable_ratio` | retryable / (accepted + retryable) ≤ 0.1% | client errors |
 | `latency.p95` / `latency.p99` | ≤ 250 ms / ≤ 500 ms on the measured window | client acks |
-| `journal.model_accuracy` | observed bytes/record within ±5% of `1,521 + body` (M5.1 §4.1) | journal counter |
+| `journal.model_accuracy` | observed bytes/record within ±5% of the win-a-test model `1,683 + body` (2,707 B at a 1 KiB body; M5.2a §1b item C). The L3 fixture constant `1,521 + body` stays the measurement of its own corpus | journal counter |
 | `journal.rotation_health` | `rotation_error` null, `truncated_bytes` 0, no segment rewrites | reopen line + counter |
 | `maintenance.dryrun_immutable` | both dry-runs exit 0, applied empty, zero file changes | dry-run wrapper |
 | `maintenance.apply_on_copy` | apply on a copy: no errors, records == projected_records | CLI on a copy |
