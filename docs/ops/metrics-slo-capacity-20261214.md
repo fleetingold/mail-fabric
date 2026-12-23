@@ -10,7 +10,10 @@ coefficient) or explicitly marked as a proposal.
 > soak slice on `feat/s2-soak-20261223`, on top of the verified S1 journal-memory fix
 > (`60b5f38`, based on `master` @ `6ffdd49`). Numbers and runs dated 2026-12-14 are
 > historical; the replayed branch changes no threshold. The fresh clean-HEAD replay result
-> is recorded in `docs/m52-soak-20261214.md` §13.
+> is recorded in `docs/m52-soak-20261214.md` §13: the run completed but **failed
+> `latency.p99`** (667.083 ms > 500 ms) and the measured window is **CONTAMINATED** by
+> concurrent host work disclosed by the dsh owner, so it is neither a pass nor a clean
+> failure; an exclusive/dedicated-host rerun is needed.
 
 ## 1. Instrument reality
 
@@ -261,7 +264,11 @@ error list, the spool snapshots and the OS samples in the evidence directory.
    100 msg/s gate profile ran on 2026-12-14 before the memory/model re-baselines (14 pass /
    2 fail / 2 info) and passed after the owner-approved A+B+C re-baseline (16 pass / 0 fail
    / 2 info); see `docs/m52-soak-20261214.md` §1b and §12. The replayed branch records its
-   own fresh run in §13 of that document.
+   own fresh run in §13 of that document: on 2026-12-23 the 30-minute run completed but
+   failed only `latency.p99` (667.083 ms > 500 ms; p95 223.378 ms passed), so the
+   historical PASS is not transferred to the replay branch. Its measured window is
+   recorded as **CONTAMINATED** by concurrent host build/test/push work disclosed by the
+   dsh owner, so it is also not a clean G2 failure and needs an exclusive rerun.
 3. No recorded SLO baseline over days. All SLO numbers in §3 are proposals.
 4. No multi-host/shared-volume measurement; it is explicitly unsupported (see
    `docs/ops/ha-boundary-20261214.md`).
