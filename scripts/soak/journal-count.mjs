@@ -18,6 +18,8 @@ import path from "node:path";
 
 export const ACTIVE_JOURNAL = "transport-journal.jsonl";
 export const JOURNAL_RE = /^transport-journal(?:\.(\d+))?\.jsonl$/;
+const SCAN_ATTEMPTS = 8;
+const TRANSIENT_SCAN_CODES = new Set(["ENOENT", "EPERM", "EACCES", "EBUSY"]);
 
 function countNewlines(buffer) {
   let count = 0;
@@ -37,37 +39,58 @@ export class JournalCounter {
   }
 
   scan() {
-    const names = fs.readdirSync(this.dir).filter((name) => JOURNAL_RE.test(name)).sort();
-    const seen = new Set(names);
-    for (const name of [...this.files.keys()]) {
-      if (!seen.has(name)) {
-        this.removed.push({ name, ...this.files.get(name) });
-        this.files.delete(name);
+    let lastError = null;
+    for (let attempt = 0; attempt < SCAN_ATTEMPTS; attempt += 1) {
+      try {
+        const snapshot = this.#snapshot();
+        if (snapshot !== null) {
+          this.files = snapshot.files;
+          this.removed.push(...snapshot.removed);
+          this.rescans = snapshot.rescans;
+          this.rotations = snapshot.rotations;
+          return snapshot.result;
+        }
+      } catch (err) {
+        if (!TRANSIENT_SCAN_CODES.has(err?.code)) throw err;
+        lastError = err;
       }
     }
+    throw lastError ?? Object.assign(new Error("journal directory changed during every scan attempt"), { code: "E_JOURNAL_SCAN_CHURN" });
+  }
+
+  // The broker is a separate process and can rotate the active file (rename it to a
+  // sealed segment, then lazily create a new active file) at any point during a scan.
+  // Build the next state off to the side and commit it only when the directory listing
+  // was stable for the whole read; retry on a mid-scan rotation or a transient
+  // rename/open error instead of letting the sample timer crash the runner.
+  #snapshot() {
+    const list = () => fs.readdirSync(this.dir).filter((name) => JOURNAL_RE.test(name)).sort();
+    const names = list();
+    const seen = new Set(names);
     const sizes = new Map(names.map((name) => [name, fs.statSync(path.join(this.dir, name)).size]));
     // A sealed segment that appeared in this scan is the previous active file under
-    // its new name; its size identifies a rotation, so the shrunken active file is
-    // reset rather than counted as a truncation.
+    // its new name; the active path is then a fresh file and is reset rather than
+    // counted from the old offset or as a truncation.
     const newSealed = names.filter((name) => name !== ACTIVE_JOURNAL && !this.files.has(name));
+    const files = new Map();
+    let rescans = this.rescans;
+    let rotations = this.rotations;
     for (const name of names) {
       const size = sizes.get(name);
-      let state = this.files.get(name);
-      if (state === undefined) {
-        state = { name, offset: 0, records: 0, bytes: 0, rescans: 0 };
-        this.files.set(name, state);
-        if (name !== ACTIVE_JOURNAL) this.rotations += 1;
-      }
-      if (size < state.offset) {
-        // A sealed segment that appeared in this scan can only come from renaming
-        // the old active file, and the counter's last offset lags the broker's
-        // appends, so compare presence rather than exact size.
-        const rotated = name === ACTIVE_JOURNAL && newSealed.length > 0;
+      const prev = this.files.get(name);
+      const state = prev === undefined ? { name, offset: 0, records: 0, bytes: 0, rescans: 0 } : { ...prev };
+      if (prev === undefined && name !== ACTIVE_JOURNAL) rotations += 1;
+      // A new sealed segment proves that the previously tracked active file was
+      // renamed. The active path now names a fresh file, even when that new file has
+      // already grown past the old offset, so reset it by presence, not only by size.
+      const rotated = name === ACTIVE_JOURNAL && prev !== undefined && newSealed.length > 0;
+      const shrank = size < state.offset;
+      if (rotated || shrank) {
         state.offset = 0;
         state.records = 0;
-        if (!rotated) {
+        if (!rotated && shrank) {
           state.rescans += 1;
-          this.rescans += 1;
+          rescans += 1;
         }
       }
       if (size > state.offset) {
@@ -75,24 +98,32 @@ export class JournalCounter {
         state.offset = size;
       }
       state.bytes = size;
+      files.set(name, state);
+    }
+    const after = list();
+    if (after.length !== names.length || after.some((name, index) => name !== names[index])) return null;
+    const removed = [];
+    for (const [name, state] of this.files) {
+      if (!seen.has(name)) removed.push({ name, ...state });
     }
 
-    const files = [...this.files.values()].map((state) => ({
+    const entries = [...files.values()].map((state) => ({
       name: state.name,
       bytes: state.bytes,
       records: state.records,
       active: state.name === ACTIVE_JOURNAL,
     }));
-    return {
-      bytes: files.reduce((total, file) => total + file.bytes, 0),
-      records: files.reduce((total, file) => total + file.records, 0),
-      files,
-      segments: files.length,
-      active_bytes: files.filter((file) => file.active).reduce((total, file) => total + file.bytes, 0),
-      rescans: this.rescans,
-      rotations: this.rotations,
-      removed: this.removed,
+    const result = {
+      bytes: entries.reduce((total, file) => total + file.bytes, 0),
+      records: entries.reduce((total, file) => total + file.records, 0),
+      files: entries,
+      segments: entries.length,
+      active_bytes: entries.filter((file) => file.active).reduce((total, file) => total + file.bytes, 0),
+      rescans,
+      rotations,
+      removed: [...this.removed, ...removed],
     };
+    return { files, removed, rescans, rotations, result };
   }
 
   #countFrom(file, offset, size) {

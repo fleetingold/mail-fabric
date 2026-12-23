@@ -213,6 +213,106 @@ test("journal counter: counts appended lines incrementally and detects rotation"
   }
 });
 
+test("journal counter: retries when the active file rotates during a scan", () => {
+  const dir = tmpDir();
+  try {
+    const active = path.join(dir, "transport-journal.jsonl");
+    const sealed = path.join(dir, "transport-journal.000001.jsonl");
+    fs.writeFileSync(active, "a\nb\nc\n");
+    const counter = new JournalCounter(dir);
+    assert.equal(counter.scan().records, 3);
+    fs.appendFileSync(active, "d\n");
+    const realStat = fs.statSync;
+    let injected = false;
+    fs.statSync = function (target, ...rest) {
+      if (!injected && path.resolve(String(target)) === path.resolve(active)) {
+        injected = true;
+        // The broker rotates between the runner's directory listing and its stat call:
+        // the old active becomes a sealed segment and a fresh active already has records.
+        fs.renameSync(active, sealed);
+        fs.writeFileSync(active, "e\nf\n");
+      }
+      return realStat.call(fs, target, ...rest);
+    };
+    let scan;
+    try {
+      scan = counter.scan();
+    } finally {
+      fs.statSync = realStat;
+    }
+    assert.equal(injected, true, "the rotation hook did not run");
+    assert.equal(scan.records, 6);
+    assert.equal(scan.bytes, 12);
+    assert.equal(scan.rotations, 1);
+    assert.equal(scan.rescans, 0);
+    assert.equal(scan.segments, 2);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("journal counter: retries when the active file is renamed before it can be opened", () => {
+  const dir = tmpDir();
+  try {
+    const active = path.join(dir, "transport-journal.jsonl");
+    const sealed = path.join(dir, "transport-journal.000001.jsonl");
+    fs.writeFileSync(active, "a\nb\n");
+    const counter = new JournalCounter(dir);
+    assert.equal(counter.scan().records, 2);
+    fs.appendFileSync(active, "c\n");
+    const realStat = fs.statSync;
+    let injected = false;
+    fs.statSync = function (target, ...rest) {
+      if (!injected && path.resolve(String(target)) === path.resolve(active)) {
+        injected = true;
+        fs.renameSync(active, sealed);
+        try {
+          return realStat.call(fs, target, ...rest);
+        } catch (err) {
+          // No active file exists for a moment after the rename; a record arrives and
+          // the broker lazily creates the next active file before the runner retries.
+          fs.writeFileSync(active, "dddd\ne\n");
+          throw err;
+        }
+      }
+      return realStat.call(fs, target, ...rest);
+    };
+    let scan;
+    try {
+      scan = counter.scan();
+    } finally {
+      fs.statSync = realStat;
+    }
+    assert.equal(injected, true, "the rename hook did not run");
+    assert.equal(scan.records, 5);
+    assert.equal(scan.rotations, 1);
+    assert.equal(scan.rescans, 0);
+    assert.equal(scan.segments, 2);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("journal counter: a new sealed segment resets the active file even after it grew past the old offset", () => {
+  const dir = tmpDir();
+  try {
+    const active = path.join(dir, "transport-journal.jsonl");
+    const sealed = path.join(dir, "transport-journal.000001.jsonl");
+    fs.writeFileSync(active, "a\nb\n");
+    const counter = new JournalCounter(dir);
+    assert.equal(counter.scan().records, 2);
+    fs.renameSync(active, sealed);
+    fs.writeFileSync(active, "ccccc\nddddd\neeeee\n");
+    const scan = counter.scan();
+    assert.equal(scan.records, 5);
+    assert.equal(scan.rotations, 1);
+    assert.equal(scan.rescans, 0);
+    assert.equal(scan.segments, 2);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // ---------------------------------------------------------------- gates
 
 function passingResult(overrides = {}) {
