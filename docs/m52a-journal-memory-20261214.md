@@ -10,11 +10,14 @@ Date: 2026-12-14 (historical measurements); S2 replay 2026-12-23.
 > `master` @ `6ffdd49`). The numbers below are carried historical evidence, not a fresh
 > 2026-12-23 rerun. The owner's later A+B+C decision replaced the relative memory gate with
 > an absolute cap (see `docs/m52-soak-20261214.md` §1b and §12); the relative-gate analysis
-> here stands as the measurement that motivated that decision. The fresh replay result is
-> in `docs/m52-soak-20261214.md` §13: the run completed but **failed `latency.p99`**
-> (667.083 ms > 500 ms), and the dsh owner disclosed concurrent host work inside the
-> measured window (**CONTAMINATED**), so this replay claims neither a 30-minute PASS nor a
-> clean failure; it needs an exclusive/dedicated-host rerun to decide.
+> here stands as the measurement that motivated that decision. The fresh replay results
+> are in `docs/m52-soak-20261214.md`: run 1 (§13) completed but **failed `latency.p99`**
+> (667.083 ms > 500 ms) and its measured window is **CONTAMINATED** by concurrent host
+> work disclosed by the dsh owner; it stays a failed/contaminated record, neither pass
+> nor clean failure. The Owner-approved full-machine-exclusive rerun (§14, run
+> `soak-20261223-200755-28d616` on clean `f4dd9ed`) completed **PASS**, exit 0, 16 pass /
+> 0 fail / 2 info, measured p95 5.103 ms / p99 6.478 ms, and was independently verified
+> by dsh and accepted by the main coordinator as S2 G2 PASS.
 
 Status: **journal fix implemented and verified; two reruns remove the journal-related
 memory failure (end RSS 1,383.6 → 81.6/83.3 MiB, restart 1,994 → 806/926 ms) but
