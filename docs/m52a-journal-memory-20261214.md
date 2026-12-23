@@ -1,6 +1,18 @@
 # M5.2a 1a — Node journal resident memory
 
-Date: 2026-12-14.
+Date: 2026-12-14 (historical measurements); S2 replay 2026-12-23.
+
+> **Replay note (2026-12-23).** This is a historical result document, measured on
+> 2026-12-14 in the original `feat/m52a-mem-20261214` worktree (base
+> `feat/m52-soak-20261214` @ `f2ddb40`, merged `de0c6d8`). The current branch
+> `feat/s2-soak-20261223` only replays this document together with the S2 commits on top
+> of the verified S1 journal-memory slice (`c07ad8e` → `69cb8f2` → `60b5f38`, based on
+> `master` @ `6ffdd49`). The numbers below are carried historical evidence, not a fresh
+> 2026-12-23 rerun. The owner's later A+B+C decision replaced the relative memory gate with
+> an absolute cap (see `docs/m52-soak-20261214.md` §1b and §12); the relative-gate analysis
+> here stands as the measurement that motivated that decision. The fresh replay result is
+> in `docs/m52-soak-20261214.md` §13.
+
 Status: **journal fix implemented and verified; two reruns remove the journal-related
 memory failure (end RSS 1,383.6 → 81.6/83.3 MiB, restart 1,994 → 806/926 ms) but
 `memory.rss_growth` still fails (+15.235% / +18.666%). The accept-path serialisation
